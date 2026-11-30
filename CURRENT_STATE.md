@@ -56,13 +56,14 @@ are the same in 1.1 and 1.2) and links to Settings → Agreement:
 No term, price or limit was added or changed, and the product does not work
 out an end date.
 
-**Open question for Elias and Hashem (not decided here).** The agreement
-asks for *written notice*, and the public Terms say notices go by email or
-WhatsApp to the agreement contacts. Nothing says a request made in the
-product counts as that notice, so the screens do not claim it does: they
-say RIVET will contact the gym to agree the end date. If you want the
-request date to start the 30 days, that is an agreement or Terms change.
-Listed in `docs/19` under Open [decide] items.
+**Written notice: decided 30 November.** The agreement asks for *written
+notice*, and the public Terms say notices go by email or WhatsApp to the
+agreement contacts. Nothing says a request made in the product counts as
+that notice, so the screens do not claim it does: they say RIVET will
+contact the gym to agree the end date. Asked whether the request should
+count as the 30 days' written notice, Elias answered "No, keep as is" on
+30 November 2026. The request stays a request only; no agreement, Terms or
+screen change. Recorded in `docs/19`.
 
 **Checks (27 November).** Typecheck and lint clean; 2,926 unit and server
 tests pass, including four new server tests (request changes nothing and is
