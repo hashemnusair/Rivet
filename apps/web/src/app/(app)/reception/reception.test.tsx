@@ -557,6 +557,32 @@ describe("reception console — scanner Enter", () => {
     expect(recent.items[0]!.memberId).toBe(member.id);
   });
 
+  it("clears the old verdict immediately when the next scan starts", async () => {
+    const { member } = await findMember("receptionist", m => m.membershipStatus === "active" && m.outstanding.amount === 0);
+    const { api } = await renderWithApp(<ReceptionPage />, { role: "receptionist" });
+    const commit = vi.spyOn(api, "createCheckIn");
+    const user = await lookup(member.memberNumber);
+    expect(await screen.findByTestId("confirm-checkin")).toBeInTheDocument();
+    await user.keyboard("X{Enter}");
+    expect(screen.queryByTestId("confirm-checkin")).not.toBeInTheDocument();
+    await screen.findByText(/No member matches/i);
+    expect(commit).not.toHaveBeenCalled();
+  });
+
+  it("shows a visiting member without payment, renewal, override or profile controls", async () => {
+    const { api } = await renderWithApp(<ReceptionPage />, { role: "receptionist" });
+    vi.spyOn(api, "previewCheckIn").mockResolvedValue({
+      found: true, decision: "allowed", reasonCodes: ["OK"], message: "Membership valid. Welcome in.",
+      member: { entryOnly: true, id: "away-id", fullName: "Visiting Member", memberNumber: "AWAY-1001" },
+    });
+    await lookup("AWAY-1001");
+    const verdict = await screen.findByTestId("checkin-verdict");
+    expect(within(verdict).getByText("Visiting Member")).toBeInTheDocument();
+    expect(within(verdict).queryByRole("link")).not.toBeInTheDocument();
+    expect(within(verdict).queryByTestId("checkin-facts")).not.toBeInTheDocument();
+    expect(within(verdict).getByTestId("confirm-checkin")).toBeInTheDocument();
+  });
+
   it("never auto-commits a typed name, even when it matches one person", async () => {
     const { member } = await findMember(
       "receptionist",
@@ -568,9 +594,13 @@ describe("reception console — scanner Enter", () => {
 
     await user.type(input, `${member.fullName}{enter}`);
 
+    const list = await screen.findByTestId("checkin-candidates");
+    expect(screen.queryByTestId("checkin-verdict")).not.toBeInTheDocument();
+    await user.keyboard("{Enter}");
+    expect(screen.queryByTestId("confirm-checkin")).not.toBeInTheDocument();
+    await user.click(within(list).getByText(member.fullName));
     const verdict = await screen.findByTestId("checkin-verdict");
     expect(within(verdict).getByText(member.fullName)).toBeInTheDocument();
-    // The desk still has to confirm: the verdict is shown, not recorded.
     expect(screen.getByTestId("confirm-checkin")).toBeInTheDocument();
     expect(screen.queryByText(/checked in ·/i)).not.toBeInTheDocument();
     const recent = await api.listRecentCheckIns({ memberId: member.id, pageSize: 5 });

@@ -66,3 +66,7 @@ export function finalizeTodayQueue<T extends TodayQueueSortableItem>(
     overdueKindCounts: overdueKindCounts as Partial<Record<T["kind"], number>>,
   };
 }
+
+export function incrementOverdue(counts: Map<string, number>, ownerId: string) {
+  if (ownerId) counts.set(ownerId, (counts.get(ownerId) ?? 0) + 1);
+}

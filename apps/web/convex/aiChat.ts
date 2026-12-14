@@ -5,7 +5,7 @@ import { action, internalMutation, internalQuery } from "./_generated/server";
 import { publicBranchId, requireActor } from "./security";
 import { adapterConfig, aiSettingsFor, capabilityModeOf, globalStopped, platformAvailable, spentMicros, tenantModeOf } from "./aiPolicy";
 import { aiDomainPort } from "./domain";
-import { anthropicChatModel, type ChatEffort } from "./aiChatModel";
+import { configuredChatModel } from "./aiChatModel";
 import {
   chatBlocked,
   chatMessages,
@@ -340,11 +340,6 @@ class StreamFlusher {
   }
 }
 
-function effort(): ChatEffort {
-  const value = (process.env.RIVET_AI_CHAT_EFFORT ?? "").trim().toLowerCase();
-  return value === "medium" || value === "high" ? value : "low";
-}
-
 export const respond = action({
   args: { ...requestFields, messageId: v.string() },
   handler: async (ctx, args): Promise<{ status: string }> => {
@@ -406,10 +401,7 @@ export const respond = action({
         { type: "text", text: modelText },
       ];
 
-      const apiKey = process.env.RIVET_AI_API_KEY;
-      const model: ChatModel = config.mode === "live" && config.baseUrl && config.model && apiKey
-        ? anthropicChatModel({ baseUrl: config.baseUrl, model: config.model, effort: effort() }, apiKey)
-        : fixtureChatModel();
+      const model: ChatModel = configuredChatModel(config) ?? fixtureChatModel();
 
       const outcome = await runChatTurn({
         model,

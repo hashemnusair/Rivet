@@ -1589,7 +1589,7 @@ export interface MembershipSummary extends Membership {
   branchName: string;
   planFreezeAllowanceDays: number;
   outstanding: Money;
-  /** Non-collectible balance for a successor term that has not begun yet. */
+  /** Balance due when a successor term starts. Some gyms accept advance payment. */
   upcomingAmount?: Money;
 }
 
@@ -2300,6 +2300,8 @@ export type LeadMembershipSelection =
  * never exist as a member without the membership that was sold.
  */
 export interface CompleteLeadSaleInput extends ConvertLeadInput {
+  existingMemberId?: UUID;
+  confirmedFamilyMemberIds?: UUID[];
   membership: LeadMembershipSelection;
   startDate: ISODate;
   idempotencyKey: string;
@@ -2465,25 +2467,33 @@ export interface CheckInLookupInput {
   query: string; // member number, phone, name fragment, or QR payload
 }
 
+/** Another branch may verify admission without receiving a member profile. */
+export type VisitingMember = Pick<MemberSummary, "id" | "memberNumber" | "fullName" | "fullNameAr"> & {
+  entryOnly: true;
+};
+export type CheckInMember = MemberSummary | VisitingMember;
+
 export interface CheckInPreview {
   found: boolean;
-  member?: MemberSummary;
+  member?: CheckInMember;
   membership?: MembershipSummary;
   decision: CheckInDecision;
   reasonCodes: CheckInReasonCode[];
   message: string;
   criticalNotes?: string;
   /**
-   * Present only when the lookup matched several people. The desk must pick
+   * Present only when the lookup requires a choice, even for one partial match. The desk must pick
    * one (their member number resolves uniquely) before any decision is shown.
    */
   candidates?: MemberSummary[];
+  candidateCount?: number;
 }
 
 export interface CreateCheckInInput {
   memberId: UUID;
   branchId: UUID;
   source?: "search" | "qr" | "manual";
+  memberNumber?: string;
   entryPassToken?: string;
 }
 
@@ -2495,7 +2505,7 @@ export interface CheckInResult {
   checkInId?: UUID;
   decision: CheckInDecision;
   reasonCodes: CheckInReasonCode[];
-  member: MemberSummary;
+  member: CheckInMember;
   membership?: MembershipSummary;
   occurredAt?: ISODateTime;
   message: string;
@@ -3336,7 +3346,12 @@ export interface AuditEvent {
 // ---------------------------------------------------------------------------
 
 export interface DashboardKpis {
+  /** The legacy revenue* fields are gross collections. */
   revenueToday: Money;
+  refundsToday: Money;
+  refundsThisMonth: Money;
+  netCollectionsToday: Money;
+  netCollectionsThisMonth: Money;
   revenueThisMonth: Money;
   revenuePrevMonth: Money;
   outstandingTotal: Money;
@@ -3788,6 +3803,10 @@ export interface OperationalPolicies {
     enforceOperatingHours: boolean;
   };
   membership: {
+    allowRenewalPrepayment?: boolean;
+    allowDirectLeadSale?: boolean;
+    requireClearBalanceToCancel?: boolean;
+    refundReviewThresholdMinor?: number;
     allowOverlappingMemberships: boolean;
     renewalWindowDays: number;
     minimumFreezeDays: number;

@@ -73,12 +73,28 @@ exports[`dashboard over a gym with history > keeps KPIs, retention alerts and th
       "activeLeads": 4,
       "checkInsToday": 1,
       "expiredUnactioned": 2,
+      "netCollectionsThisMonth": {
+        "amount": 37000,
+        "currency": "JOD",
+      },
+      "netCollectionsToday": {
+        "amount": 11000,
+        "currency": "JOD",
+      },
       "newMembersThisMonth": 0,
       "outstandingTotal": {
         "amount": 12000,
         "currency": "JOD",
       },
-      "overdueFollowUps": 1,
+      "overdueFollowUps": 3,
+      "refundsThisMonth": {
+        "amount": 3000,
+        "currency": "JOD",
+      },
+      "refundsToday": {
+        "amount": 3000,
+        "currency": "JOD",
+      },
       "renewalsDueNext7Days": 1,
       "revenuePrevMonth": {
         "amount": 15000,
@@ -138,7 +154,7 @@ exports[`dashboard over a gym with history > keeps KPIs, retention alerts and th
         "leadsConverted": 0,
         "name": "Sami Sales",
         "newSales": 8,
-        "overdueFollowUps": 1,
+        "overdueFollowUps": 3,
         "renewals": 1,
         "revenueCollected": {
           "amount": 30000,
@@ -720,12 +736,28 @@ exports[`dashboard over a gym with history > keeps KPIs, retention alerts and th
       "activeLeads": 4,
       "checkInsToday": 1,
       "expiredUnactioned": 2,
+      "netCollectionsThisMonth": {
+        "amount": 0,
+        "currency": "JOD",
+      },
+      "netCollectionsToday": {
+        "amount": 0,
+        "currency": "JOD",
+      },
       "newMembersThisMonth": 0,
       "outstandingTotal": {
         "amount": 0,
         "currency": "JOD",
       },
-      "overdueFollowUps": 1,
+      "overdueFollowUps": 0,
+      "refundsThisMonth": {
+        "amount": 0,
+        "currency": "JOD",
+      },
+      "refundsToday": {
+        "amount": 0,
+        "currency": "JOD",
+      },
       "renewalsDueNext7Days": 1,
       "revenuePrevMonth": {
         "amount": 0,
@@ -1111,12 +1143,28 @@ exports[`dashboard over a gym with history > keeps KPIs, retention alerts and th
       "activeLeads": 5,
       "checkInsToday": 0,
       "expiredUnactioned": 2,
+      "netCollectionsThisMonth": {
+        "amount": 39500,
+        "currency": "JOD",
+      },
+      "netCollectionsToday": {
+        "amount": 13500,
+        "currency": "JOD",
+      },
       "newMembersThisMonth": 1,
       "outstandingTotal": {
         "amount": 17000,
         "currency": "JOD",
       },
-      "overdueFollowUps": 1,
+      "overdueFollowUps": 3,
+      "refundsThisMonth": {
+        "amount": 3000,
+        "currency": "JOD",
+      },
+      "refundsToday": {
+        "amount": 3000,
+        "currency": "JOD",
+      },
       "renewalsDueNext7Days": 1,
       "revenuePrevMonth": {
         "amount": 31000,
@@ -1176,7 +1224,7 @@ exports[`dashboard over a gym with history > keeps KPIs, retention alerts and th
         "leadsConverted": 2,
         "name": "Sami Sales",
         "newSales": 12,
-        "overdueFollowUps": 1,
+        "overdueFollowUps": 3,
         "renewals": 1,
         "revenueCollected": {
           "amount": 30000,
@@ -1789,12 +1837,28 @@ exports[`dashboard over a gym with history > keeps KPIs, retention alerts and th
       "activeLeads": 5,
       "checkInsToday": 2,
       "expiredUnactioned": 2,
+      "netCollectionsThisMonth": {
+        "amount": 39500,
+        "currency": "JOD",
+      },
+      "netCollectionsToday": {
+        "amount": 13500,
+        "currency": "JOD",
+      },
       "newMembersThisMonth": 1,
       "outstandingTotal": {
         "amount": 17000,
         "currency": "JOD",
       },
-      "overdueFollowUps": 1,
+      "overdueFollowUps": 3,
+      "refundsThisMonth": {
+        "amount": 3000,
+        "currency": "JOD",
+      },
+      "refundsToday": {
+        "amount": 3000,
+        "currency": "JOD",
+      },
       "renewalsDueNext7Days": 1,
       "revenuePrevMonth": {
         "amount": 31000,
@@ -1854,7 +1918,7 @@ exports[`dashboard over a gym with history > keeps KPIs, retention alerts and th
         "leadsConverted": 2,
         "name": "Sami Sales",
         "newSales": 12,
-        "overdueFollowUps": 1,
+        "overdueFollowUps": 3,
         "renewals": 1,
         "revenueCollected": {
           "amount": 30000,
@@ -2461,12 +2525,28 @@ exports[`dashboard over a gym with history > keeps KPIs, retention alerts and th
       "activeLeads": 4,
       "checkInsToday": 1,
       "expiredUnactioned": 2,
+      "netCollectionsThisMonth": {
+        "amount": 37000,
+        "currency": "JOD",
+      },
+      "netCollectionsToday": {
+        "amount": 11000,
+        "currency": "JOD",
+      },
       "newMembersThisMonth": 0,
       "outstandingTotal": {
         "amount": 12000,
         "currency": "JOD",
       },
-      "overdueFollowUps": 1,
+      "overdueFollowUps": 3,
+      "refundsThisMonth": {
+        "amount": 3000,
+        "currency": "JOD",
+      },
+      "refundsToday": {
+        "amount": 3000,
+        "currency": "JOD",
+      },
       "renewalsDueNext7Days": 1,
       "revenuePrevMonth": {
         "amount": 15000,
@@ -2526,7 +2606,7 @@ exports[`dashboard over a gym with history > keeps KPIs, retention alerts and th
         "leadsConverted": 0,
         "name": "Sami Sales",
         "newSales": 8,
-        "overdueFollowUps": 1,
+        "overdueFollowUps": 3,
         "renewals": 1,
         "revenueCollected": {
           "amount": 30000,
@@ -3057,18 +3137,7 @@ exports[`dashboard over a gym with history > keeps KPIs, retention alerts and th
     },
   },
   "owner, branch B": {
-    "alerts": [
-      {
-        "actorName": "Sami Sales",
-        "detail": "Loyal member",
-        "href": "/audit",
-        "id": "audit-discount",
-        "kind": "pending_discount",
-        "occurredAt": "2026-10-14T12:00:00.000Z",
-        "severity": "warning",
-        "title": "Discount of 20% requested",
-      },
-    ],
+    "alerts": [],
     "branchRevenue": [
       {
         "activeMembers": 0,
@@ -3137,12 +3206,28 @@ exports[`dashboard over a gym with history > keeps KPIs, retention alerts and th
       "activeLeads": 1,
       "checkInsToday": 1,
       "expiredUnactioned": 0,
+      "netCollectionsThisMonth": {
+        "amount": 2500,
+        "currency": "JOD",
+      },
+      "netCollectionsToday": {
+        "amount": 2500,
+        "currency": "JOD",
+      },
       "newMembersThisMonth": 1,
       "outstandingTotal": {
         "amount": 5000,
         "currency": "JOD",
       },
       "overdueFollowUps": 0,
+      "refundsThisMonth": {
+        "amount": 0,
+        "currency": "JOD",
+      },
+      "refundsToday": {
+        "amount": 0,
+        "currency": "JOD",
+      },
       "renewalsDueNext7Days": 0,
       "revenuePrevMonth": {
         "amount": 16000,
@@ -3589,12 +3674,28 @@ exports[`dashboard over a gym with history > keeps KPIs, retention alerts and th
       "activeLeads": 5,
       "checkInsToday": 2,
       "expiredUnactioned": 2,
+      "netCollectionsThisMonth": {
+        "amount": 0,
+        "currency": "JOD",
+      },
+      "netCollectionsToday": {
+        "amount": 0,
+        "currency": "JOD",
+      },
       "newMembersThisMonth": 1,
       "outstandingTotal": {
         "amount": 0,
         "currency": "JOD",
       },
-      "overdueFollowUps": 1,
+      "overdueFollowUps": 3,
+      "refundsThisMonth": {
+        "amount": 0,
+        "currency": "JOD",
+      },
+      "refundsToday": {
+        "amount": 0,
+        "currency": "JOD",
+      },
       "renewalsDueNext7Days": 1,
       "revenuePrevMonth": {
         "amount": 0,
@@ -3615,7 +3716,7 @@ exports[`dashboard over a gym with history > keeps KPIs, retention alerts and th
         "leadsConverted": 2,
         "name": "Sami Sales",
         "newSales": 12,
-        "overdueFollowUps": 1,
+        "overdueFollowUps": 3,
         "renewals": 1,
         "revenueCollected": {
           "amount": 30000,
@@ -4033,12 +4134,28 @@ exports[`dashboard over a gym with history > keeps KPIs, retention alerts and th
       "activeLeads": 1,
       "checkInsToday": 1,
       "expiredUnactioned": 0,
+      "netCollectionsThisMonth": {
+        "amount": 0,
+        "currency": "JOD",
+      },
+      "netCollectionsToday": {
+        "amount": 0,
+        "currency": "JOD",
+      },
       "newMembersThisMonth": 1,
       "outstandingTotal": {
         "amount": 0,
         "currency": "JOD",
       },
       "overdueFollowUps": 0,
+      "refundsThisMonth": {
+        "amount": 0,
+        "currency": "JOD",
+      },
+      "refundsToday": {
+        "amount": 0,
+        "currency": "JOD",
+      },
       "renewalsDueNext7Days": 0,
       "revenuePrevMonth": {
         "amount": 0,
@@ -4364,12 +4481,28 @@ exports[`dashboard over a gym with history > keeps KPIs, retention alerts and th
       "activeLeads": 5,
       "checkInsToday": 0,
       "expiredUnactioned": 2,
+      "netCollectionsThisMonth": {
+        "amount": 39500,
+        "currency": "JOD",
+      },
+      "netCollectionsToday": {
+        "amount": 13500,
+        "currency": "JOD",
+      },
       "newMembersThisMonth": 1,
       "outstandingTotal": {
         "amount": 17000,
         "currency": "JOD",
       },
-      "overdueFollowUps": 1,
+      "overdueFollowUps": 3,
+      "refundsThisMonth": {
+        "amount": 3000,
+        "currency": "JOD",
+      },
+      "refundsToday": {
+        "amount": 3000,
+        "currency": "JOD",
+      },
       "renewalsDueNext7Days": 1,
       "revenuePrevMonth": {
         "amount": 31000,
@@ -4429,7 +4562,7 @@ exports[`dashboard over a gym with history > keeps KPIs, retention alerts and th
         "leadsConverted": 2,
         "name": "Sami Sales",
         "newSales": 12,
-        "overdueFollowUps": 1,
+        "overdueFollowUps": 3,
         "renewals": 1,
         "revenueCollected": {
           "amount": 30000,
@@ -5042,12 +5175,28 @@ exports[`dashboard over a gym with history > keeps KPIs, retention alerts and th
       "activeLeads": 5,
       "checkInsToday": 2,
       "expiredUnactioned": 2,
+      "netCollectionsThisMonth": {
+        "amount": 39500,
+        "currency": "JOD",
+      },
+      "netCollectionsToday": {
+        "amount": 13500,
+        "currency": "JOD",
+      },
       "newMembersThisMonth": 1,
       "outstandingTotal": {
         "amount": 17000,
         "currency": "JOD",
       },
-      "overdueFollowUps": 1,
+      "overdueFollowUps": 3,
+      "refundsThisMonth": {
+        "amount": 3000,
+        "currency": "JOD",
+      },
+      "refundsToday": {
+        "amount": 3000,
+        "currency": "JOD",
+      },
       "renewalsDueNext7Days": 1,
       "revenuePrevMonth": {
         "amount": 31000,
@@ -5107,7 +5256,7 @@ exports[`dashboard over a gym with history > keeps KPIs, retention alerts and th
         "leadsConverted": 2,
         "name": "Sami Sales",
         "newSales": 12,
-        "overdueFollowUps": 1,
+        "overdueFollowUps": 3,
         "renewals": 1,
         "revenueCollected": {
           "amount": 30000,
@@ -5714,12 +5863,28 @@ exports[`dashboard over a gym with history > keeps KPIs, retention alerts and th
       "activeLeads": 5,
       "checkInsToday": 2,
       "expiredUnactioned": 2,
+      "netCollectionsThisMonth": {
+        "amount": 39500,
+        "currency": "JOD",
+      },
+      "netCollectionsToday": {
+        "amount": 13500,
+        "currency": "JOD",
+      },
       "newMembersThisMonth": 1,
       "outstandingTotal": {
         "amount": 17000,
         "currency": "JOD",
       },
-      "overdueFollowUps": 1,
+      "overdueFollowUps": 3,
+      "refundsThisMonth": {
+        "amount": 3000,
+        "currency": "JOD",
+      },
+      "refundsToday": {
+        "amount": 3000,
+        "currency": "JOD",
+      },
       "renewalsDueNext7Days": 1,
       "revenuePrevMonth": {
         "amount": 31000,
@@ -5779,7 +5944,7 @@ exports[`dashboard over a gym with history > keeps KPIs, retention alerts and th
         "leadsConverted": 2,
         "name": "Sami Sales",
         "newSales": 12,
-        "overdueFollowUps": 1,
+        "overdueFollowUps": 3,
         "renewals": 1,
         "revenueCollected": {
           "amount": 30000,
@@ -6306,18 +6471,7 @@ exports[`dashboard over a gym with history > keeps KPIs, retention alerts and th
     },
   },
   "owner, today only, branch B": {
-    "alerts": [
-      {
-        "actorName": "Sami Sales",
-        "detail": "Loyal member",
-        "href": "/audit",
-        "id": "audit-discount",
-        "kind": "pending_discount",
-        "occurredAt": "2026-10-14T12:00:00.000Z",
-        "severity": "warning",
-        "title": "Discount of 20% requested",
-      },
-    ],
+    "alerts": [],
     "branchRevenue": [
       {
         "activeMembers": 0,
@@ -6386,12 +6540,28 @@ exports[`dashboard over a gym with history > keeps KPIs, retention alerts and th
       "activeLeads": 1,
       "checkInsToday": 1,
       "expiredUnactioned": 0,
+      "netCollectionsThisMonth": {
+        "amount": 2500,
+        "currency": "JOD",
+      },
+      "netCollectionsToday": {
+        "amount": 2500,
+        "currency": "JOD",
+      },
       "newMembersThisMonth": 1,
       "outstandingTotal": {
         "amount": 5000,
         "currency": "JOD",
       },
       "overdueFollowUps": 0,
+      "refundsThisMonth": {
+        "amount": 0,
+        "currency": "JOD",
+      },
+      "refundsToday": {
+        "amount": 0,
+        "currency": "JOD",
+      },
       "renewalsDueNext7Days": 0,
       "revenuePrevMonth": {
         "amount": 16000,

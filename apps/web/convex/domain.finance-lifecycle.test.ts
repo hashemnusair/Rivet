@@ -60,8 +60,14 @@ describe("Convex finance and reconciliation lifecycle", () => {
     expect(pendingAudit.items).toHaveLength(1);
     expect(pendingAudit.items.every((event) => event.approvalStatus === "pending")).toBe(true);
     await expectCode(manager.mutation(api.domain.mutate, operation("shifts.review", { shiftId: shiftOne.id, decision: "approved" })), "VALIDATION_ERROR");
+    const pending = await manager.query(api.domain.query, operation("audit.list", { approvalStatus: "pending", entityId: shiftOne.id })) as { items: { id: string }[] };
+    const closeId = pending.items[0]!.id;
     const approved = await manager.mutation(api.domain.mutate, operation("shifts.review", { shiftId: shiftOne.id, decision: "approved", note: "Count sheet and drawer recount both confirm the positive variance" })) as Shift;
     expect(approved.varianceApprovalStatus).toBe("approved");
+    expect(await manager.query(api.domain.query, operation("audit.list", { approvalStatus: "pending", entityId: shiftOne.id }))).toMatchObject({ totalItems: 0 });
+    expect(await manager.query(api.domain.query, operation("approvals.list", {}))).not.toContainEqual(expect.objectContaining({ id: closeId }));
+    expect((await manager.query(api.domain.query, operation("dashboard", {})) as { alerts: unknown[] }).alerts).not.toContainEqual(expect.objectContaining({ id: closeId }));
+    await expectCode(manager.mutation(api.domain.mutate, operation("approvals.review", { auditEventId: closeId, decision: "rejected", note: "Late conflicting decision" })), "VALIDATION_ERROR");
     const approvedAudit = await manager.query(api.domain.query, operation("audit.list", { approvalStatus: "approved", pageSize: 1 })) as { items: Array<{ approvalStatus?: string }>; totalItems: number };
     expect(approvedAudit.totalItems).toBeGreaterThan(0);
     expect(approvedAudit.items.every((event) => event.approvalStatus === "approved")).toBe(true);

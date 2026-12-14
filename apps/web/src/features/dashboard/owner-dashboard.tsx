@@ -62,6 +62,9 @@ export function OwnerDashboard() {
       ? Math.round(((kpis.revenueThisMonth.amount - kpis.revenuePrevMonth.amount) / kpis.revenuePrevMonth.amount) * 100)
       : undefined;
 
+  const refundContext = (refunds: ReturnType<typeof money>, net: ReturnType<typeof money>) =>
+    t("reportsWorkspace.refundsAndNet", { refunded: isolateLtr(format.money(refunds)), net: isolateLtr(format.money(net)) });
+
   return (
     <div className="space-y-5">
       <PageHeader
@@ -73,14 +76,15 @@ export function OwnerDashboard() {
       {/* KPI strip — one ruled panel, not six cards. It answers to its own width, so a docked Ask RIVET panel or a small laptop gets three columns instead of six squeezed ones. */}
       <div className="@container">
       <section aria-label={t("dashboard.owner.keyNumbers")} className="panel grid grid-cols-2 divide-line @xl:grid-cols-3 @xl:divide-x @5xl:grid-cols-6">
-        <KpiCell label={t("dashboard.owner.collectedToday")} loading={isLoading}>
+        <KpiCell label={t("dashboard.owner.collectedToday")} loading={isLoading}
+          context={kpis?.refundsToday?.amount ? refundContext(kpis.refundsToday, kpis.netCollectionsToday) : undefined}>
           <MoneyText money={kpis?.revenueToday ?? money(0)} />
         </KpiCell>
         <KpiCell
           label={t("dashboard.owner.collectedThisMonth")}
           loading={isLoading}
           context={
-            monthDelta !== undefined ? (
+            kpis?.refundsThisMonth?.amount ? refundContext(kpis.refundsThisMonth, kpis.netCollectionsThisMonth) : monthDelta !== undefined ? (
               <span className={cn("inline-flex items-center gap-0.5", monthDelta >= 0 ? "text-success-deep" : "text-danger")}>
                 <ArrowUpRight className={cn("size-3", monthDelta < 0 && "rotate-90")} aria-hidden />
                 {t(monthDelta >= 0 ? "dashboard.owner.monthUp" : "dashboard.owner.monthDown", { percent: isolateLtr(format.percent(Math.abs(monthDelta))) })}

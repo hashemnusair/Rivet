@@ -98,5 +98,8 @@ describe.skipIf(!process.env.RIVET_DASHBOARD_BENCH)("front desk and sales reads 
     const rows = await measureAll(t, await linkPayments(t));
     console.table(rows);
     expect(rows.length).toBeGreaterThan(0);
+    // Failed operations are retained in the table for diagnosis. A row alone
+    // is not evidence that the desk can complete the operation.
+    expect(rows.filter(row => !row.withinConvexLimits)).toEqual([]);
   }, 900_000);
 });

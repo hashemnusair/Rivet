@@ -127,14 +127,12 @@ export function checkInMessage({
 export function lookupMessage({
   message,
   query,
-  candidateCount,
   locale,
   t,
   isolate,
 }: {
   message: string;
   query: string;
-  candidateCount?: number;
   locale: Locale;
   t: TFunction;
   isolate: (value: string | number) => string;
@@ -148,9 +146,6 @@ export function lookupMessage({
   }
   if (message === "Keep typing — at least 3 characters.") {
     return t("deskCompletion.reception.lookup.queryTooShort", { count: 3 });
-  }
-  if (candidateCount && message === String(candidateCount) + " members match “" + trimmed + "”. Choose the right person to continue.") {
-    return t("deskCompletion.reception.lookup.matchCount", { count: candidateCount, query: safeQuery });
   }
   if (message === "No member matches “" + trimmed + "”.") {
     return t("deskCompletion.reception.lookup.noMatch", { query: safeQuery });

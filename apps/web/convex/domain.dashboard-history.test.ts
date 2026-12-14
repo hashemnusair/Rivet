@@ -52,6 +52,10 @@ describe("dashboard over a gym with history", () => {
     const owner = views["owner, all branches"]!;
     expect(owner.kpis).toEqual({
       revenueToday: money(16_500),
+      refundsToday: money(3_000),
+      refundsThisMonth: money(3_000),
+      netCollectionsToday: money(13_500),
+      netCollectionsThisMonth: money(39_500),
       revenueThisMonth: money(42_500),
       revenuePrevMonth: money(31_000),
       outstandingTotal: money(17_000),
@@ -60,7 +64,7 @@ describe("dashboard over a gym with history", () => {
       expiredUnactioned: 2,
       checkInsToday: 2,
       activeLeads: 5,
-      overdueFollowUps: 1,
+      overdueFollowUps: 3,
     });
     const atRisk = (view: Record<string, unknown>) => queueOf(view).filter((item) => item.kind === "at_risk").map((item) => [item.id, item.priority, item.detail, item.occurredAt]);
     expect(atRisk(owner)).toEqual([
@@ -85,6 +89,42 @@ describe("dashboard over a gym with history", () => {
     expect(await dashboardViews(t)).toEqual(views);
     expect(await dashboardViews(t, UNUSUAL_RANGES)).toEqual(unusual);
   }, 30_000);
+
+  it("finds an older allowed visit beyond a busy recent window, even on legacy rows", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(NOW));
+    const t = convexTest(schema, modules);
+    const { organization, branchA, branchB } = await seedHistory(t);
+    await t.run(async ctx => {
+      const stamp = Date.parse("2026-10-13T10:00:00.000Z");
+      const common = { organizationId: organization, branchId: branchA, createdAt: stamp, updatedAt: stamp };
+      for (let i = 0; i < 65; i++) {
+        const id = "extra-member-" + i;
+        await ctx.db.insert("domainRecords", { ...common, publicId: id, entityType: "member", memberPublicId: id,
+          data: { id, fullName: id, status: "active", homeBranchId: A, createdAt: new Date(stamp).toISOString() } });
+      }
+      // No memberPublicId on these old rows. The latest qualifying A visit is
+      // before the recent slice, a B visit and a blocked attempt at A.
+      const visit = async (id: string, memberId: string, occurredAt: string, branchId = A, decision = "allowed") =>
+        ctx.db.insert("domainRecords", { ...common, branchId: branchId === A ? branchA : branchB, publicId: id,
+          entityType: "checkIn", data: { id, memberId, occurredAt, branchId, decision, reasonCodes: ["OK"] } });
+      await visit("older", "dm-long-gone", "2026-08-01T10:00:00.000Z");
+      await visit("other-branch", "dm-long-gone", "2026-10-11T10:00:00.000Z", B);
+      await visit("blocked", "dm-long-gone", "2026-10-12T10:00:00.000Z", A, "blocked");
+      for (let i = 0; i < 1025; i++) {
+        await visit("busy-" + i, "extra-member-" + (i % 65), new Date(stamp + 1000 * i).toISOString());
+      }
+    });
+    const check = async () => {
+      const views = await dashboardViews(t, VIEWS.slice(0, 2));
+      const risk = (view: string) => queueOf(views[view]!).find(item => item.id === "at-risk:dm-long-gone");
+      expect(risk("owner, all branches")).toBeUndefined();
+      expect(risk("owner, branch A")?.occurredAt).toBe("2026-08-01T10:00:00.000Z");
+    };
+    await check();
+    await summariseVisits(t);
+    await check();
+  });
 
   it("keeps last visits current as check-ins are written after the backfill", async () => {
     vi.useFakeTimers();

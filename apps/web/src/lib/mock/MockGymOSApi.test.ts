@@ -1091,8 +1091,8 @@ describe("member creation", () => {
     const importedMember = (await api.listMembers({ search: "Consent Import", pageSize: 5 })).items[0];
     expect(importedMember).toBeDefined();
     expect(await api.getMember(importedMember!.id)).toMatchObject({
-      marketingOptIn: true,
-      marketingPreference: { optedIn: true, status: "unknown", source: "imported" },
+      marketingOptIn: false,
+      marketingPreference: { optedIn: false, status: "unknown", source: "imported" },
     });
   });
 
@@ -1386,6 +1386,22 @@ describe("membership sale and renewal", () => {
     expect(result.charge.discount.amount).toBe(discount.amount);
     expect(result.charge.total.amount).toBe(plan.basePrice.amount - discount.amount);
     expect(result.membership.discountReason).toBe("Ramadan promotion");
+  });
+
+  it("keeps a rejected deposit from leaving behind a phantom renewal", async () => {
+    const { operationalPolicies } = await api.getOrganizationSettings();
+    await api.updateOperationalPolicies({ ...operationalPolicies, membership: { ...operationalPolicies.membership, allowRenewalPrepayment: true } });
+    const item = (await api.listRenewalQueue({ bucket: "expiring", pageSize: 5 })).items[0]!;
+    const terms = () => api.listMemberships({ memberId: item.member.id });
+    const before = await terms();
+    const payment = { amount: money(1_000), method: "card" as const };
+    await expect(api.renewMembership(item.membership.id, { payment })).rejects.toThrow(/reference/);
+    expect(await terms()).toEqual(before);
+    const sale = await api.renewMembership(item.membership.id, { payment: { ...payment, externalReference: "DEMO-DEPOSIT" } });
+    expect(sale.charge.paidAmount.amount).toBe(1_000);
+    expect((await terms()).items.find(term => term.id === sale.membership.id)).toMatchObject({
+      outstanding: { amount: 0 }, upcomingAmount: { amount: sale.charge.total.amount - 1_000 },
+    });
   });
 
   it("keeps the previous term in history and links the renewal to it", async () => {

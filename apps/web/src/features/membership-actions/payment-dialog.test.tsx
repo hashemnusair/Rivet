@@ -2,6 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { MemberSummary } from "@/lib/domain/types";
+import { ApiError } from "@/lib/api/errors";
 import { money } from "@/lib/utils/money";
 import { renderWithApp, resetApiForTests } from "@/test/harness";
 import { CollectPaymentDialog } from "./payment-dialog";
@@ -181,6 +182,72 @@ describe("CollectPaymentDialog", () => {
     await user.type(amount, "٢٠");
     await waitFor(() => expect(screen.getByTestId("confirm-payment")).toHaveTextContent("Collect 20.000 JOD"));
     expect(screen.getByText("JOD 25.000")).toBeInTheDocument();
+  });
+
+  it("recovers a saved payment by reading the receipt after the desk loses the response", async () => {
+    const user = userEvent.setup();
+    const { api } = await renderWithApp(<div />);
+    const owing = (await api.listMembers({ membershipStatus: "outstanding", pageSize: 10 })).items.find(m => m.outstanding.amount > 0)!;
+    resetApiForTests();
+    const view = await renderWithApp(<CollectPaymentDialog open onOpenChange={() => {}} member={owing} />);
+    const write = view.api.createPayment.bind(view.api);
+    const create = vi.spyOn(view.api, "createPayment").mockImplementationOnce(async (...args) => {
+      await write(...args);
+      throw new TypeError("Synthetic dropped response");
+    });
+    const lookup = vi.spyOn(view.api, "getDeskOutcome");
+    await user.click(await screen.findByTestId("confirm-payment"));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/could not confirm the payment/i);
+    expect(screen.getByTestId("confirm-payment")).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Check saved result" }));
+    expect(await screen.findByText(/already recorded/i)).toBeInTheDocument();
+    expect(lookup).toHaveBeenCalledWith({ kind: "payment", memberId: owing.id, idempotencyKey: create.mock.calls[0]![1] });
+    expect(screen.getByRole("link", { name: /receipt/i })).toBeInTheDocument();
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("confirm-payment")).toBeDisabled();
+  });
+
+  it("checks first and keeps the original key when the request never reached the server", async () => {
+    const user = userEvent.setup();
+    const { api } = await renderWithApp(<div />);
+    const owing = (await api.listMembers({ membershipStatus: "outstanding", pageSize: 10 })).items.find(m => m.outstanding.amount > 0)!;
+    resetApiForTests();
+    const view = await renderWithApp(<CollectPaymentDialog open onOpenChange={() => {}} member={owing} />);
+    const create = vi.spyOn(view.api, "createPayment").mockRejectedValueOnce(new TypeError("Synthetic offline"));
+    const lookup = vi.spyOn(view.api, "getDeskOutcome").mockRejectedValueOnce(new TypeError("Still offline"));
+    await user.click(await screen.findByTestId("confirm-payment"));
+    await user.click(await screen.findByRole("button", { name: "Check saved result" }));
+    await waitFor(() => expect(lookup).toHaveBeenCalledTimes(1));
+    expect(screen.getByTestId("confirm-payment")).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Check saved result" }));
+    await screen.findByText(/no saved record/i);
+    expect(create).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByTestId("confirm-payment"));
+    await screen.findByTestId("payment-collected");
+    expect(create.mock.calls[1]![1]).toBe(create.mock.calls[0]![1]);
+  });
+
+  it("retains an unresolved attempt if a retry is rejected before the first write commits", async () => {
+    const user = userEvent.setup();
+    const { api } = await renderWithApp(<div />);
+    const owing = (await api.listMembers({ membershipStatus: "outstanding", pageSize: 10 })).items.find(m => m.outstanding.amount > 0)!;
+    resetApiForTests();
+    const view = await renderWithApp(<CollectPaymentDialog open onOpenChange={() => {}} member={owing} />);
+    const write = view.api.createPayment.bind(view.api);
+    const create = vi.spyOn(view.api, "createPayment")
+      .mockRejectedValueOnce(new TypeError("Synthetic lost connection"))
+      .mockRejectedValueOnce(ApiError.of("CONFLICT", "Shift changed."));
+    await user.click(await screen.findByTestId("confirm-payment"));
+    await user.click(await screen.findByRole("button", { name: "Check saved result" }));
+    await screen.findByText(/no saved record/i);
+    await user.click(screen.getByTestId("confirm-payment"));
+    const check = await screen.findByRole("button", { name: "Check saved result" });
+    expect(screen.getByTestId("confirm-payment")).toBeDisabled();
+    await write(...create.mock.calls[0]!);
+    await user.click(check);
+    await screen.findByText(/already recorded/i);
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(create.mock.calls[1]![1]).toBe(create.mock.calls[0]![1]);
   });
 
   it("retries a failed request with the same idempotency key and rotates it once the draft changes", async () => {

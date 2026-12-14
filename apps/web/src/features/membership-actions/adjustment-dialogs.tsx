@@ -333,6 +333,8 @@ export function CancelMembershipDialog({
   const [serverError, setServerError] = useState<string | null>(null);
   const [owedPaid, setOwedPaid] = useState(false);
   const owes = Boolean(owed && owed.amount > 0);
+  const settings = useApiQuery(qk.settings, (api) => api.getOrganizationSettings());
+  const blocked = owes && settings.data?.operationalPolicies.membership.requireClearBalanceToCancel === true;
   const form = useForm<ReasonValues>({ resolver: zodResolver(reasonSchema), defaultValues: { reason: "" } });
   useEffect(() => {
     if (open) {
@@ -365,12 +367,12 @@ export function CancelMembershipDialog({
             <bdi>{membership.memberName}</bdi> · <bdi>{membership.planName}</bdi> · {t("renewFlow.sale.dateRange", { start: isolate(readableDate(membership.startDate)), end: isolate(readableDate(membership.endDate)) })}
           </DialogDescription>
         </DialogHeader>
-        <form onSubmit={form.handleSubmit((v) => mutation.mutate(v))}>
+        <form onSubmit={form.handleSubmit((v) => { if (!blocked) mutation.mutate(v); })}>
           <DialogBody className="space-y-4">
             <div className="rounded-md border border-danger/30 bg-danger-bg/50 px-3 py-2.5 text-[13px] text-danger">
               {t("renewFlow.adjust.cancel.warning")}
             </div>
-            {owes && owed ? (
+            {blocked ? <p role="alert">{t("apiErrors.clearBalanceFirst")}</p> : owes && owed ? (
               <div className="rounded-md border border-warning/40 bg-warning-bg/50 px-3 py-3" data-testid="cancel-owed-question">
                 <p className="text-[13.5px] font-medium text-ink">{t("renewFlow.adjust.cancel.owedQuestion", { amount: isolateLtr(format.money(owed)) })}</p>
                 <label className="mt-2.5 flex min-h-9 cursor-pointer items-center gap-2.5 text-[13.5px] text-ink" data-touch-target>
@@ -387,7 +389,7 @@ export function CancelMembershipDialog({
           <DialogFooter>
             {serverError ? <p role="alert" className="me-auto text-[12.5px] text-danger">{serverError}</p> : null}
             <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>{t("renewFlow.adjust.cancel.keep")}</Button>
-            <Button type="submit" variant="signal" loading={mutation.isPending}>{t("renewFlow.adjust.cancel.submit")}</Button>
+            <Button type="submit" variant="signal" disabled={blocked} loading={mutation.isPending}>{t("renewFlow.adjust.cancel.submit")}</Button>
           </DialogFooter>
         </form>
       </DialogContent>

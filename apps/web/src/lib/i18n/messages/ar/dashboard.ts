@@ -63,7 +63,7 @@ export const dashboard: typeof En = {
     openLeadsContext: "{count} فرصة مفتوحة",
     needsAttention: "يتطلب انتباهك",
     fullAuditTrail: "سجل التغييرات الكامل",
-    revenueByBranch: "الإيرادات حسب الفرع — 30 يومًا",
+    revenueByBranch: "التحصيلات حسب الفرع — 30 يومًا",
     operatingPriorities: "أولويات التشغيل",
     renewalsDue: "تجديدات مستحقة خلال 7 أيام",
     renewalsDueDetail: "{count} منتهية دون اشتراك أحدث",

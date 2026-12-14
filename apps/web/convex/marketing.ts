@@ -7,6 +7,8 @@ export function marketingStatusFromProvenance(
   source: unknown,
   optedIn: unknown,
 ): "explicit_opt_in" | "explicit_opt_out" | "unknown" {
+  // Honor an imported refusal. An imported yes is not attributable consent.
+  if (source === "imported" && optedIn === false) return "explicit_opt_out";
   if ((source === "staff_selected" || source === "member_selected") && typeof optedIn === "boolean") {
     return optedIn ? "explicit_opt_in" : "explicit_opt_out";
   }

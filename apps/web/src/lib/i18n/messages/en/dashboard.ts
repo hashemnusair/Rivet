@@ -62,7 +62,7 @@ export const dashboard = {
     openLeadsContext: "{count} open leads",
     needsAttention: "Needs attention",
     fullAuditTrail: "Full audit trail",
-    revenueByBranch: "Revenue by branch — 30 days",
+    revenueByBranch: "Collections by branch — 30 days",
     operatingPriorities: "Operating priorities",
     renewalsDue: "Renewals due next 7 days",
     renewalsDueDetail: "{count} expired without a newer membership",

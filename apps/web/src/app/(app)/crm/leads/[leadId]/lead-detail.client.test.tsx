@@ -152,6 +152,34 @@ describe("CRM lead workflow language and transitions", () => {
     expect((await api.getLead(leadId)).activities).toContainEqual(expect.objectContaining({ type: "lead_contact_updated" }));
   });
 
+  it("checks the household before a direct sale and leaves the original profile alone", async () => {
+    const api = new MockGymOSApi();
+    api.setBehavior({ latencyMs: 0 });
+    window.sessionStorage.setItem("rivet.demo.persona", "owner");
+    const session = await api.getSession();
+    const branchId = session.activeBranchId ?? session.branches[0]!.id;
+    const { operationalPolicies } = await api.getOrganizationSettings();
+    await api.updateOperationalPolicies({ ...operationalPolicies, membership: { ...operationalPolicies.membership, allowDirectLeadSale: true } });
+    const phone = "+962790000082";
+    const parent = (await api.createMember({ fullName: "Parent Example", phone, gender: "male", homeBranchId: branchId, preferredLanguage: "ar" })).member;
+    const lead = await api.createLead({ fullName: "Another Example", phone, branchId, source: "walk_in" });
+    navigation.leadId = lead.id;
+    renderLead(api);
+    const user = userEvent.setup();
+    await user.click(await screen.findByTestId("sell-membership"));
+    const create = await screen.findByRole("radio", { name: /different family member/i });
+    await user.selectOptions(screen.getByRole("combobox", { name: "Gender" }), "female");
+    expect(screen.getByTestId("confirm-membership-sale")).toBeDisabled();
+    await user.click(create);
+    await waitFor(() => expect(screen.getByTestId("confirm-membership-sale")).toBeEnabled());
+    await user.click(screen.getByTestId("confirm-membership-sale"));
+    await waitFor(() => expect(navigation.replace).toHaveBeenCalled());
+    const saved = await api.getLead(lead.id);
+    expect(saved.trialBooking).toBeUndefined();
+    expect(saved.convertedMemberId).not.toBe(parent.id);
+    expect((await api.getMember(parent.id)).preferredLanguage).toBe("ar");
+  });
+
   it("uses the selected sale language and navigates directly with a stable pending state", async () => {
     const api = new MockGymOSApi();
     await prepareLead(api, "completed");

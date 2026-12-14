@@ -1962,6 +1962,9 @@ export default defineSchema({
     // timeline read only the slice they show. Records without an ISO
     // `data.occurredAt` index under undefined and sort first.
     .index("by_organization_type_occurred", ["organizationId", "entityType", "data.occurredAt"])
+    // Older visits can lack memberPublicId. Match backfill attribution and
+    // business time when looking up the last admitted visit before it finishes.
+    .index("by_org_type_member_occurred", ["organizationId", "entityType", "data.memberId", "data.occurredAt"])
     .index("by_type_customer_user", ["entityType", "customerUserPublicId"])
     .index("by_type_customer_profile", ["entityType", "customerProfilePublicId"])
     .index("by_type_export_expiry", ["entityType", "exportExpiresAt"])

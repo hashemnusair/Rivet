@@ -1,3 +1,4 @@
+import { identityColumns } from "./member-identity";
 import { isCalendarDate } from "../utils/dates";
 import { searchKey } from "../utils/text";
 import { createTranslator, type TFunction } from "../i18n/core";
@@ -10,6 +11,11 @@ import { buildCsvDocument, formatMinorUnits } from "@/lib/exports/csv";
 export type ImportMatrix = string[][];
 
 const FIELD_ALIASES: Record<MemberImportField, string[]> = {
+  sharedPhone: ["shared_phone", "family_phone", "هاتف_مشترك"],
+  memberNumber: ["member_number", "legacy_member_number", "membership_number", "member_no", "رقم_العضو", "رقم_المشترك", "رقم_العضوية"],
+  preferredLanguage: ["preferred_language", "language", "اللغة", "اللغة_المفضلة"],
+  marketingOptOut: ["marketing_opt_out", "do_not_market", "رفض_التسويق"],
+  marketingOptIn: ["marketing_opt_in", "marketing_consent", "الموافقة_على_التسويق"],
   fullName: ["full_name", "fullname", "name", "member", "member_name", "customer_name", "client_name", "اسم", "الاسم", "اسم_العضو", "اسم_العميل"],
   phone: ["phone", "phone_number", "mobile", "mobile_number", "telephone", "contact_number", "رقم", "الهاتف", "رقم_الهاتف", "موبايل"],
   gender: ["gender", "sex", "member_gender", "الجنس", "النوع"],
@@ -26,7 +32,7 @@ const FIELD_ALIASES: Record<MemberImportField, string[]> = {
   historicalPaymentReference: ["payment_reference", "legacy_payment_reference", "receipt_reference", "مرجع_الدفع"],
 };
 
-export const OPTIONAL_MEMBERSHIP_IMPORT_FIELDS: Array<{ field: Exclude<MemberImportField, "fullName" | "phone" | "gender" | "email">; label: string }> = [
+export const OPTIONAL_MEMBERSHIP_IMPORT_FIELDS: Array<{ field: Exclude<MemberImportField, "fullName" | "phone" | "gender" | "email" | (typeof identityColumns)[number]>; label: string }> = [
   { field: "sourcePlanName", label: "Current plan" },
   { field: "membershipStartDate", label: "Membership starts" },
   { field: "membershipEndDate", label: "Membership ends" },
@@ -85,8 +91,13 @@ function csvCell(value: string | number | undefined): string {
 
 export function mappedMemberCsv(matrix: ImportMatrix, mapping: MemberImportColumnMapping): string {
   const rows = matrix.slice(1).filter((row) => row.some((cell) => cell.trim()));
-  const fields: MemberImportField[] = ["fullName", "phone", "gender", "email", ...OPTIONAL_MEMBERSHIP_IMPORT_FIELDS.map(({ field }) => field)];
+  const fields: MemberImportField[] = ["fullName", "phone", "gender", "email", ...OPTIONAL_MEMBERSHIP_IMPORT_FIELDS.map(({ field }) => field), ...identityColumns.filter(field => mapping[field] != null)];
   const headers: Record<MemberImportField, string> = {
+    sharedPhone: "shared_phone",
+    memberNumber: "member_number",
+    preferredLanguage: "preferred_language",
+    marketingOptIn: "marketing_opt_in",
+    marketingOptOut: "marketing_opt_out",
     fullName: "full_name",
     phone: "phone",
     gender: "gender",
@@ -120,8 +131,8 @@ export function rejectedMemberRowsCsv(rows: MemberImportRow[], currency = "JOD",
   return buildCsvDocument({
     locale,
     title: t("memberMigration.rejectedTitle"),
-    headers: [t("memberMigration.sourceRow"), t("common.label.fullName"), t("common.label.phone"), t("memberProfile.details.gender"), t("common.label.email"), t("memberMigration.sourcePlan"), t("memberMigration.membershipStarts"), t("memberMigration.membershipEnds"), t("memberMigration.outstandingBalance"), t("memberMigration.currency"), t("memberMigration.result"), t("memberMigration.attention")],
-    rows: rejected.map((row) => [row.rowNumber, row.fullName, row.phone, row.gender ? t(row.gender === "male" ? "memberProfile.details.male" : "memberProfile.details.female") : "", row.email, row.sourcePlanName, row.membershipStartDate && isCalendarDate(row.membershipStartDate) ? f.date(row.membershipStartDate) : row.membershipStartDate ?? "", row.membershipEndDate && isCalendarDate(row.membershipEndDate) ? f.date(row.membershipEndDate) : row.membershipEndDate ?? "", formatMinorUnits(row.openingBalanceMinor, currency), currency, t(row.status === "duplicate" ? "memberMigration.duplicate" : row.status === "invalid" ? "memberMigration.needsFix" : "memberMigration.skipped"), memberImportErrors(t, row).join(locale === "ar" ? "؛ " : "; ")]),
+    headers: [t("memberMigration.sourceRow"), t("common.label.fullName"), t("common.label.phone"), t("memberProfile.details.gender"), t("common.label.email"), t("memberMigration.memberNumber"), t("memberMigration.sourcePlan"), t("memberMigration.membershipStarts"), t("memberMigration.membershipEnds"), t("memberMigration.outstandingBalance"), t("memberMigration.currency"), t("memberMigration.result"), t("memberMigration.attention")],
+    rows: rejected.map((row) => [row.rowNumber, row.fullName, row.phone, row.gender ? t(row.gender === "male" ? "memberProfile.details.male" : "memberProfile.details.female") : "", row.email, row.memberNumber, row.sourcePlanName, row.membershipStartDate && isCalendarDate(row.membershipStartDate) ? f.date(row.membershipStartDate) : row.membershipStartDate ?? "", row.membershipEndDate && isCalendarDate(row.membershipEndDate) ? f.date(row.membershipEndDate) : row.membershipEndDate ?? "", formatMinorUnits(row.openingBalanceMinor, currency), currency, t(row.status === "duplicate" ? "memberMigration.duplicate" : row.status === "invalid" ? "memberMigration.needsFix" : "memberMigration.skipped"), memberImportErrors(t, row).join(locale === "ar" ? "؛ " : "; ")]),
     emptyMessage: t("memberMigration.noRejected"),
   });
 }
@@ -129,4 +140,23 @@ export function rejectedMemberRowsCsv(rows: MemberImportRow[], currency = "JOD",
 export function importColumnLabel(t: TFunction, field: typeof OPTIONAL_MEMBERSHIP_IMPORT_FIELDS[number]["field"]): string {
   const keys = {"sourcePlanName": "memberMigration.currentPlan", "membershipStartDate": "memberMigration.membershipStarts", "membershipEndDate": "memberMigration.membershipEnds", "remainingVisits": "memberMigration.visitsRemaining", "freezeStartDate": "memberMigration.freezeStarts", "freezeEndDate": "memberMigration.freezeEnds", "openingBalance": "memberMigration.outstandingBalance", "historicalPaidTotal": "memberMigration.historicalPaid", "historicalPaymentDate": "memberMigration.historicalPaymentDate", "historicalPaymentReference": "memberMigration.historicalReference"} as const;
   return t(keys[field]);
+}
+
+/** Sum only the rows committed by this batch, including earlier chunks. */
+export function reconcileMemberImport(rows: MemberImportRow[], cutoff: string) {
+  const totals = { added: 0, skipped: 0, terms: 0, expired: 0, shared: 0, opening: 0, historical: 0 };
+  for (const row of rows) {
+    if (row.status !== "committed") {
+      if (row.status !== "valid") totals.skipped++;
+      continue;
+    }
+    totals.added++;
+    if (row.sharedPhone) totals.shared++;
+    if (!row.planId) continue;
+    totals.terms++;
+    if (row.membershipEndDate && row.membershipEndDate < cutoff) totals.expired++;
+    totals.opening += row.openingBalanceMinor ?? 0;
+    totals.historical += row.historicalPaidMinor ?? 0;
+  }
+  return totals;
 }

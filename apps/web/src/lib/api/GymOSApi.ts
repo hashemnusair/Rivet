@@ -178,6 +178,7 @@ export interface PlanListQuery extends ListQuery {
 }
 
 export interface MembershipListQuery extends ListQuery {
+  unpaidRenewals?: boolean;
   status?: MembershipEffectiveStatus;
   branchId?: UUID;
   memberId?: UUID;
@@ -250,6 +251,10 @@ export interface UserListQuery extends ListQuery {
 }
 
 export interface MemberImportRow {
+  sharedPhone?: boolean;
+  memberNumber?: string;
+  preferredLanguage?: "en" | "ar";
+  marketingOptIn?: boolean;
   rowNumber: number;
   fullName: string;
   phone: string;
@@ -276,6 +281,11 @@ export interface MemberImportRow {
 }
 
 export type MemberImportField =
+  | "sharedPhone"
+  | "memberNumber"
+  | "preferredLanguage"
+  | "marketingOptIn"
+  | "marketingOptOut"
   | "fullName"
   | "phone"
   | "gender"
@@ -295,6 +305,7 @@ export type MemberImportPlanMapping = Record<string, UUID>;
 export type MemberImportStatus = "preview" | "processing" | "completed" | "undoing" | "undone";
 
 export interface MemberImportPreviewInput {
+  includeExpiredTerms?: boolean;
   csv: string;
   branchId: UUID;
   sourceFileName?: string;
@@ -306,6 +317,7 @@ export interface MemberImportPreviewInput {
 }
 
 export interface MemberImportPreview {
+  includeExpiredTerms?: boolean;
   id: string;
   branchId: string;
   totalRows: number;
@@ -1114,6 +1126,10 @@ export interface CustomerExperience {
 // remains available only for explicit preview/test workflows.
 // ---------------------------------------------------------------------------
 
+export type DeskWrite = "payment" | "sale" | "renewal";
+export type DeskLookup = { kind: DeskWrite; memberId: string; idempotencyKey: string };
+export type DeskOutcome = { receiptId?: string; membershipId?: string };
+
 export interface GymOSApi {
   // Session
   getSession(): Promise<Session>;
@@ -1382,6 +1398,8 @@ export interface GymOSApi {
   createPayment(input: CreatePaymentInput, idempotencyKey: string): Promise<ReceiptDetail>;
   refundPayment(paymentId: UUID, input: RefundPaymentInput): Promise<ReceiptDetail>;
   voidPayment(paymentId: UUID, input: VoidPaymentInput): Promise<ReceiptDetail>;
+  /** Check a previous attempt without recording another charge or payment. */
+  getDeskOutcome(input: DeskLookup): Promise<DeskOutcome | null>;
   getReceipt(receiptId: UUID): Promise<ReceiptDetail>;
   checkoutRetail(input: RetailCheckoutInput): Promise<ReceiptDetail & { receiptId: UUID; retailSale: import("@/lib/domain/types").RetailSale }>;
   refundRetailSale(saleId: UUID, input: RefundRetailSaleInput): Promise<ReceiptDetail & { retailSale: import("@/lib/domain/types").RetailSale }>;

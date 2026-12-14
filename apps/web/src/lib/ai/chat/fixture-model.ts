@@ -1,6 +1,7 @@
 import type { ChatModel, ChatModelRequest, ModelBlock, ModelStreamEvent, ModelTurnResult } from "./engine";
 import { ChatModelError } from "./engine";
 import { attachedOf, messageOf } from "./prompt";
+import { latinDigits } from "../../utils/text";
 import { addDays, todayISODate } from "../../utils/dates";
 
 /**
@@ -119,7 +120,8 @@ function reasonOf(question: string): string | undefined {
   return match ? match[1]!.replace(/[.!?؟]+$/, "").trim() : undefined;
 }
 
-function daysOf(question: string): number | undefined {
+function daysOf(text: string): number | undefined {
+  const question = latinDigits(text);
   const weeks = /(\d+)\s*(?:weeks?|أسابيع|أسبوع)/i.exec(question);
   if (weeks) return Number(weeks[1]) * 7;
   const days = /(\d+)\s*(?:days?|أيام|يوم)/i.exec(question);
@@ -327,9 +329,14 @@ function answerFor(output: ToolOutput, lang: Lang, question = ""): string {
       const kpis = (data.kpis ?? {}) as Row;
       const queue = (data.todayQueue ?? {}) as Row;
       const items = Array.isArray(queue.items) ? (queue.items as Row[]) : [];
+      const adjustments = kpis.refundsToday && kpis.netCollectionsToday
+        ? ar
+          ? " المستردّ اليوم " + money(kpis.refundsToday, lang) + " والصافي " + money(kpis.netCollectionsToday, lang) + "."
+          : " Refunds today are " + money(kpis.refundsToday, lang) + ", leaving " + money(kpis.netCollectionsToday, lang) + " net."
+        : "";
       const head = ar
-        ? `الإيرادات اليوم **${money(kpis.revenueToday, lang)}** (هذا الشهر: ${money(kpis.revenueThisMonth, lang)}). عدد التجديدات المستحقة هذا الأسبوع: ${count(kpis.renewalsDueNext7Days, 0)}، وعدد المتابعات المتأخرة: ${count(kpis.overdueFollowUps, 0)}.`
-        : `Revenue today is **${money(kpis.revenueToday, lang)}** (${money(kpis.revenueThisMonth, lang)} this month). ${count(kpis.renewalsDueNext7Days, 0)} renewals are due this week and ${count(kpis.overdueFollowUps, 0)} follow-ups are overdue.`;
+        ? `إجمالي التحصيلات اليوم **${money(kpis.revenueToday, lang)}** (هذا الشهر: ${money(kpis.revenueThisMonth, lang)}).${adjustments} عدد التجديدات المستحقة هذا الأسبوع: ${count(kpis.renewalsDueNext7Days, 0)}، وعدد المتابعات المتأخرة: ${count(kpis.overdueFollowUps, 0)}.`
+        : `Gross collections today are **${money(kpis.revenueToday, lang)}** (${money(kpis.revenueThisMonth, lang)} this month).${adjustments} ${count(kpis.renewalsDueNext7Days, 0)} renewals are due this week and ${count(kpis.overdueFollowUps, 0)} follow-ups are overdue.`;
       if (!items.length) return `${head}\n\n${ar ? "لا يوجد ما يتطلب انتباهك الآن." : "Nothing needs your attention right now."}`;
       const lines = items.slice(0, 5).map((item) => `- **${text(item.title)}**${item.detail ? ` · ${text(item.detail)}` : ""}`);
       return `${head}\n\n${ar ? "يتطلب انتباهك أولًا:" : "Needs attention first:"}\n${lines.join("\n")}${more(count(queue.totalItems, items.length), lines.length, lang, { en: "Today's list", ar: "قائمة اليوم" })}`;

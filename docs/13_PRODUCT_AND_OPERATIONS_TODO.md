@@ -27,11 +27,16 @@ are not recorded and belong to item 3.
    TODO-007/011/012 concurrency evidence), Hashem's walkthrough retests, the
    read-only Production checks, the 17 October batch's post-release checks, and
    signed-in use of the dated classes, retention and checklist screens.
+   The [local operating day](12_SYSTEM_MAPS_AND_RELEASE_RUNBOOK.md#pilot-operating-day--13-december-2026)
+   exercises the invitation, claim, repeated collection, competing desks and
+   branch close with simulated identities. Real sessions and devices remain open.
 4. [ ] Recovery and operations: a restore rehearsal from a Production export, named
    monitoring and incident owners, an uptime monitor on `/api/health`, the edge/WAF
    controls, and a capacity check at pilot load. The rollback, restore and incident
    runbook is drafted at the top of docs/12 (9 November 2026) for the owners to
-   confirm.
+   confirm. The 13 December local rehearsal restored selected operating-day
+   records and a sample file to a fresh test database. A full backup restore
+   and measured recovery time are still required.
 5. [ ] Legal and commercial: legal entity, registration, address and tax facts;
    counsel review of the documents (Terms 1.2 vs Agreement 1.2 wording); the
    commercial catalogue; the subscription-reconciliation policy and its activation;
@@ -638,8 +643,11 @@ Claude on Test Gym.**
 - [ ] **AI-6.5 Production acceptance on Test Gym with live Claude** — the release itself is
   done (CURRENT_STATE); the signed-in walkthrough, stops and spend check in docs/12 "Ask
   RIVET release and acceptance" steps 4–6 are not.
-- [ ] **AI-6.6 Live answer evaluation** — a held-out set of questions with expected
-  records and figures, run against the deployment like `aiEvaluation:runLive`. Not built.
+- [ ] **AI-6.6 Live answer evaluation** — the local candidate includes
+  `aiEvaluation:runChatLive` for four held-out member and balance questions
+  in Arabic and English. The simulated provider and scoring tests passed.
+  Record a complete live run against the intended model and deployment.
+  See docs/12, “Wazen balance evaluation”.
 - Known limits: answers are read-only by design; the preview model recognises a fixed set
   of intents; conversations are not shared between staff; a busy screen may register its
   record a moment after the panel opens, so suggested questions can change once.
@@ -670,7 +678,8 @@ frontend 2026-10-28T21:59Z by the Git-triggered Production deployment of `09b028
   not pills. `features/ask-rivet/window-motion.ts`; docs/09 "How the window opens".)*
 - [ ] **AI-7.7 Live acceptance** — with live Claude on Test Gym: propose, dismiss and
   confirm one of each action; check the audit rows and that a trainer is never offered a
-  card. Not done.
+  card. The 13 December fixture tests exercise renewals, freezes and early
+  returns, including audit and replay. The live check remains open.
 - Known limits: actions are the three above only; a renewal cannot take payment or change
   plan or price (use the member page); proposals are for one member at a time.
 

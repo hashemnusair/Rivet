@@ -45,6 +45,28 @@ describe("member import", () => {
     expect(screen.getByText("Bring over current memberships")).toBeInTheDocument();
   });
 
+  it("carries Arabic columns and an opt-out from a file through to the saved profile", async () => {
+    const user = userEvent.setup();
+    const { api } = await renderWithApp(<MemberImportPage />, { branchId: BRANCH_ABD });
+    const csv = "full_name,phone,gender,رقم المشترك,اللغة المفضلة,رفض التسويق\nTest Visitor,0797876543,female,000504,العربية,نعم";
+    const file = new File([csv], "members.csv", { type: "text/csv" });
+    Object.defineProperty(file, "text", { value: vi.fn().mockResolvedValue(csv) });
+    await user.upload(screen.getByLabelText("Choose member file"), file);
+    const check = await screen.findByRole("button", { name: "Check members" });
+    await waitFor(() => expect(check).toBeEnabled());
+    await user.click(check);
+    const commit = await screen.findByRole("button", { name: "Import 1 member" });
+    expect(screen.getAllByText("000504").length).toBeGreaterThan(0);
+    await user.click(commit);
+    await waitFor(async () => {
+      const members = await api.listMembers({ search: "Test Visitor" });
+      expect(members.items[0]?.memberNumber).toBe("000504");
+      expect(await api.getMember(members.items[0]!.id)).toMatchObject({
+        preferredLanguage: "ar", marketingPreference: { status: "explicit_opt_out", source: "imported" },
+      });
+    });
+  });
+
   it("keeps pasting CSV as an explicit secondary path", async () => {
     const user = userEvent.setup();
     await renderWithApp(<MemberImportPage />, { branchId: BRANCH_ABD });

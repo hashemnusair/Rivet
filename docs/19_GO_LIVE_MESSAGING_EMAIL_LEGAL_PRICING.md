@@ -1,6 +1,69 @@
 # Go-live decisions: messaging, operational email, legal documents, pricing
 
-## Current status — reconciled 17 October 2026
+## Current commercial offer
+
+As of 12 December 2026, only **Basic and Pro** are for sale to new gyms. Use the prices in the
+[plan catalogue](../apps/web/convex/planCatalogue.ts) and the
+[public pricing calculation](../apps/web/src/lib/public/pricing.ts).
+The October catalogue in section 4 is historical. Keep existing invoices,
+agreements and retired plan records intact.
+
+These are base prices in JOD before any applicable tax, discount codes or
+add-ons. Annual billing discounts the recurring subscription by 5%.
+Onboarding is charged once on the first invoice.
+
+| Plan | Monthly | Onboarding | First monthly payment | Annual subscription | First annual payment |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Basic | 49 | 75 | 124 | 558.600 | 633.600 |
+| Pro | 199 | 150 | 349 | 2,268.600 | 2,418.600 |
+
+Basic starts with one branch, 300 active members, five accounts and 900
+operational emails per month. Optional paid capacity can cover a second
+branch. Pro includes all modules, unlimited branches, members and accounts,
+and 10,000 operational emails per month. A gym that needs its entrance
+hardware to update automatically needs a separate feasibility review.
+Reception and QR check-in do not by themselves operate a gate.
+
+### Copy for founder and legal review
+
+The landing page, signup and invoice already distinguish recurring fees
+and onboarding. Keep those amounts tied to the selected plan and billing
+cycle. Use the same explanation in the next reviewed Terms and agreement.
+
+> Your first payment covers the selected billing period and a one-time
+> onboarding fee. Subsequent subscription payments cover the selected
+> billing period. Your order shows the amounts before you pay.
+
+> تشمل الدفعة الأولى رسوم فترة الفوترة المختارة ورسوم التهيئة لمرة واحدة.
+> وتغطي دفعات الاشتراك اللاحقة فترة الفوترة المختارة. تظهر المبالغ في طلبك قبل الدفع.
+
+The following items still need confirmation before asking a gym to sign.
+These notes do not change any published terms or signed records.
+
+- **Onboarding.** Terms 1.2, section 05, says onboarding is included.
+  The first monthly Pro invoice includes JOD 199 for the subscription and
+  JOD 150 for onboarding. Show both line items and the JOD 349 subtotal
+  wherever the customer accepts the offer.
+- **Duration.** Terms 1.2 defaults to twelve months. Agreement 1.3
+  continues until ended with at least 30 days' written notice, effective
+  at the close of the billing period in which the notice expires. Confirm
+  one rule, including how prepaid annual service ends. Billing frequency
+  alone does not settle the commitment.
+- **Cancellation.** The 30 November decision keeps the in-app request as
+  a request for contact. It does not start the notice period. Make the
+  written-notice route explicit in both languages once the agreement
+  contacts are confirmed.
+- **Before publication.** Confirm the contracting entity, contact details,
+  registration, address, tax treatment, payment deadline, activation timing
+  and the beta availability commitment. Issue reviewed versions in both
+  languages. Preserve the signed text and hashes for earlier versions.
+
+Check [pricing examples](../apps/web/src/lib/public/pricing.test.ts),
+[public Terms](../apps/web/src/lib/i18n/messages/en/publicTerms.ts),
+[agreement text](../apps/web/convex/legalAgreementText.ts) and
+[the implementation handoff](../CURRENT_STATE.md) together.
+
+## Historical status · 17 October 2026
 
 The 7 October release below shipped the operational-email safeguards and the
 Clerk → Resend relay code. Strict recipient allowlisting, persistent hard-bounce
@@ -126,18 +189,9 @@ Deployment evidence is recorded in CURRENT_STATE.md.
 
 ### Commercial/legal review status and next actions
 
-Implemented launch defaults are Starter JOD 39/month, Growth 89 and Pro 199,
-with one one-time onboarding fee of JOD 75 on every plan (since 19 October
-2026; it was 75/150/300 by plan before) and a 5% annual
-subscription discount. Enterprise is quote-only, on the website and in the
-console: each Enterprise gym is billed its own monthly quote
-(`organizations.quotedPriceMinor`, since 21 October 2026). RIVET records the
-quote when it approves the application, or with Billing → Gyms → **Change
-plan**. The catalogue's JOD 500 row only bills an Enterprise gym with no quote
-on record. Current limits, allowances and modules are in section 4. These
-implementation facts do not establish founder sign-off or legal approval.
-`BRAND_LEGAL` is empty: legal entity, registration, address and tax treatment
-must be provided by the founders and verified with counsel/accountant.
+The October launch pricing was superseded by Basic and Pro. See the
+[current commercial offer](#current-commercial-offer)
+above for the current fees and unresolved wording.
 
 The review brief, human-readable source snapshot and outreach draft are in
 [`legal-review/2026-10-07/REVIEW_BRIEF.md`](legal-review/2026-10-07/REVIEW_BRIEF.md).
@@ -146,8 +200,8 @@ and review the existing Arabic documents in parallel. The lawyer's name/email ha
 but not supplied, so **no external request has been sent and review has not
 started**. This is a recipient blocker, not a requirement to delay preparation.
 The Terms' twelve-month default conflicts with the agreement's continuing
-term/30-day notice. Terms omit Enterprise; the agreement contains older
-`rivet.jo` links. Preserve signed versions and issue a new reviewed version.
+term and 30-day notice. Agreement 1.3 corrected the public domain on
+9 November 2026. Preserve signed versions and issue a new reviewed version.
 
 ### Validation completed
 
@@ -323,7 +377,7 @@ page currently contains a plural spelling in its prose.
 |---|---|---|
 | Privacy policy | `/privacy` | Draft 1.1 · 14 September 2026 (WhatsApp-only wording) |
 | Terms of service with the data processing addendum | `/terms` | Draft 1.2 · 15 October 2026: adds section 11, Beta period, for counsel review (see the review brief addendum). 1.1 · 14 September 2026 is in git and the 7 October snapshot. |
-| Subscription agreement, signed at onboarding | blocking modal in the app shell (owner); copy under `/settings?section=agreement`; `/platform/agreements` (RIVET) | Version 1.2 · 4 September 2026; counsel review outstanding |
+| Subscription agreement, signed at onboarding | blocking modal in the app shell (owner); copy under `/settings?section=agreement`; `/platform/agreements` (RIVET) | Version 1.3 · 9 November 2026. Counsel review outstanding |
 
 These are existing draft commitments, not verified legal approval. The Terms'
 12-month default and agreement's continuing term/30-day notice need review,
@@ -588,7 +642,10 @@ Two limits worth knowing:
 - The ID number is not field-level encrypted; access control and audit stand
   in for it in this release.
 
-## 4. Commercial launch catalogue — 7 October 2026
+## 4. Historical commercial launch catalogue — 7 October 2026
+
+The catalogue and changes below record earlier releases. Use the current
+commercial offer at the top of this guide for new sales.
 
 Changed 19 October 2026: one onboarding fee for every plan, and new gyms pay
 their first invoice before they get access instead of starting a trial month.

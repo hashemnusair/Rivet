@@ -104,11 +104,13 @@ import {
   phoneSearchMatches,
 } from "../src/lib/utils/contact";
 import { instantFallsInTenantDateRange } from "../src/lib/utils/dates";
-import { finalizeTodayQueue, type TodayQueueSortableItem } from "../src/lib/dashboard/today-queue";
+import { incrementOverdue, finalizeTodayQueue, type TodayQueueSortableItem } from "../src/lib/dashboard/today-queue";
 import { BRIEF_QUEUE_LIMIT, buildOperatingBrief, type BriefQueueItem, type BriefScope, type BriefSourceInput, type BriefSourceKey, type OperatingBrief } from "./operatingBrief";
 import { memberVisitsReady, recordMemberVisit } from "./qolMaintenance";
 import { buildDuplicateCandidatePairs, type DuplicateCandidatePair } from "../src/lib/members/duplicate-candidates";
-import { MAX_LOOKUP_CANDIDATES, resolveMemberLookup } from "../src/lib/members/lookup";
+import { DEFAULT_GYM_RULES, directSaleAllowed, isRenewalTerm, readGymRules, resolveLeadMember } from "../src/lib/domain/gym-rules";
+import { duplicateNumber, importIdentities, ImportContacts } from "../src/lib/imports/member-identity";
+import { MAX_LOOKUP_CANDIDATES, isPhoneInput, memberNumberKey, resolveMemberLookup } from "../src/lib/members/lookup";
 import { completedByContactOutcome, describeContactOutcome, followUpTaskTitle, isContactOutcome, resolveFollowUpTasks, shouldClearLeadFollowUp } from "../src/lib/crm/contact-outcomes";
 import { deriveRetentionRisks } from "../src/lib/retention/at-risk";
 import { buildCsvDocument, exportList, formatMinorUnits, type CsvValue } from "../src/lib/exports/csv";
@@ -217,6 +219,7 @@ const DEFAULT_OPERATIONAL_POLICIES = {
     enforceOperatingHours: false,
   },
   membership: {
+    ...DEFAULT_GYM_RULES,
     allowOverlappingMemberships: false,
     renewalWindowDays: 14,
     minimumFreezeDays: 1,
@@ -537,7 +540,7 @@ function marketingPreferenceRecord(input: Data, actor: ActorContext, fallbackOpt
   }
   const optedIn = typeof input.marketingOptIn === "boolean" ? input.marketingOptIn : fallbackOptedIn;
   const status = marketingStatusFromProvenance(source, input.marketingOptIn);
-  const explicit = status !== "unknown";
+  const explicit = source !== "imported" && status !== "unknown";
   return {
     optedIn,
     status,
@@ -1086,7 +1089,7 @@ function matchesSearch(values: unknown[], search?: string): boolean {
     if (typeof value !== "string") return false;
     return searchKey(value).includes(query)
       || searchKey(value).replace(/[\s\-]/g, "").includes(compact)
-      || phoneSearchMatches(value, query);
+      || (isPhoneInput(query) && phoneSearchMatches(value, query));
   });
 }
 
@@ -1147,11 +1150,15 @@ function inActorScope(actor: ActorContext, record: DomainRecord): boolean {
   return actor.branchScope === "all" || !record.branchId || actor.branchIds.includes(record.branchId);
 }
 
-async function recordsOf(ctx: ReadContext, actor: ActorContext, entityType: string): Promise<DomainRecord[]> {
-  const records = await ctx.db
+async function organizationRecords(ctx: ReadContext, actor: ActorContext, entityType: string): Promise<DomainRecord[]> {
+  return await ctx.db
     .query("domainRecords")
     .withIndex("by_organization_type", (q) => q.eq("organizationId", actor.organization._id).eq("entityType", entityType))
     .collect();
+}
+
+async function recordsOf(ctx: ReadContext, actor: ActorContext, entityType: string): Promise<DomainRecord[]> {
+  const records = await organizationRecords(ctx, actor, entityType);
   if (actor.branchScope === "all") return records;
   return records.filter((record) => inActorScope(actor, record));
 }
@@ -1191,38 +1198,54 @@ async function checkInsSince(ctx: ReadContext, actor: ActorContext, sinceMs: num
 /** Above this many members a list reads every summary row once instead of one index range per member. */
 const PER_MEMBER_READ_LIMIT = 60;
 
-/**
- * Each member's latest admitted visit. Once the one-off backfill has
- * summarised older check-ins this reads the `memberVisit` rows (one per
- * member and branch); until then it reads the check-ins themselves, as
- * before. A short list is read per member. `scoped` keeps only visits at the
- * actor's branches,
- * matching the list views; a single profile has always shown every branch.
- */
-async function lastVisitByMember(ctx: ReadContext, actor: ActorContext, memberIds: readonly string[] | undefined, scoped: boolean): Promise<Map<string, string>> {
+/** The dashboard may show one branch. Profiles also include visits away from home. */
+async function lastVisitByMember(
+  ctx: ReadContext, actor: ActorContext, memberIds: readonly string[], scoped: boolean, branchId?: string,
+): Promise<Map<string, string>> {
   const latest = new Map<string, string>();
-  const keep = (memberId: string, occurredAt: string | undefined) => {
-    if (occurredAt && (!latest.has(memberId) || occurredAt > latest.get(memberId)!)) latest.set(memberId, occurredAt);
-  };
+  const ids = new Set(memberIds);
+  if (!ids.size) return latest;
   const organizationId = actor.organization._id;
-  const ids = memberIds ? [...new Set(memberIds)] : undefined;
-  const perMember = Boolean(ids && ids.length <= PER_MEMBER_READ_LIMIT);
-  const read = (entityType: "memberVisit" | "checkIn") => perMember
-    ? Promise.all(ids!.map((id) => ctx.db.query("domainRecords").withIndex("by_organization_member_type", (q) => q.eq("organizationId", organizationId).eq("memberPublicId", id).eq("entityType", entityType)).collect())).then((rows) => rows.flat())
-    : ctx.db.query("domainRecords").withIndex("by_organization_type", (q) => q.eq("organizationId", organizationId).eq("entityType", entityType)).collect();
+  const keep = (row: DomainRecord) => {
+    if (scoped && !inActorScope(actor, row)) return;
+    const visit = data(row.data);
+    if (branchId && visit.branchId !== branchId) return;
+    if (row.entityType === "checkIn" && visit.decision === "blocked") return;
+    const memberId = stringValue(visit.memberId);
+    const at = optionalString(row.entityType === "memberVisit" ? visit.lastVisitAt : visit.occurredAt);
+    if (ids.has(memberId) && at && at > (latest.get(memberId) ?? "")) latest.set(memberId, at);
+  };
   if (await memberVisitsReady(ctx)) {
-    for (const row of await read("memberVisit")) {
-      if (scoped && !inActorScope(actor, row)) continue;
-      const visit = data(row.data);
-      keep(stringValue(visit.memberId), optionalString(visit.lastVisitAt));
-    }
+    const rows = ids.size <= PER_MEMBER_READ_LIMIT
+      ? (await Promise.all([...ids].map(id => recordsOfMember(ctx, organizationId, id, "memberVisit")))).flat()
+      : await organizationRecords(ctx, actor, "memberVisit");
+    for (const row of rows) keep(row);
     return latest;
   }
-  for (const row of await read("checkIn")) {
-    if (scoped && !inActorScope(actor, row)) continue;
-    const checkIn = data(row.data);
-    if (checkIn.decision === "blocked") continue;
-    keep(stringValue(checkIn.memberId), optionalString(checkIn.occurredAt));
+
+  // While summaries are incomplete, a single recent slice normally resolves
+  // most of a list. Never assume absence from that slice means no visit.
+  if (ids.size > PER_MEMBER_READ_LIMIT) {
+    const recentLimit = 1_024;
+    const recent = await ctx.db.query("domainRecords")
+      .withIndex("by_organization_type_occurred", q => q.eq("organizationId", organizationId).eq("entityType", "checkIn"))
+      .order("desc").take(recentLimit);
+    for (const row of recent) keep(row);
+    if (recent.length < recentLimit) return latest;
+  }
+  // Seek directly to each unresolved member, newest business date first.
+  // Keep going past blocked entries and visits outside the selected branch.
+  const missing = [...ids].filter(id => !latest.has(id));
+  for (let start = 0; start < missing.length; start += PER_MEMBER_READ_LIMIT) {
+    await Promise.all(missing.slice(start, start + PER_MEMBER_READ_LIMIT).map(async id => {
+      const rows = ctx.db.query("domainRecords")
+        .withIndex("by_org_type_member_occurred", q => q.eq("organizationId", organizationId).eq("entityType", "checkIn").eq("data.memberId", id))
+        .order("desc");
+      for await (const row of rows) {
+        keep(row);
+        if (latest.has(id)) break;
+      }
+    }));
   }
   return latest;
 }
@@ -2117,6 +2140,9 @@ async function validatedOperationalPolicies(ctx: MutationCtx, actor: ActorContex
   const value = data(raw);
   const entry = data(value.entry);
   const membership = data(value.membership);
+  const saved = data(data((await settingsData(ctx, actor)).operationalPolicies).membership);
+  const rules = readGymRules(membership, readGymRules(saved) ?? DEFAULT_GYM_RULES);
+  if (!rules) domainError("VALIDATION_ERROR", "Check membership and refund settings.", { message: { key: "apiErrors.gymRulesInvalid" }, correlationId: actor.correlationId });
   const personalTraining = data(value.personalTraining);
   const classBooking = data(value.classBooking);
   const retention = data(value.retention);
@@ -2233,7 +2259,7 @@ async function validatedOperationalPolicies(ctx: MutationCtx, actor: ActorContex
   if (calendarStartHour !== undefined && calendarEndHour !== undefined && calendarEndHour <= calendarStartHour) domainError("VALIDATION_ERROR", "The calendar must end after it starts.", { correlationId: actor.correlationId });
   return {
     entry: { outstandingBalance, expiryWarningDays, duplicateScanWindowMinutes, enforceOperatingHours: booleanValue(entry.enforceOperatingHours) },
-    membership: { allowOverlappingMemberships: booleanValue(membership.allowOverlappingMemberships), renewalWindowDays, minimumFreezeDays, maximumExtensionDays },
+    membership: { ...rules, allowOverlappingMemberships: booleanValue(membership.allowOverlappingMemberships), renewalWindowDays, minimumFreezeDays, maximumExtensionDays },
     referrals: { enabled: booleanValue(referrals.enabled), rewardDays: referralRewardDays, maxRewardDaysPerWindow: referralCapDays, windowDays: referralWindowDays },
     memberFreezes: { requestsEnabled: booleanValue(memberFreezes.requestsEnabled), freeFreezesPerWindow, extraFreezeFeeMinor, maxDaysPerFreeze, windowDays: freezeWindowDays },
     personalTraining: { sessionDurationMinutes: 60, bookingHorizonDays, cancellationCutoffHours },
@@ -2556,11 +2582,10 @@ async function retentionQueueItems(ctx: ReadContext, actor: ActorContext, input:
   requirePermission(actor, "crm.read");
   const branchId = optionalString(input.branchId);
   if (branchId) assertBranchAccess(actor, await branchByPublicId(ctx, actor.organization._id, branchId));
-  const [memberRows, membershipRows, visits, snoozeRows] = await Promise.all([
-    memberRecords(ctx, actor),
+  const memberRows = await memberRecords(ctx, actor);
+  const [membershipRows, visits, snoozeRows] = await Promise.all([
     membershipRecords(ctx, actor),
-    // Inactivity needs each member's latest admitted visit, not every check-in.
-    lastVisitByMember(ctx, actor, undefined, true),
+    lastVisitByMember(ctx, actor, memberRows.map(row => row.publicId), true),
     recordsOf(ctx, actor, "retentionState"),
   ]);
   const policies = data((await settingsData(ctx, actor)).operationalPolicies);
@@ -2725,7 +2750,7 @@ async function toMemberSummaries(ctx: ReadContext, actor: ActorContext, values: 
   });
 }
 
-async function recordOfOptional(ctx: ReadContext, actor: ActorContext, entityType: string, id: string): Promise<DomainRecord | null> {
+async function organizationRecord(ctx: ReadContext, actor: ActorContext, entityType: string, id: string): Promise<DomainRecord | null> {
   if (!id) return null;
   const record = await ctx.db
     .query("domainRecords")
@@ -2733,9 +2758,12 @@ async function recordOfOptional(ctx: ReadContext, actor: ActorContext, entityTyp
       q.eq("organizationId", actor.organization._id).eq("entityType", entityType).eq("publicId", id),
     )
     .unique();
-  if (!record) return null;
-  if (record.branchId && actor.branchScope === "selected" && !actor.branchIds.includes(record.branchId)) return null;
   return record;
+}
+
+async function recordOfOptional(ctx: ReadContext, actor: ActorContext, entityType: string, id: string): Promise<DomainRecord | null> {
+  const record = await organizationRecord(ctx, actor, entityType, id);
+  return record && inActorScope(actor, record) ? record : null;
 }
 
 async function toMemberDetail(ctx: ReadContext, actor: ActorContext, value: Data): Promise<Data> {
@@ -3221,15 +3249,25 @@ async function receiptDetail(ctx: ReadContext, actor: ActorContext, receiptId: s
   };
 }
 
+// Keep historical audit events immutable. A close reviewed from the drawer
+// (including older closes) has its decision on the shift itself.
+async function approvalDecisions(ctx: ReadContext, actor: ActorContext, events: Doc<"auditEvents">[], shiftRecords?: DomainRecord[]) {
+  const reviews = await recordsOf(ctx, actor, "approvalReview");
+  const decisions = new Map(reviews.map(review => [stringValue(data(review.data).auditEventId), stringValue(data(review.data).decision)]));
+  const closes = events.filter(event => event.action === "shift.close_variance" && event.approvalStatus === "pending");
+  if (closes.length) {
+    const shifts = shiftRecords ?? await recordsOf(ctx, actor, "shift");
+    const statuses = new Map(shifts.map(shift => [shift.publicId, data(shift.data).varianceApprovalStatus]));
+    for (const event of closes) {
+      const status = statuses.get(event.entityPublicId);
+      if (status === "approved" || status === "rejected") decisions.set(event.publicId, status);
+    }
+  }
+  return decisions;
+}
+
 async function auditPage(ctx: QueryCtx, actor: ActorContext, input: Data) {
   requirePermission(actor, "audit.read");
-  const approvalReviews = await recordsOf(ctx, actor, "approvalReview");
-  const reviewDecisions = new Map(
-    approvalReviews.map((review) => {
-      const value = data(review.data);
-      return [stringValue(value.auditEventId), stringValue(value.decision)] as const;
-    }),
-  );
   let rows = await ctx.db
     .query("auditEvents")
     .withIndex("by_organization_occurred", (q) => q.eq("organizationId", actor.organization._id))
@@ -3255,6 +3293,7 @@ async function auditPage(ctx: QueryCtx, actor: ActorContext, input: Data) {
     instantFallsInTenantDateRange(row.occurredAt, actor.organization.timezone || TZ_FALLBACK, from, to) &&
     matchesSearch([row.summary, row.entityLabel, row.actorName, row.action], optionalString(input.search)),
   );
+  const reviewDecisions = await approvalDecisions(ctx, actor, rows);
   const mapped = await Promise.all(rows.map(async (row) => ({
     id: row.publicId,
     organizationId: publicOrganizationId(actor.organization),
@@ -4223,7 +4262,7 @@ async function createEntryPass(ctx: MutationCtx, input: Data): Promise<Data> {
     domainError("NOT_FOUND", "Membership not found.");
   }
   const member = (await ctx.db.query("domainRecords").withIndex("by_organization_type", (q) => q.eq("organizationId", membership.organizationId).eq("entityType", "member")).collect())
-    .find((row) => data(row.data).id === membershipData.memberId || data(row.data).memberNumber === membershipData.memberNumber);
+    .find((row) => membershipData.memberId ? row.publicId === membershipData.memberId : Boolean(membershipData.memberNumber) && data(row.data).memberNumber === membershipData.memberNumber);
   const passId = crypto.randomUUID();
   const expiresAt = Date.now() + ENTRY_PASS_TTL_MS;
   const payload = base64UrlEncode(new TextEncoder().encode(JSON.stringify({
@@ -5646,7 +5685,8 @@ async function staffExportRows(ctx: ReadContext, actor: ActorContext, kind: Staf
   if (kind === "audit") {
     let events = await ctx.db.query("auditEvents").withIndex("by_organization_occurred", (q) => q.eq("organizationId", actor.organization._id)).order("desc").collect();
     if (actor.branchScope === "selected") events = events.filter((event) => !event.branchId || actor.branchIds.includes(event.branchId));
-    return events.map((event) => ({ id: event.publicId, branchId: event.branchId ? branchPublicIdsByInternalId.get(String(event.branchId)) : undefined, actorName: event.actorName, actorRole: event.actorRole, category: event.category, action: event.action, entityType: event.entityType, entityLabel: event.entityLabel, summary: event.summary, reason: event.reason, approvalStatus: event.approvalStatus, occurredAt: utcIso(event.occurredAt) }))
+    const decisions = await approvalDecisions(ctx, actor, events);
+    return events.map((event) => ({ id: event.publicId, branchId: event.branchId ? branchPublicIdsByInternalId.get(String(event.branchId)) : undefined, actorName: event.actorName, actorRole: event.actorRole, category: event.category, action: event.action, entityType: event.entityType, entityLabel: event.entityLabel, summary: event.summary, reason: event.reason, approvalStatus: decisions.get(event.publicId) ?? event.approvalStatus, occurredAt: utcIso(event.occurredAt) }))
       .filter((row) => exportMatchesFilters(row, filters, timezone))
       .map((event) => ({
         "When": copy.dateTime(event.occurredAt, timezone),
@@ -6887,8 +6927,23 @@ async function queryData(ctx: QueryCtx, operation: string, input: Data, request:
       const memberId = recordId(input.memberId);
       await recordOf(ctx, actor, "member", memberId);
       const identityIds = await memberIdentityIds(ctx, actor, memberId);
-      let events = (await recordsOfMemberIdentity(ctx, actor, memberId, "timeline")).map((record) => data(record.data)).filter((event) => identityIds.includes(stringValue(event.memberId)));
-      if (Array.isArray(input.types)) events = events.filter((event) => arrayValue(input.types).includes(event.type));
+      const history = (await recordsOfMemberIdentity(ctx, actor, memberId, "timeline"))
+        .filter(record => identityIds.includes(stringValue(data(record.data).memberId)));
+      const combined = new Map(history.map(record => [record._id, data(record.data)]));
+      if (hasPermission(actor, "crm.read")) {
+        const leadIds = new Set(history.filter(record => inActorScope(actor, record) && data(record.data).type === "lead_converted")
+          .map(record => stringValue(data(record.data).leadId)).filter(Boolean));
+        for (const leadId of leadIds) {
+          const lead = await recordOfOptional(ctx, actor, "lead", leadId);
+          if (!lead || !identityIds.includes(stringValue(data(lead.data).convertedMemberId))) continue;
+          for (const record of await recordsOfLead(ctx, actor.organization._id, leadId, "timeline")) {
+            const event = data(record.data);
+            if (inActorScope(actor, record) && event.leadId === leadId && !event.memberId) combined.set(record._id, event);
+          }
+        }
+      }
+      let events = [...combined.values()];
+      if (arrayValue(input.types).length) events = events.filter(event => arrayValue(input.types).includes(event.type));
       events.sort((a, b) => stringValue(b.occurredAt).localeCompare(stringValue(a.occurredAt)));
       return page(events, input);
     }
@@ -6920,6 +6975,8 @@ async function queryData(ctx: QueryCtx, operation: string, input: Data, request:
       if (input.memberId) items = items.filter((membership) => membership.memberId === input.memberId);
       if (input.status) items = items.filter((membership) => membership.status === input.status);
       if (input.paymentStatus) items = items.filter((membership) => membership.paymentStatus === input.paymentStatus);
+      if (input.unpaidRenewals === true) items = items.filter((term) => isRenewalTerm(term) &&
+        (amountOf(term.upcomingAmount) > 0 || amountOf(term.outstanding) > 0));
       items = items.filter((membership) => matchesSearch([membership.memberName, membership.memberNumber, membership.planName], optionalString(input.search)));
       items = sortRecords(items, input.sort ?? "-endDate", (membership, key) => stringValue(membership[key]));
       return page(items, input);
@@ -7107,23 +7164,33 @@ async function queryData(ctx: QueryCtx, operation: string, input: Data, request:
       const entryPass = await resolveEntryPass(ctx, actor, query, branchId);
       // A profile merged into another one must never be the record the desk
       // acts on: its survivor carries the membership and the balance.
-      const members = (await memberRecords(ctx, actor)).map((record) => data(record.data)).filter((item) => !optionalString(item.mergedIntoMemberId));
+      const records = (await organizationRecords(ctx, actor, "member")).filter(record => !data(record.data).mergedIntoMemberId);
+      const isPass = query.startsWith(ENTRY_PASS_PREFIX + ".");
+      const exact = records.filter(record => isPass
+        ? entryPass && record.publicId === entryPass.payload.memberId
+        : memberNumberKey(stringValue(data(record.data).memberNumber)) === memberNumberKey(query));
       let member: Data | undefined;
       let candidates: Data[] = [];
-      if (entryPass) {
-        member = members.find((item) => item.id === entryPass.payload.memberId || item.memberNumber === data(entryPass.membership.data).memberNumber);
-      } else if (!query.startsWith(`${ENTRY_PASS_PREFIX}.`)) {
+      if (exact.length === 1) {
+        const record = exact[0]!;
+        if (inActorScope(actor, record)) member = data(record.data);
+        else if (await permitsVisitingMember(ctx, actor, data(record.data), branchId)) {
+          return await evaluateCheckIn(ctx, actor, data(record.data), branchId, false, true);
+        }
+      } else if (!isPass && !exact.length) {
+        const members = records.filter(record => inActorScope(actor, record)).map(record => data(record.data));
         const lookup = resolveMemberLookup(members.map((item) => ({ id: stringValue(item.id), memberNumber: stringValue(item.memberNumber), fullName: stringValue(item.fullName), fullNameAr: optionalString(item.fullNameAr), phone: stringValue(item.phone), email: optionalString(item.email), status: stringValue(item.status, "active"), record: item })), query, organizationPhoneCountryCallingCode(actor.organization));
-        member = lookup.member?.record;
+        member = lookup.exact ? lookup.member?.record : undefined;
         candidates = lookup.candidates.map((candidate) => candidate.record);
       }
       if (!member) {
-        if (candidates.length > 1) {
+        if (candidates.length > 0) {
           return {
             found: false,
             decision: "blocked",
             reasonCodes: [],
-            message: `${candidates.length} members match “${query}”. Choose the right person to continue.`,
+            candidateCount: candidates.length,
+            message: `${candidates.length === 1 ? "1 member matches" : candidates.length + " members match"} “${query}”. Choose the right person to continue.`,
             candidates: await toMemberSummaries(ctx, actor, candidates.slice(0, MAX_LOOKUP_CANDIDATES)),
           };
         }
@@ -7167,6 +7234,30 @@ async function queryData(ctx: QueryCtx, operation: string, input: Data, request:
       const rows = (await recordsOccurredBetween(ctx, actor, "checkIn", businessDate(new Date(cutoff).toISOString(), actor.organization.timezone || TZ_FALLBACK), today)).map((record) => data(record.data)).filter((item) => item.branchId === branchId && item.decision !== "blocked");
       const todayRows = rows.filter((item) => businessDate(stringValue(item.occurredAt), actor.organization.timezone || TZ_FALLBACK) === today);
       return { branchId, current: rows.filter((item) => new Date(stringValue(item.occurredAt)).getTime() >= cutoff).length, capacity: branch.capacity ?? 120, checkInsToday: todayRows.length, peakHour: peakHour(todayRows, actor.organization.timezone || TZ_FALLBACK) };
+    }
+    case "desk.outcome": {
+      requirePermission(actor, "members.read");
+      const kind = stringValue(input.kind);
+      const operation = kind === "payment" ? "payment.create" : kind === "sale" ? "membership.sale" : kind === "renewal" ? "membership.renewal" : null;
+      if (!operation) domainError("VALIDATION_ERROR", "Choose a valid operation.", { correlationId: actor.correlationId });
+      requirePermission(actor, kind === "payment" ? "payments.collect" : "memberships.sell");
+      const key = recordId(input.idempotencyKey);
+      const memberId = recordId(input.memberId);
+      const attempt = await ctx.db.query("idempotencyRecords").withIndex("by_organization_operation_key", q =>
+        q.eq("organizationId", actor.organization._id).eq("operation", operation).eq("key", key)).unique();
+      if (!attempt) return null;
+      const stored = data(attempt.result);
+      const original = kind === "payment"
+        ? await recordOf(ctx, actor, "payment", recordId(stored.paymentId))
+        : await recordOf(ctx, actor, "membership", recordId(stored.membershipId));
+      const value = data(original.data);
+      const author = kind === "payment" ? value.collectedById : value.soldById;
+      if (author !== publicUserId(actor.user) || value.memberId !== memberId) {
+        domainError("NOT_FOUND", "Record not found.", { correlationId: actor.correlationId });
+      }
+      const receiptId = optionalString(stored.receiptId);
+      if (receiptId) await recordOf(ctx, actor, "receipt", receiptId);
+      return { receiptId, membershipId: optionalString(stored.membershipId) };
     }
     case "transactions.list": {
       requirePermission(actor, "reports.financial.read");
@@ -7307,8 +7398,7 @@ async function queryData(ctx: QueryCtx, operation: string, input: Data, request:
       requirePermission(actor, "audit.read");
       let rows = await ctx.db.query("auditEvents").withIndex("by_organization_occurred", (q) => q.eq("organizationId", actor.organization._id)).order("desc").collect();
       if (actor.branchScope === "selected") rows = rows.filter((row) => (!row.branchId && !row.destinationBranchId) || actor.branchIds.includes(row.branchId!) || actor.branchIds.includes(row.destinationBranchId!));
-      const reviews = await recordsOf(ctx, actor, "approvalReview");
-      const reviewedIds = new Set(reviews.map((review) => optionalString(data(review.data).auditEventId)).filter(Boolean));
+      const reviewedIds = await approvalDecisions(ctx, actor, rows);
       return await Promise.all(rows.filter((row) => row.approvalStatus === "pending" && !reviewedIds.has(row.publicId)).map(async (row) => ({ id: row.publicId, organizationId: orgId, branchId: row.branchId ? await publicBranchIdFromId(ctx, actor.organization._id, row.branchId) : undefined, destinationBranchId: row.destinationBranchId ? await publicBranchIdFromId(ctx, actor.organization._id, row.destinationBranchId) : undefined, actorId: row.actorPublicId, actorName: row.actorName, actorRole: row.actorRole === "member" ? "member" : frontendRole(row.actorRole), category: row.category, action: row.action, entityType: row.entityType, entityId: row.entityPublicId, entityLabel: row.entityLabel, summary: row.summary, reason: row.reason, before: row.before, after: row.after, approvalStatus: row.approvalStatus, correlationId: row.correlationId, occurredAt: utcIso(row.occurredAt) })));
     }
     case "users.list": {
@@ -7402,11 +7492,21 @@ function peakHour(rows: Data[], timezone: string): string {
   return best;
 }
 
-async function evaluateCheckIn(ctx: ReadContext, actor: ActorContext, member: Data, branchId: string, forCreation: boolean): Promise<Data> {
+// Called only after the destination branch and members.read have been checked.
+// A visiting member can be identified only by exact number or a verified pass.
+async function permitsVisitingMember(ctx: ReadContext, actor: ActorContext, member: Data, branchId: string): Promise<boolean> {
+  if (!["owner", "manager", "receptionist"].includes(actor.role) || member.status !== "active") return false;
+  const term = await currentMembership(ctx, actor, stringValue(member.id));
+  if (!term || !["active", "expiring"].includes(statusOfMembership(term, todayIn(actor.organization.timezone || TZ_FALLBACK)))) return false;
+  const plan = data((await organizationRecord(ctx, actor, "plan", stringValue(term.planId)))?.data);
+  return plan.branchAccess === "all" || (plan.branchAccess === "selected" && arrayValue(plan.branchIds).includes(branchId));
+}
+
+async function evaluateCheckIn(ctx: ReadContext, actor: ActorContext, member: Data, branchId: string, forCreation: boolean, visiting = false): Promise<Data> {
   const policies = (await settingsData(ctx, actor)).operationalPolicies;
   const entryPolicy = data(data(policies).entry);
   const membership = await currentMembership(ctx, actor, stringValue(member.id));
-  const plan = membership ? await recordOfOptional(ctx, actor, "plan", stringValue(membership.planId)) : null;
+  const plan = membership ? await organizationRecord(ctx, actor, "plan", stringValue(membership.planId)) : null;
   const duplicateWindow = numberValue(entryPolicy.duplicateScanWindowMinutes, 2);
   // Only a recent scan can be a duplicate, so read the last day, not every check-in.
   const checks = (await checkInsSince(ctx, actor, Date.now() - duplicateWindow * 60_000)).map((record) => data(record.data));
@@ -7436,7 +7536,7 @@ async function evaluateCheckIn(ctx: ReadContext, actor: ActorContext, member: Da
       decision = "blocked"; codes.push("VISITS_DEPLETED"); message = "No visits remaining on this pass.";
     } else {
       const planData = plan ? data(plan.data) : {};
-      const allowed = stringValue(planData.branchAccess, "all") === "all" || arrayValue(planData.branchIds).includes(branchId) || branchId === member.homeBranchId;
+      const allowed = planData.branchAccess === "all" || (planData.branchAccess === "selected" && arrayValue(planData.branchIds).includes(branchId)) || branchId === member.homeBranchId;
       if (!allowed) {
         decision = "blocked"; codes.push("WRONG_BRANCH"); message = "This membership does not include access to this branch.";
       } else {
@@ -7459,8 +7559,10 @@ async function evaluateCheckIn(ctx: ReadContext, actor: ActorContext, member: Da
       }
     }
   }
-  const summary = await toMemberSummary(ctx, actor, member);
-  const membershipSummary = membership ? await toMembershipSummary(ctx, actor, membership) : undefined;
+  const summary = visiting
+    ? { entryOnly: true, id: member.id, memberNumber: member.memberNumber, fullName: member.fullName, fullNameAr: member.fullNameAr }
+    : await toMemberSummary(ctx, actor, member);
+  const membershipSummary = !visiting && membership ? await toMembershipSummary(ctx, actor, membership) : undefined;
   return {
     ...(forCreation ? { checkInId: undefined } : { found: true }),
     member: summary,
@@ -7468,22 +7570,26 @@ async function evaluateCheckIn(ctx: ReadContext, actor: ActorContext, member: Da
     decision,
     reasonCodes: codes.length ? codes : ["OK"],
     message,
-    criticalNotes: hasPermission(actor, "members.sensitive_notes.read") ? optionalString(member.sensitiveNotes) : undefined,
+    criticalNotes: !visiting && hasPermission(actor, "members.sensitive_notes.read") ? optionalString(member.sensitiveNotes) : undefined,
   };
 }
 
-async function allocateSequence(ctx: MutationCtx, actor: ActorContext, key: string, initial: number): Promise<number> {
+async function allocateMemberNumber(ctx: MutationCtx, actor: ActorContext, code: string, reserved: Set<string>): Promise<string> {
+  const key = "member:" + code;
   const existing = await ctx.db
     .query("sequenceCounters")
     .withIndex("by_organization_key", (q) => q.eq("organizationId", actor.organization._id).eq("key", key))
     .unique();
-  const now = Date.now();
-  if (existing) {
-    await ctx.db.patch(existing._id, { nextValue: existing.nextValue + 1, updatedAt: now });
-    return existing.nextValue;
-  }
-  await ctx.db.insert("sequenceCounters", { organizationId: actor.organization._id, key, nextValue: initial + 1, updatedAt: now });
-  return initial;
+  // Imported cards can occupy a long consecutive block. Advance past the
+  // entire block in memory and write the counter just once.
+  let sequence = existing?.nextValue ?? 1000;
+  while (reserved.has(memberNumberKey(code + "-" + sequence))) sequence += 1;
+  const counter = { nextValue: sequence + 1, updatedAt: Date.now() };
+  if (existing) await ctx.db.patch(existing._id, counter);
+  else await ctx.db.insert("sequenceCounters", { organizationId: actor.organization._id, key, ...counter });
+  const number = code + "-" + sequence;
+  reserved.add(memberNumberKey(number));
+  return number;
 }
 
 async function allocateReceipt(ctx: MutationCtx, actor: ActorContext): Promise<{ id: string; number: string }> {
@@ -7555,7 +7661,14 @@ async function paymentRecord(
   if (!charge) domainError("NO_OUTSTANDING_BALANCE", "No unpaid amount is available for this member.", { correlationId: actor.correlationId });
   const chargeData = data(charge.data);
   if (chargeData.memberId !== memberId) domainError("NOT_FOUND", "Charge not found.", { correlationId: actor.correlationId });
-  if (!chargeIsCollectibleValue(chargeData, today)) domainError("VALIDATION_ERROR", `This invoice becomes collectible on ${chargeDueDateValue(chargeData)}.`, { message: { key: "apiErrors.collectibleDate", params: { date: String(chargeDueDateValue(chargeData)) } }, correlationId: actor.correlationId, fieldErrors: { chargeId: ["Upcoming invoices cannot be paid before their due date"] } });
+  const settings = await settingsData(ctx, actor);
+  if (!chargeIsCollectibleValue(chargeData, today)) {
+    const term = data((await recordOfOptional(ctx, actor, "membership", stringValue(chargeData.membershipId)))?.data);
+    const canPrepay = data(data(settings.operationalPolicies).membership).allowRenewalPrepayment === true
+      && term.memberId === memberId && isRenewalTerm(term) && statusOfMembership(term, today) === "scheduled"
+      && chargeDueDateValue(chargeData) === term.startDate && ["unpaid", "partial"].includes(stringValue(chargeData.status));
+    if (!canPrepay) domainError("VALIDATION_ERROR", `This invoice becomes collectible on ${chargeDueDateValue(chargeData)}.`, { message: { key: "apiErrors.collectibleDate", params: { date: String(chargeDueDateValue(chargeData)) } }, correlationId: actor.correlationId, fieldErrors: { chargeId: ["Upcoming invoices cannot be paid before their due date"] } });
+  }
   const outstanding = amountOf(chargeData.outstandingAmount);
   const allocation = paymentAllocation(amount, outstanding);
   if (!allocation.ok) domainError("VALIDATION_ERROR", allocation.code === "AMOUNT_EXCEEDS_OUTSTANDING" ? "Payment cannot exceed the unpaid amount." : "Payment amount must be greater than zero.", { correlationId: actor.correlationId, fieldErrors: { amount: [allocation.code === "AMOUNT_EXCEEDS_OUTSTANDING" ? "Cannot exceed unpaid amount" : "Must be a positive integer"] } });
@@ -7564,7 +7677,6 @@ async function paymentRecord(
   if (["card", "bank_transfer", "cliq"].includes(method) && !externalReference) {
     domainError("VALIDATION_ERROR", "An external reference is required for card, bank transfer, and CliQ payments.", { correlationId: actor.correlationId, fieldErrors: { externalReference: ["Required for this payment method"] } });
   }
-  const settings = await settingsData(ctx, actor);
   const paymentMethod = arrayValue(settings.paymentMethods).map(data).find((item) => item.key === method);
   if (paymentMethod && !booleanValue(paymentMethod.enabled, true)) domainError("VALIDATION_ERROR", "This payment method is disabled.", { correlationId: actor.correlationId });
   let shiftId: string | undefined;
@@ -7762,6 +7874,7 @@ function memberImportView(value: Data, includeRows: boolean): Data {
     sourceKind: optionalString(value.sourceKind),
     sourceHeaders: arrayValue(value.sourceHeaders).map(String),
     columnMapping: data(value.columnMapping),
+    includeExpiredTerms: value.includeExpiredTerms === true,
     migrationCutoffDate: optionalString(value.migrationCutoffDate),
     planMappings: data(value.planMappings),
     membershipRows: numberValue(value.membershipRows),
@@ -7809,19 +7922,14 @@ async function previewMemberImport(ctx: MutationCtx, actor: ActorContext, input:
   const planMappings = normalizedPlanMapping(input.planMappings);
   const planRecords = await recordsOf(ctx, actor, "plan");
   const plansById = new Map(planRecords.map((record) => [record.publicId, data(record.data)]));
-  const existing = (await memberRecords(ctx, actor)).map((record) => data(record.data)).filter((member) => member.status !== "archived");
+  const allMembers = await organizationRecords(ctx, actor, "member");
+  const existing = allMembers.filter(record => inActorScope(actor, record)).map((record) => data(record.data)).filter((member) => member.status !== "archived");
   const callingCode = organizationPhoneCountryCallingCode(actor.organization);
-  const existingByPhone = new Map<string, string[]>();
-  const existingByEmail = new Map<string, string[]>();
+  const contacts = new ImportContacts();
   for (const member of existing) {
-    const memberId = stringValue(member.id);
-    const phoneKey = canonicalPhoneKey(optionalString(member.phone), callingCode);
-    const emailKey = normalize(optionalString(member.email));
-    if (phoneKey) existingByPhone.set(phoneKey, [...(existingByPhone.get(phoneKey) ?? []), memberId]);
-    if (emailKey) existingByEmail.set(emailKey, [...(existingByEmail.get(emailKey) ?? []), memberId]);
+    contacts.add(stringValue(member.id), stringValue(member.fullName), canonicalPhoneKey(optionalString(member.phone), callingCode), optionalString(member.email));
   }
-  const seenPhones = new Set<string>();
-  const seenEmails = new Set<string>();
+  const identities = importIdentities(headers, rows, new Set(allMembers.map(record => memberNumberKey(stringValue(data(record.data).memberNumber)))));
   const previewRows: Data[] = rows.map((values, index) => {
     const fullName = stringValue(values[nameIndex]).trim();
     const phone = normalizePhoneForStorage(stringValue(values[phoneIndex]), callingCode);
@@ -7842,12 +7950,11 @@ async function previewMemberImport(ctx: MutationCtx, actor: ActorContext, input:
     const historicalPaymentReference = optionalString(values[historicalPaymentReferenceIndex])?.trim().slice(0, 160);
     const hasMembershipData = Boolean(sourcePlanName || membershipStartDate || membershipEndDate || remainingVisitsRaw || freezeStartDate || freezeEndDate || openingBalance.amount || historicalPaid.amount || historicalPaymentDate || historicalPaymentReference);
     const phoneKey = canonicalPhoneKey(phone, callingCode);
-    const emailKey = normalize(email);
-    const duplicateMemberIds = [...new Set([...(existingByPhone.get(phoneKey) ?? []), ...(emailKey ? existingByEmail.get(emailKey) ?? [] : [])])];
-    if ((phoneKey && seenPhones.has(phoneKey)) || (emailKey && seenEmails.has(emailKey))) duplicateMemberIds.push(`csv-row-${index + 2}`);
-    if (phoneKey) seenPhones.add(phoneKey);
-    if (emailKey) seenEmails.add(emailKey);
+    const identity = identities[index]!;
+    const duplicateMemberIds = contacts.matches(fullName, phoneKey, email, identity.fields.sharedPhone === true && Boolean(identity.fields.memberNumber));
+    contacts.add("csv-row-" + (index + 2), fullName, phoneKey, email);
     const errors = [
+      ...identity.errors,
       ...(fullName.length >= 3 && fullName.length <= 120 ? [] : ["Full name must be between 3 and 120 characters"]),
       ...(LEAD_PHONE_PATTERN.test(phone) ? [] : ["Enter a valid phone number"]),
       ...(gender ? [] : ["Gender must be male or female"]),
@@ -7859,7 +7966,7 @@ async function previewMemberImport(ctx: MutationCtx, actor: ActorContext, input:
       ...(sourcePlanName && !validImportDate(membershipStartDate) ? ["Enter a valid membership start date"] : []),
       ...(sourcePlanName && !validImportDate(membershipEndDate) ? ["Enter a valid membership end date"] : []),
       ...(validImportDate(membershipStartDate) && validImportDate(membershipEndDate) && membershipEndDate < membershipStartDate ? ["Membership end date must be on or after its start date"] : []),
-      ...(validImportDate(membershipEndDate) && membershipEndDate < migrationCutoffDate ? ["Only active or scheduled membership terms can be imported"] : []),
+      ...(validImportDate(membershipEndDate) && membershipEndDate < migrationCutoffDate && (input.includeExpiredTerms !== true || membershipEndDate >= todayIn(actor.organization.timezone || TZ_FALLBACK) || freezeStartDate || freezeEndDate) ? ["Only active or scheduled membership terms can be imported"] : []),
       ...(plan?.kind === "visits" && (remainingVisits == null || remainingVisits < 0 || remainingVisits > numberValue(plan.visitAllowance)) ? [`Enter visits remaining between 0 and ${numberValue(plan.visitAllowance)}`] : []),
       ...(remainingVisitsRaw && remainingVisits == null ? ["Visits remaining must be a whole number"] : []),
       ...((freezeStartDate || freezeEndDate) && (!validImportDate(freezeStartDate) || !validImportDate(freezeEndDate)) ? ["Enter both current-freeze dates"] : []),
@@ -7873,7 +7980,7 @@ async function previewMemberImport(ctx: MutationCtx, actor: ActorContext, input:
       ...(validImportDate(historicalPaymentDate) && historicalPaymentDate > migrationCutoffDate ? ["Historical payment date cannot be after the migration cutoff"] : []),
       ...(duplicateMemberIds.length ? ["A member with this phone or email already exists"] : []),
     ];
-    return { rowNumber: index + 2, fullName, phone, gender, email, sourcePlanName, planId, planName: optionalString(plan?.name), membershipStartDate, membershipEndDate, remainingVisits, freezeStartDate, freezeEndDate, openingBalanceMinor: openingBalance.amount, historicalPaidMinor: historicalPaid.amount, historicalPaymentDate, historicalPaymentReference, status: duplicateMemberIds.length ? "duplicate" : errors.length ? "invalid" : "valid", errors, errorMessages: errors.map(describeMemberImportError), duplicateMemberIds };
+    return { rowNumber: index + 2, ...identity.fields, fullName, phone, gender, email, sourcePlanName, planId, planName: optionalString(plan?.name), membershipStartDate, membershipEndDate, remainingVisits, freezeStartDate, freezeEndDate, openingBalanceMinor: openingBalance.amount, historicalPaidMinor: historicalPaid.amount, historicalPaymentDate, historicalPaymentReference, status: identity.duplicate || duplicateMemberIds.length ? "duplicate" : errors.length ? "invalid" : "valid", errors, errorMessages: errors.map(describeMemberImportError), duplicateMemberIds };
   });
   const id = newPublicId();
   const now = Date.now();
@@ -7882,9 +7989,9 @@ async function previewMemberImport(ctx: MutationCtx, actor: ActorContext, input:
   const sourceHeaders = arrayValue(input.sourceHeaders).slice(0, 100).map((header) => stringValue(header).slice(0, 160));
   const columnMapping = data(input.columnMapping);
   const rawPlanMappings = Object.fromEntries(Object.entries(data(input.planMappings)).filter(([, value]) => typeof value === "string"));
-  const value = { id, branchId, rows: previewRows, totalRows: previewRows.length, validRows: previewRows.filter((row) => row.status === "valid").length, duplicateRows: previewRows.filter((row) => row.status === "duplicate").length, errorRows: previewRows.filter((row) => row.status === "invalid").length, membershipRows: previewRows.filter((row) => row.planId).length, openingBalanceRows: previewRows.filter((row) => numberValue(row.openingBalanceMinor) > 0).length, historicalEvidenceRows: previewRows.filter((row) => numberValue(row.historicalPaidMinor) > 0).length, currency: actor.organization.currency, migrationCutoffDate, planMappings: rawPlanMappings, nextCursor: 0, committedCount: 0, skippedCount: 0, createdMembers: [], status: "preview", sourceFileName, sourceKind, sourceHeaders, columnMapping, createdAt: isoNow(), createdById: publicUserId(actor.user) };
+  const value = { id, branchId, rows: previewRows, totalRows: previewRows.length, validRows: previewRows.filter((row) => row.status === "valid").length, duplicateRows: previewRows.filter((row) => row.status === "duplicate").length, errorRows: previewRows.filter((row) => row.status === "invalid").length, membershipRows: previewRows.filter((row) => row.planId).length, openingBalanceRows: previewRows.filter((row) => numberValue(row.openingBalanceMinor) > 0).length, historicalEvidenceRows: previewRows.filter((row) => numberValue(row.historicalPaidMinor) > 0).length, currency: actor.organization.currency, migrationCutoffDate, includeExpiredTerms: input.includeExpiredTerms === true, planMappings: rawPlanMappings, nextCursor: 0, committedCount: 0, skippedCount: 0, createdMembers: [], status: "preview", sourceFileName, sourceKind, sourceHeaders, columnMapping, createdAt: isoNow(), createdById: publicUserId(actor.user) };
   await insertRecord(ctx, actor, "memberImport", value, { branchId });
-  await insertAudit(ctx, actor, { category: "members", action: "member.import_preview", entityType: "member_import", entityId: id, entityLabel: `Member migration · ${previewRows.length} rows`, summary: `Previewed ${previewRows.length} member rows, including ${value.membershipRows} membership terms`, branchId, after: { migrationCutoffDate, membershipRows: value.membershipRows, openingBalanceRows: value.openingBalanceRows, historicalEvidenceRows: value.historicalEvidenceRows } });
+  await insertAudit(ctx, actor, { category: "members", action: "member.import_preview", entityType: "member_import", entityId: id, entityLabel: `Member migration · ${previewRows.length} rows`, summary: `Previewed ${previewRows.length} member rows, including ${value.membershipRows} membership terms`, branchId, after: { migrationCutoffDate, includeExpiredTerms: value.includeExpiredTerms, sharedPhoneRows: previewRows.filter(row => row.sharedPhone).length, membershipRows: value.membershipRows, openingBalanceRows: value.openingBalanceRows, historicalEvidenceRows: value.historicalEvidenceRows } });
   return memberImportView({ ...value, createdAt: utcIso(now) }, true);
 }
 
@@ -8008,14 +8115,13 @@ async function commitMemberImport(ctx: MutationCtx, actor: ActorContext, input: 
   let skippedCount = 0;
   const failedCount = 0;
   const callingCode = organizationPhoneCountryCallingCode(actor.organization);
-  const currentMembers = (await memberRecords(ctx, actor)).map((item) => data(item.data)).filter((member) => member.status !== "archived");
-  const knownPhones = new Map<string, string>();
-  const knownEmails = new Map<string, string>();
+  const allMembers = await organizationRecords(ctx, actor, "member");
+  const currentMembers = allMembers.filter(record => inActorScope(actor, record)).map((item) => data(item.data)).filter((member) => member.status !== "archived");
+  const taken = new Set(allMembers.map(record => memberNumberKey(stringValue(data(record.data).memberNumber))));
+  const reserved = new Set([...taken, ...rows.map(row => memberNumberKey(stringValue(row.memberNumber)))]);
+  const contacts = new ImportContacts();
   for (const member of currentMembers) {
-    const phoneKey = canonicalPhoneKey(optionalString(member.phone), callingCode);
-    const emailKey = normalize(optionalString(member.email));
-    if (phoneKey) knownPhones.set(phoneKey, stringValue(member.id));
-    if (emailKey) knownEmails.set(emailKey, stringValue(member.id));
+    contacts.add(stringValue(member.id), stringValue(member.fullName), canonicalPhoneKey(optionalString(member.phone), callingCode), optionalString(member.email));
   }
   for (let index = cursor; index < end; index += 1) {
     const row = rows[index];
@@ -8024,9 +8130,14 @@ async function commitMemberImport(ctx: MutationCtx, actor: ActorContext, input: 
       if (row) rows[index] = { ...row, status: "skipped" };
       continue;
     }
+    const importedNumber = optionalString(row.memberNumber);
+    if (importedNumber && taken.has(memberNumberKey(importedNumber))) {
+      skippedCount += 1;
+      rows[index] = { ...row, status: "duplicate", errors: [duplicateNumber], errorMessages: [describeMemberImportError(duplicateNumber)] };
+      continue;
+    }
     const phoneKey = canonicalPhoneKey(stringValue(row.phone), callingCode);
-    const emailKey = normalize(optionalString(row.email));
-    const duplicateId = knownPhones.get(phoneKey) ?? (emailKey ? knownEmails.get(emailKey) : undefined);
+    const [duplicateId] = contacts.matches(stringValue(row.fullName), phoneKey, optionalString(row.email), row.sharedPhone === true && Boolean(importedNumber));
     if (duplicateId) {
       skippedCount += 1;
       rows[index] = { ...row, status: "duplicate", errors: [...arrayValue(row.errors).map(String), "A member with this phone or email already exists"], duplicateMemberIds: [duplicateId] };
@@ -8038,14 +8149,14 @@ async function commitMemberImport(ctx: MutationCtx, actor: ActorContext, input: 
       gender: row.gender,
       email: row.email,
       homeBranchId: importData.branchId,
-      preferredLanguage: "en",
-      marketingOptIn: true,
+      preferredLanguage: row.preferredLanguage ?? "en",
+      marketingOptIn: row.marketingOptIn,
       marketingPreferenceSource: "imported",
-    });
+    }, { migration: { importedNumber, reserved } });
     const member = data(result.member);
+    taken.add(memberNumberKey(stringValue(member.memberNumber)));
     createdMemberIds.push(stringValue(member.id));
-    if (phoneKey) knownPhones.set(phoneKey, stringValue(member.id));
-    if (emailKey) knownEmails.set(emailKey, stringValue(member.id));
+    contacts.add(stringValue(member.id), stringValue(row.fullName), phoneKey, optionalString(row.email));
     const memberRecord = await recordOf(ctx, actor, "member", stringValue(member.id));
     const tagged = await patchRecord(ctx, actor, memberRecord, { importBatchId: importId, importRowNumber: numberValue(row.rowNumber), migrationCutoffDate: optionalString(importData.migrationCutoffDate) });
     const artifacts = await createImportedMembershipArtifacts(ctx, actor, importData, row, member);
@@ -8134,7 +8245,11 @@ async function undoMemberImport(ctx: MutationCtx, actor: ActorContext, input: Da
   return result;
 }
 
-async function createMemberMutation(ctx: MutationCtx, actor: ActorContext, input: Data, options: { rejectDuplicates?: boolean; confirmedDuplicateMemberIds?: string[] } = {}): Promise<{ member: Data; duplicates: Data[] }> {
+async function createMemberMutation(ctx: MutationCtx, actor: ActorContext, input: Data, options: {
+  rejectDuplicates?: boolean;
+  confirmedDuplicateMemberIds?: string[];
+  migration?: { importedNumber?: string; reserved: Set<string> };
+} = {}): Promise<{ member: Data; duplicates: Data[] }> {
   requirePermission(actor, "members.write");
   const fullName = normalizedMemberName(input.fullName, actor);
   const phone = normalizedLeadPhone(input.phone, actor);
@@ -8144,9 +8259,11 @@ async function createMemberMutation(ctx: MutationCtx, actor: ActorContext, input
   const homeBranchId = recordId(input.homeBranchId);
   const branch = await branchByPublicId(ctx, actor.organization._id, homeBranchId);
   assertBranchAccess(actor, branch);
-  const existingMembers = await memberRecords(ctx, actor);
+  // The commit loop has already checked the contacts against its live maps
+  // (including previous rows in this transaction). Read once for other sales.
+  const existingMembers = options.migration ? [] : await organizationRecords(ctx, actor, "member");
   const duplicates = duplicateMemberMatches(
-    existingMembers.map((record) => data(record.data)),
+    existingMembers.filter(record => inActorScope(actor, record)).map(record => data(record.data)),
     { phone, email },
     organizationPhoneCountryCallingCode(actor.organization),
   ) as Data[];
@@ -8166,12 +8283,13 @@ async function createMemberMutation(ctx: MutationCtx, actor: ActorContext, input
     if (stringValue(referrerData.status) === "archived") domainError("NOT_FOUND", "The referring member was not found.", { correlationId: actor.correlationId });
     referredByName = stringValue(referrerData?.fullName, referredByMemberId);
   }
-  const sequence = await allocateSequence(ctx, actor, `member:${branch.code}`, 1000);
-  const preference = marketingPreferenceRecord(input, actor);
+  const reserved = options.migration?.reserved ?? new Set(existingMembers.map(record => memberNumberKey(stringValue(data(record.data).memberNumber))));
+  const memberNumber = options.migration?.importedNumber ?? await allocateMemberNumber(ctx, actor, branch.code, reserved);
+  const preference = marketingPreferenceRecord(input, actor, input.marketingPreferenceSource !== "imported");
   const member = await insertRecord(ctx, actor, "member", {
     id: newPublicId(),
     organizationId: publicOrganizationId(actor.organization),
-    memberNumber: `${branch.code}-${sequence}`,
+    memberNumber,
     fullName,
     fullNameAr: optionalString(input.fullNameAr),
     phone,
@@ -8339,6 +8457,7 @@ async function createMembershipMutation(
   let payment: Data | undefined;
   let receipt: Data | undefined;
   if (input.payment && amountOf(data(input.payment).amount) > 0) {
+    requirePermission(actor, "payments.collect");
     // The drawer that takes the money is the desk's branch when the caller names one; paymentRecord asserts access to it.
     const paymentResult = await paymentRecord(ctx, actor, { ...data(input.payment), memberId: memberData.id, chargeId: charge.id, branchId: optionalString(data(input.payment).branchId) ?? memberData.homeBranchId }, `sale-${membership.id}`);
     payment = paymentResult.payment;
@@ -11850,6 +11969,9 @@ async function mutationData(ctx: MutationCtx, operation: string, input: Data, re
       // asked whether it was paid. The answer is evidence for the audit
       // event only: it never changes a charge. Money moves through payments.
       const owedAtCancellation = amountOf(await outstandingForMember(ctx, actor, stringValue(value.memberId)));
+      if (owedAtCancellation > 0 && data(data((await settingsData(ctx, actor)).operationalPolicies).membership).requireClearBalanceToCancel === true) {
+        domainError("VALIDATION_ERROR", "Record the outstanding payment before cancelling this membership.", { message: { key: "apiErrors.clearBalanceFirst" }, correlationId: actor.correlationId });
+      }
       const owedEvidence = owedAtCancellation > 0
         ? { owedMinor: owedAtCancellation, currency: actor.organization.currency, owedMoneyPaid: input.owedMoneyPaid === true ? "yes" : input.owedMoneyPaid === false ? "no" : "not_asked" }
         : {};
@@ -11857,6 +11979,9 @@ async function mutationData(ctx: MutationCtx, operation: string, input: Data, re
       const updated = await patchRecord(ctx, actor, record, { cancelledAt: isoNow(), cancellationReason: stringValue(input.reason), activeFreeze: undefined, adjustments: [...arrayValue(value.adjustments), adjustment] });
       if (statusOfMembership(value, todayIn(actor.organization.timezone || TZ_FALLBACK)) === "scheduled") {
         const futureCharge = (await chargeRecords(ctx, actor)).find((candidate) => data(candidate.data).membershipId === record.publicId);
+        if (futureCharge && isRenewalTerm(value) && amountOf(data(futureCharge.data).paidAmount) > 0) {
+          domainError("VALIDATION_ERROR", "Refund the advance payment before cancelling this scheduled renewal.", { message: { key: "apiErrors.refundRenewalFirst" }, correlationId: actor.correlationId });
+        }
         if (futureCharge && amountOf(data(futureCharge.data).paidAmount) === 0) {
           await patchRecord(ctx, actor, futureCharge, { status: "void", outstandingAmount: money(0, actor.organization.currency), voidReason: stringValue(input.reason), voidedAt: isoNow() });
         }
@@ -12436,7 +12561,9 @@ async function mutationData(ctx: MutationCtx, operation: string, input: Data, re
       const leadData = data(lead.data);
       if (leadData.stage === "won" && leadData.convertedMemberId) domainError("VALIDATION_ERROR", "Lead was already converted.", { correlationId: actor.correlationId });
       const trialBooking = await linkedTrialBooking(ctx, actor, lead.publicId);
-      if (!trialBooking || stringValue(data(trialBooking.data).status) !== "completed") {
+      const completedTrial = data(trialBooking?.data).status === "completed";
+      const directSale = directSaleAllowed(data(data((await settingsData(ctx, actor)).operationalPolicies).membership).allowDirectLeadSale, leadData.stage, data(trialBooking?.data).status);
+      if (!completedTrial && !directSale) {
         domainError("VALIDATION_ERROR", "Complete the trial before recording a successful membership sale.", { correlationId: actor.correlationId });
       }
 
@@ -12479,21 +12606,17 @@ async function mutationData(ctx: MutationCtx, operation: string, input: Data, re
 
       const planData = data(planRecord.data);
       if (stringValue(planData.status, "active") !== "active") domainError("NOT_FOUND", "Plan not found or inactive.", { correlationId: actor.correlationId });
-      const matchingMembers = duplicateMemberMatches(
-        (await memberRecords(ctx, actor)).map((record) => data(record.data)),
-        { phone: leadData.phone, email: leadData.email },
-        organizationPhoneCountryCallingCode(actor.organization),
-      );
-      const matchingMemberIds = [...new Set(matchingMembers.map((match) => match.memberId))];
-      if (matchingMemberIds.length > 1) {
-        domainError("DUPLICATE_MEMBER", "More than one member matches this lead. Open the correct member and resolve the duplicate records before selling a membership.", {
-          correlationId: actor.correlationId,
-          details: { matches: matchingMembers },
+      const candidates = (await memberRecords(ctx, actor)).map((record) => data(record.data));
+      const callingCode = organizationPhoneCountryCallingCode(actor.organization);
+      const matchingMembers = duplicateMemberMatches(candidates, { phone: leadData.phone, email: leadData.email }, callingCode);
+      const family = arrayValue(input.confirmedFamilyMemberIds).map(String);
+      const choice = resolveLeadMember(matchingMembers, stringValue(leadData.fullName), optionalString(input.existingMemberId), family);
+      if (!choice || (family.length && duplicateMemberMatches(candidates, { email: leadData.email }, callingCode).length)) {
+        domainError("DUPLICATE_MEMBER", "Check the matching members before selling. A new family member needs a different name and a separate email if provided.", {
+          message: { key: "apiErrors.checkFamily" }, correlationId: actor.correlationId, details: { matches: matchingMembers },
         });
       }
-      const existingMemberRecord = matchingMemberIds[0]
-        ? await recordOf(ctx, actor, "member", matchingMemberIds[0])
-        : undefined;
+      const existingMemberRecord = choice.memberId ? await recordOf(ctx, actor, "member", choice.memberId) : undefined;
       if (existingMemberRecord && stringValue(data(existingMemberRecord.data).status) !== "active") {
         domainError("VALIDATION_ERROR", "The matching member is inactive. Reactivate the member before selling a membership.", { correlationId: actor.correlationId });
       }
@@ -12509,7 +12632,7 @@ async function mutationData(ctx: MutationCtx, operation: string, input: Data, re
           source: leadData.source,
           assignedSalespersonId: leadData.ownerId,
           referredByMemberId: leadData.referredByMemberId,
-        }, { rejectDuplicates: true });
+        }, { rejectDuplicates: true, confirmedDuplicateMemberIds: family });
       const memberDetail = created?.member ?? await toMemberDetail(ctx, actor, data(existingMemberRecord!.data));
       const member = data(memberDetail);
       const sale = await createMembershipMutation(ctx, actor, {
@@ -12521,7 +12644,7 @@ async function mutationData(ctx: MutationCtx, operation: string, input: Data, re
 
       const completedAt = isoNow();
       await patchRecord(ctx, actor, lead, { stage: "won", convertedMemberId: member.id, nextFollowUpAt: undefined, updatedAt: completedAt });
-      await patchRecord(ctx, actor, trialBooking, { status: "converted", updatedAt: completedAt });
+      if (trialBooking && completedTrial) await patchRecord(ctx, actor, trialBooking, { status: "converted", updatedAt: completedAt });
       for (const task of (await recordsOf(ctx, actor, "task")).filter((record) => {
         const taskData = data(record.data);
         return taskData.leadId === lead.publicId && taskData.status === "open";
@@ -12578,10 +12701,16 @@ async function mutationData(ctx: MutationCtx, operation: string, input: Data, re
       const entryPassToken = optionalString(input.entryPassToken);
       const entryPass = entryPassToken ? await resolveEntryPass(ctx, actor, entryPassToken, branchId) : null;
       if (entryPassToken && !entryPass) domainError("NOT_FOUND", "This entry pass cannot be used. Ask the member for a new one.", { correlationId: actor.correlationId });
-      const memberRecord = await recordOf(ctx, actor, "member", recordId(input.memberId));
-      const member = data(memberRecord.data);
-      if (entryPass && entryPass.payload.memberId && entryPass.payload.memberId !== member.id) domainError("NOT_FOUND", "Entry pass is not valid for this member.", { correlationId: actor.correlationId });
-      const evaluation = await evaluateCheckIn(ctx, actor, member, branchId, true);
+      const memberRecord = await organizationRecord(ctx, actor, "member", recordId(input.memberId));
+      const member = data(memberRecord?.data);
+      const visiting = memberRecord && !inActorScope(actor, memberRecord);
+      const presented = memberNumberKey(stringValue(input.memberNumber));
+      if (!memberRecord || member.mergedIntoMemberId || (entryPass && entryPass.payload.memberId !== member.id)
+        || (presented && presented !== memberNumberKey(stringValue(member.memberNumber)))
+        || (visiting && ((!entryPass && !presented) || !await permitsVisitingMember(ctx, actor, member, branchId)))) {
+        domainError("NOT_FOUND", "Member not found.", { correlationId: actor.correlationId });
+      }
+      const evaluation = await evaluateCheckIn(ctx, actor, member, branchId, true, Boolean(visiting));
       const decision = stringValue(evaluation.decision);
       const checkIn = { id: newPublicId(), memberId: member.id, memberName: member.fullName, memberNumber: member.memberNumber, branchId, branchName: (await branchByPublicId(ctx, actor.organization._id, branchId))?.name ?? "—", decision, reasonCodes: evaluation.reasonCodes, actorId: publicUserId(actor.user), actorName: actor.user.fullName, occurredAt: isoNow() };
       await insertRecord(ctx, actor, "checkIn", checkIn, { branchId, memberPublicId: member.id });
@@ -12589,13 +12718,14 @@ async function mutationData(ctx: MutationCtx, operation: string, input: Data, re
         await recordMemberVisit(ctx, { organizationId: actor.organization._id, memberId: stringValue(member.id), branchPublicId: branchId, branchId: (await branchByPublicId(ctx, actor.organization._id, branchId))?._id, occurredAt: checkIn.occurredAt });
         const membership = await currentMembership(ctx, actor, member.id);
         if (membership && membership.remainingVisits != null) {
-          const membershipRecord = await recordOf(ctx, actor, "membership", stringValue(membership.id));
+          const membershipRecord = await organizationRecord(ctx, actor, "membership", stringValue(membership.id));
+          if (!membershipRecord) domainError("NOT_FOUND", "Membership not found.", { correlationId: actor.correlationId });
           await patchRecord(ctx, actor, membershipRecord, { remainingVisits: Math.max(0, numberValue(membership.remainingVisits) - 1) });
         }
         await insertTimeline(ctx, actor, { memberId: member.id, branchId, type: "check_in", title: `Checked in — ${checkIn.branchName}`, titleMessage: systemMessage("communicationCompletion.timeline.checkedIn", { branch: checkIn.branchName }), actorId: publicUserId(actor.user), actorName: actor.user.fullName, meta: { decision } });
         if (entryPass) await ctx.db.patch(entryPass.pass._id, { consumedAt: Date.now(), lastValidatedAt: Date.now() });
       }
-      return { checkInId: checkIn.id, decision, reasonCodes: evaluation.reasonCodes, member: await toMemberSummary(ctx, actor, member), membership: evaluation.membership, occurredAt: checkIn.occurredAt, message: evaluation.message };
+      return { checkInId: checkIn.id, decision, reasonCodes: evaluation.reasonCodes, member: evaluation.member, membership: evaluation.membership, occurredAt: checkIn.occurredAt, message: evaluation.message };
     }
     case "checkins.override": {
       requirePermission(actor, "checkins.override");
@@ -12607,7 +12737,7 @@ async function mutationData(ctx: MutationCtx, operation: string, input: Data, re
       if (entryPassToken && !entryPass) domainError("NOT_FOUND", "This entry pass cannot be used. Ask the member for a new one.", { correlationId: actor.correlationId });
       const memberRecord = await recordOf(ctx, actor, "member", recordId(input.memberId));
       const member = data(memberRecord.data);
-      if (entryPass && entryPass.payload.memberId && entryPass.payload.memberId !== member.id) domainError("NOT_FOUND", "Entry pass is not valid for this member.", { correlationId: actor.correlationId });
+      if (member.mergedIntoMemberId || (entryPass && entryPass.payload.memberId !== member.id)) domainError("NOT_FOUND", "Entry pass is not valid for this member.", { correlationId: actor.correlationId });
       const evaluation = await evaluateCheckIn(ctx, actor, member, branchId, true);
       const checkIn = { id: newPublicId(), memberId: member.id, memberName: member.fullName, memberNumber: member.memberNumber, branchId, branchName: (await branchByPublicId(ctx, actor.organization._id, branchId))?.name ?? "—", decision: "overridden", reasonCodes: [...arrayValue(evaluation.reasonCodes).filter((code) => code !== "OK"), "MANUAL_OVERRIDE"], actorId: publicUserId(actor.user), actorName: actor.user.fullName, overrideReason: stringValue(input.reason), occurredAt: isoNow() };
       await insertRecord(ctx, actor, "checkIn", checkIn, { branchId, memberPublicId: member.id });
@@ -12681,9 +12811,23 @@ async function mutationData(ctx: MutationCtx, operation: string, input: Data, re
       await patchRecord(ctx, actor, originalRecord, { status: updatedStatus, refundedAmount: money(alreadyRefunded + amount, actor.organization.currency), refundReason: stringValue(input.reason) });
       if (original.chargeId) {
         const charge = await recordOf(ctx, actor, "charge", stringValue(original.chargeId));
-        const chargeData = data(charge.data); const paid = Math.max(0, amountOf(chargeData.paidAmount) - amount); await patchRecord(ctx, actor, charge, { paidAmount: money(paid, actor.organization.currency), outstandingAmount: money(Math.max(0, amountOf(chargeData.total) - paid), actor.organization.currency), status: paid <= 0 ? "refunded" : "partial" });
+        const chargeData = data(charge.data);
+        const paid = Math.max(0, amountOf(chargeData.paidAmount) - amount);
+        // A returned deposit does not cancel the future membership. Keep its
+        // invoice open until the desk explicitly cancels or collects it.
+        const today = todayIn(actor.organization.timezone || TZ_FALLBACK);
+        const futureTerm = !paid && chargeData.membershipId && chargeDueDateValue(chargeData) > today
+          ? data((await recordOfOptional(ctx, actor, "membership", stringValue(chargeData.membershipId)))?.data)
+          : undefined;
+        const restore = futureTerm && isRenewalTerm(futureTerm) && statusOfMembership(futureTerm, today) === "scheduled";
+        await patchRecord(ctx, actor, charge, {
+          paidAmount: money(paid, actor.organization.currency),
+          outstandingAmount: money(Math.max(0, amountOf(chargeData.total) - paid), actor.organization.currency),
+          status: paid > 0 ? "partial" : restore ? "unpaid" : "refunded",
+        });
       }
-      await insertAudit(ctx, actor, { category: "payments", action: "payment.refund", entityType: "payment", entityId: original.id, entityLabel: await paymentAuditEntityLabel(ctx, actor, original), summary: `Refunded ${actor.organization.currency} ${formatMinorUnits(amount, actor.organization.currency)}`, reason: stringValue(input.reason), before: { paymentStatus: original.status }, after: { paymentStatus: updatedStatus, refunded: alreadyRefunded + amount }, approvalStatus: amount > 25_000 ? "pending" : "approved", branchId: optionalString(original.branchId) });
+      const reviewThreshold = numberValue(data(data((await settingsData(ctx, actor)).operationalPolicies).membership).refundReviewThresholdMinor, DEFAULT_GYM_RULES.refundReviewThresholdMinor);
+      await insertAudit(ctx, actor, { category: "payments", action: "payment.refund", entityType: "payment", entityId: original.id, entityLabel: await paymentAuditEntityLabel(ctx, actor, original), summary: `Refunded ${actor.organization.currency} ${formatMinorUnits(amount, actor.organization.currency)}`, reason: stringValue(input.reason), before: { paymentStatus: original.status }, after: { paymentStatus: updatedStatus, refunded: alreadyRefunded + amount }, approvalStatus: amount > reviewThreshold ? "pending" : "approved", branchId: optionalString(original.branchId) });
       await insertTimeline(ctx, actor, { memberId: original.memberId, branchId: original.branchId, type: "payment_refunded", title: `Payment refunded — ${actor.organization.currency} ${formatMinorUnits(amount, actor.organization.currency)}`, titleMessage: systemMessage("communicationCompletion.timeline.paymentRefunded", { amount: { amountMinor: amount, currency: actor.organization.currency } }), body: stringValue(input.reason), actorId: publicUserId(actor.user), actorName: actor.user.fullName });
       await ctx.db.insert("idempotencyRecords", { organizationId: actor.organization._id, operation: "payment.refund", key: idempotencyKey, requestHash, result: { receiptId: receipt.id, paymentId: refund.id }, createdAt: Date.now(), expiresAt: Date.now() + 86_400_000 * 365 });
       const refundBranch = optionalString(original.branchId) ? await branchByPublicId(ctx, actor.organization._id, stringValue(original.branchId)) : null;
@@ -13209,8 +13353,7 @@ async function mutationData(ctx: MutationCtx, operation: string, input: Data, re
       if (event.approvalStatus !== "pending") domainError("VALIDATION_ERROR", "This approval is not pending.", { correlationId: actor.correlationId });
       const decision = stringValue(input.decision);
       if (decision !== "approved" && decision !== "rejected") domainError("VALIDATION_ERROR", "Approval decision must be approved or rejected.", { correlationId: actor.correlationId });
-      const reviews = await recordsOf(ctx, actor, "approvalReview");
-      if (reviews.some((review) => data(review.data).auditEventId === eventId)) domainError("VALIDATION_ERROR", "This approval has already been reviewed.", { correlationId: actor.correlationId });
+      if ((await approvalDecisions(ctx, actor, [event])).has(eventId)) domainError("VALIDATION_ERROR", "This approval has already been reviewed.", { correlationId: actor.correlationId });
       // The person who did it does not sign it off. An owner has no one above
       // them, so an owner's own action is theirs to decide.
       if (event.actorPublicId === publicUserId(actor.user) && actor.role !== "owner") domainError("FORBIDDEN", "You cannot approve or reject your own action. Ask another manager or the owner.", { correlationId: actor.correlationId });
@@ -13606,7 +13749,7 @@ async function dashboardData(ctx: QueryCtx, actor: ActorContext, input: Data, op
     const facts = progressFactsByLead.get(stringValue(lead.id));
     return facts && !facts.hasConversion && !facts.hasLoss;
   }).length;
-  const overdue = tasks.filter((task) => task.status === "open" && stringValue(task.dueAt) < isoNow()).length;
+  const overdueByOwner = new Map<string, number>();
   // A membership that already has a renewal is not "ending" work any more; the Today list skips it too.
   const renewedMembershipIds = new Set(memberships.map((membership) => optionalString(membership.previousMembershipId)).filter(Boolean));
   const renewals = memberships.filter((membership) => { const status = statusOfMembership(membership, today); const days = diffDays(today, stringValue(membership.endDate)); return (status === "expiring" || status === "active") && days <= 7 && days >= 0 && !renewedMembershipIds.has(stringValue(membership.id)); }).length;
@@ -13618,11 +13761,11 @@ async function dashboardData(ctx: QueryCtx, actor: ActorContext, input: Data, op
   const funnel = funnelStages.map((stage) => ({ stage, label: stage.replaceAll("_", " "), count: leads.filter((lead) => leadHasProgressFact(lead, stage)).length }));
   const organizationMemberships = await ctx.db.query("organizationMemberships").withIndex("by_organization", (q) => q.eq("organizationId", actor.organization._id)).collect();
   const users = (await Promise.all(organizationMemberships.filter((membership) => membership.active).map((membership) => ctx.db.get(membership.userId)))).filter((user): user is User => Boolean(user));
-  const leaderboard = await Promise.all(users.map(async (user) => { const id = publicUserId(user); const userPayments = allValidPayments.filter((payment) => payment.collectedById === id && ["payment", "retail_sale"].includes(stringValue(payment.type)) && businessDate(stringValue(payment.occurredAt), actor.organization.timezone || TZ_FALLBACK).slice(0, 7) === today.slice(0, 7)); return { userId: id, name: user.fullName, revenueCollected: money(userPayments.reduce((sum, payment) => sum + amountOf(payment.amount), 0), actor.organization.currency), newSales: memberships.filter((membership) => membership.soldById === id && !membership.previousMembershipId).length, renewals: memberships.filter((membership) => membership.soldById === id && Boolean(membership.previousMembershipId)).length, leadsConverted: leads.filter((lead) => lead.ownerId === id && progressFactsByLead.get(stringValue(lead.id))?.hasConversion).length, followUpsCompleted: tasks.filter((task) => task.ownerId === id && task.status === "completed").length, overdueFollowUps: tasks.filter((task) => task.ownerId === id && task.status === "open" && stringValue(task.dueAt) < isoNow()).length }; }));
+  const leaderboard = await Promise.all(users.map(async (user) => { const id = publicUserId(user); const userPayments = allValidPayments.filter((payment) => payment.collectedById === id && ["payment", "retail_sale"].includes(stringValue(payment.type)) && businessDate(stringValue(payment.occurredAt), actor.organization.timezone || TZ_FALLBACK).slice(0, 7) === today.slice(0, 7)); return { userId: id, name: user.fullName, revenueCollected: money(userPayments.reduce((sum, payment) => sum + amountOf(payment.amount), 0), actor.organization.currency), newSales: memberships.filter((membership) => membership.soldById === id && !membership.previousMembershipId && !membership.migration).length, renewals: memberships.filter((membership) => membership.soldById === id && Boolean(membership.previousMembershipId)).length, leadsConverted: leads.filter((lead) => lead.ownerId === id && progressFactsByLead.get(stringValue(lead.id))?.hasConversion).length, followUpsCompleted: tasks.filter((task) => task.ownerId === id && task.status === "completed").length, overdueFollowUps: 0 }; }));
   const audits = await ctx.db.query("auditEvents").withIndex("by_organization_occurred", (q) => q.eq("organizationId", actor.organization._id)).order("desc").take(12);
-  const approvalReviews = await recordsOf(ctx, actor, "approvalReview");
-  const reviewedApprovalIds = new Set(approvalReviews.map((review) => stringValue(data(review.data).auditEventId)));
+  const reviewedApprovalIds = await approvalDecisions(ctx, actor, audits, shiftRows);
   const alerts = audits
+    .filter(event => (!event.branchId || (actor.branchScope === "all" || actor.branchIds.includes(event.branchId))) && (!branchId || branchRows.some(branch => branch._id === event.branchId && publicBranchId(branch) === branchId)))
     .filter((event) => event.approvalStatus === "pending" && !reviewedApprovalIds.has(event.publicId))
     .slice(0, 8)
     .map((event) => ({ id: event.publicId, kind: event.action.includes("variance") ? "pending_variance" : event.action.includes("discount") ? "pending_discount" : "approval", title: event.summary, detail: event.reason ?? "Review required", actorName: event.actorName, href: event.entityType === "cash_shift" ? "/payments/shifts" : "/audit", severity: "warning", occurredAt: utcIso(event.occurredAt) }));
@@ -13648,6 +13791,7 @@ async function dashboardData(ctx: QueryCtx, actor: ActorContext, input: Data, op
       const dueAt = stringValue(task.dueAt);
       if (businessDate(dueAt, actor.organization.timezone || TZ_FALLBACK) > today) continue;
       const overdueTask = dueAt < isoNow();
+      if (overdueTask) incrementOverdue(overdueByOwner, stringValue(task.ownerId));
       const canComplete = hasPermission(actor, "crm.write") && (canManageTeam || stringValue(task.ownerId) === actorPublicId);
       queueItems.push({
         id: `task:${stringValue(task.id)}`,
@@ -13688,6 +13832,7 @@ async function dashboardData(ctx: QueryCtx, actor: ActorContext, input: Data, op
       if (!canManageTeam && optionalString(lead.ownerId) !== actorPublicId) continue;
       if (businessDate(nextFollowUpAt, actor.organization.timezone || TZ_FALLBACK) > today) continue;
       const overdueLead = nextFollowUpAt < isoNow();
+      if (overdueLead) incrementOverdue(overdueByOwner, stringValue(lead.ownerId));
       const lastLabel = describeContactOutcome(lastLeadContactOutcome.get(leadId)?.outcome);
       const leadBranchId = optionalString(lead.branchId);
       queueItems.push({
@@ -13736,12 +13881,7 @@ async function dashboardData(ctx: QueryCtx, actor: ActorContext, input: Data, op
     const operationalPolicies = data((await settingsData(ctx, actor)).operationalPolicies);
     const retentionPolicy = { ...DEFAULT_OPERATIONAL_POLICIES.retention, ...data(operationalPolicies.retention) };
     const membershipPolicy = { ...DEFAULT_OPERATIONAL_POLICIES.membership, ...data(operationalPolicies.membership) };
-    // Each member's latest admitted visit per branch. Until the one-off
-    // backfill has summarised older check-ins, read every check-in instead.
-    const visitRows = await memberVisitsReady(ctx) ? await recordsOf(ctx, actor, "memberVisit") : await recordsOf(ctx, actor, "checkIn");
-    const visits = visitRows.map((record) => ({ entityType: record.entityType, value: data(record.data) })).filter(({ value }) => inBranch(value)).map(({ entityType, value }) => entityType === "memberVisit"
-      ? { memberId: stringValue(value.memberId), decision: "allowed", occurredAt: stringValue(value.lastVisitAt) }
-      : { memberId: stringValue(value.memberId), decision: stringValue(value.decision), occurredAt: stringValue(value.occurredAt) });
+    const visits = await lastVisitByMember(ctx, actor, members.map(member => stringValue(member.id)), true, branchId);
     const retentionRisks = deriveRetentionRisks({
       today,
       inactivityDays: numberValue(retentionPolicy.inactivityDays, 14),
@@ -13749,7 +13889,7 @@ async function dashboardData(ctx: QueryCtx, actor: ActorContext, input: Data, op
       expiredWinBackDays: numberValue(retentionPolicy.expiredWinBackDays, 90),
       members: members.map((member) => ({ id: stringValue(member.id), status: stringValue(member.status), homeBranchId: stringValue(member.homeBranchId), assignedSalespersonId: optionalString(member.assignedSalespersonId), createdAt: stringValue(member.createdAt) })),
       memberships: memberships.map((membership) => ({ id: stringValue(membership.id), memberId: stringValue(membership.memberId), homeBranchId: stringValue(membership.homeBranchId), startDate: stringValue(membership.startDate), endDate: stringValue(membership.endDate), totalVisits: typeof membership.totalVisits === "number" ? membership.totalVisits : undefined, remainingVisits: typeof membership.remainingVisits === "number" ? membership.remainingVisits : undefined, cancelledAt: optionalString(membership.cancelledAt), previousMembershipId: optionalString(membership.previousMembershipId), activeFreeze: data(membership.activeFreeze) })),
-      checkIns: visits,
+      checkIns: [...visits].map(([memberId, occurredAt]) => ({ memberId, decision: "allowed", occurredAt })),
       snoozes: retentionStateRows.map((row) => { const state = data(row.data); return { memberId: stringValue(state.memberId), snoozedUntil: optionalString(state.snoozedUntil) }; }),
     }).filter((risk) => queueBranchVisible(risk.branchId))
       .filter((risk) => actor.role !== "sales" || risk.assignedSalespersonId === actorPublicId)
@@ -13923,6 +14063,7 @@ async function dashboardData(ctx: QueryCtx, actor: ActorContext, input: Data, op
     }
   }
   queueItems.push(...(await checklistTodayQueueItems(ctx, actor, queueBranchVisible)) as Array<Data & TodayQueueSortableItem>);
+  for (const row of leaderboard) row.overdueFollowUps = overdueByOwner.get(row.userId) ?? 0;
   const todayQueue = finalizeTodayQueue(queueItems, isoNow(), options.complete ? BRIEF_QUEUE_LIMIT : undefined);
   const timeline = await recentTimelineEvents(ctx, actor, 10);
   // Gym-wide money and other people's results are for roles that may read
@@ -13931,7 +14072,19 @@ async function dashboardData(ctx: QueryCtx, actor: ActorContext, input: Data, op
   const financial = hasPermission(actor, "reports.financial.read");
   const zero = money(0, actor.organization.currency);
   const ownId = publicUserId(actor.user);
-  return { kpis: { revenueToday: financial ? money(revenueSummary.revenueToday, actor.organization.currency) : zero, revenueThisMonth: financial ? money(revenueSummary.revenueThisMonth, actor.organization.currency) : zero, revenuePrevMonth: financial ? money(revenueSummary.revenuePrevMonth, actor.organization.currency) : zero, outstandingTotal: financial ? money(outstanding, actor.organization.currency) : zero, newMembersThisMonth: members.filter((member) => businessDate(stringValue(member.createdAt), actor.organization.timezone || TZ_FALLBACK).slice(0, 7) === today.slice(0, 7)).length, renewalsDueNext7Days: renewals, expiredUnactioned, checkInsToday: checkinsToday, activeLeads, overdueFollowUps: overdue }, revenueSeries: financial ? revenueSummary.revenueSeries : [], branchRevenue: financial ? branchRevenue : [], funnel, leaderboard: financial ? leaderboard : leaderboard.filter((row) => row.userId === ownId), alerts: hasPermission(actor, "audit.read") ? alerts : [], todayQueue, recentActivity: timeline };
+  const kpis = {
+    revenueToday: financial ? money(revenueSummary.revenueToday, actor.organization.currency) : zero,
+    revenueThisMonth: financial ? money(revenueSummary.revenueThisMonth, actor.organization.currency) : zero,
+    revenuePrevMonth: financial ? money(revenueSummary.revenuePrevMonth, actor.organization.currency) : zero,
+    refundsToday: financial ? money(revenueSummary.refundsToday, actor.organization.currency) : zero,
+    refundsThisMonth: financial ? money(revenueSummary.refundsThisMonth, actor.organization.currency) : zero,
+    netCollectionsToday: financial ? signedMoney(revenueSummary.netCollectionsToday, actor.organization.currency) : zero,
+    netCollectionsThisMonth: financial ? signedMoney(revenueSummary.netCollectionsThisMonth, actor.organization.currency) : zero,
+    outstandingTotal: financial ? money(outstanding, actor.organization.currency) : zero,
+    newMembersThisMonth: members.filter((member) => !member.importBatchId && businessDate(stringValue(member.createdAt), actor.organization.timezone || TZ_FALLBACK).slice(0, 7) === today.slice(0, 7)).length,
+    renewalsDueNext7Days: renewals, expiredUnactioned, checkInsToday: checkinsToday, activeLeads, overdueFollowUps: todayQueue.overdueKindCounts.follow_up ?? 0,
+  };
+  return { kpis, revenueSeries: financial ? revenueSummary.revenueSeries : [], branchRevenue: financial ? branchRevenue : [], funnel, leaderboard: financial ? leaderboard : leaderboard.filter((row) => row.userId === ownId), alerts: hasPermission(actor, "audit.read") ? alerts : [], todayQueue, recentActivity: timeline };
 }
 
 export const query = convexQuery({

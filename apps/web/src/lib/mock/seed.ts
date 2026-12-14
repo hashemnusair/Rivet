@@ -1,3 +1,4 @@
+import { DEFAULT_GYM_RULES } from "@/lib/domain/gym-rules";
 import type {
   AutomationExecution,
   AutomationRule,
@@ -2012,6 +2013,7 @@ export function buildSeed(now: Date = new Date()): MockDb {
         enforceOperatingHours: false,
       },
       membership: {
+        ...DEFAULT_GYM_RULES,
         allowOverlappingMemberships: false,
         renewalWindowDays: 14,
         minimumFreezeDays: 1,

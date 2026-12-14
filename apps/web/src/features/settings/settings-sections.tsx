@@ -763,10 +763,32 @@ export function RolesSection() {
 
   const flip = (role: (typeof editableRoles)[number], perm: string, checked: boolean) =>
     toggle.mutate({ role: role.key, permissions: checked ? [...role.permissions, perm] : role.permissions.filter((p) => p !== perm) });
+  const reception = editableRoles.find((role) => role.key === "receptionist");
+  const responsibilities = [
+    { label: t("settingsDetails.enroll"), keys: ["members.write"] },
+    { label: t("settingsDetails.sales"), keys: ["memberships.sell"] },
+    { label: t("settingsDetails.collect"), keys: ["payments.collect"] },
+    { label: t("settingsDetails.shifts"), keys: ["reconciliation.open_shift", "reconciliation.close_shift"] },
+    { label: t("settingsDetails.leads"), keys: ["crm.read", "crm.write"] },
+  ];
   const pendingFor = (role: RoleKey) => toggle.isPending && toggle.variables?.role === role;
 
   return (
     <SettingsSection title={t("setup.rolesTitle")} description={t("setup.rolesDescription")}>
+      {reception ? (
+        <SettingsPanel title={t("settingsDetails.receptionTasks")} description={t("settingsDetails.receptionHint")}>
+          {responsibilities.map(({ label, keys }) => {
+            const enabled = keys.filter((key) => reception.permissions.includes(key)).length;
+            return <SettingsToggleRow key={keys[0]} label={label}
+              checked={enabled === keys.length} disabled={toggle.isPending}
+              hint={enabled > 0 && enabled < keys.length ? t("settingsDetails.partial") : undefined}
+              onCheckedChange={(checked) => toggle.mutate({
+                role: reception.key,
+                permissions: checked ? [...new Set([...reception.permissions, ...keys])] : reception.permissions.filter((key) => !keys.includes(key)),
+              })} />;
+          })}
+        </SettingsPanel>
+      ) : null}
       {/* Phones: one role at a time, one permission per row. */}
       <div className="md:hidden">
         <SettingsPanel

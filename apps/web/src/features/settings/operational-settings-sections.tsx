@@ -1,4 +1,5 @@
 "use client";
+import { DEFAULT_GYM_RULES } from "@/lib/domain/gym-rules";
 import { useFormat } from "@/lib/i18n/format";
 import { readSettingsNumber } from "./settings-number";
 import { useT } from "@/lib/i18n/provider";
@@ -93,6 +94,7 @@ export function normalizeOperationalPolicies(value?: OperationalPoliciesInput): 
       ...value?.entry,
     },
     membership: {
+      ...DEFAULT_GYM_RULES,
       allowOverlappingMemberships: false,
       renewalWindowDays: 14,
       minimumFreezeDays: 1,
@@ -412,6 +414,16 @@ export function OperationalRulesSection() {
               </div>
             </section>
           </div>
+        </SettingsPanel>
+
+        <SettingsPanel title={t("settingsDetails.deskRules")} description={t("settingsDetails.deskRulesHint")}>
+          <SettingsToggleRow label={t("settingsDetails.prepay")} hint={t("settingsDetails.prepayHint")} checked={Boolean(policies.membership.allowRenewalPrepayment)} onCheckedChange={(value) => updateMembership("allowRenewalPrepayment", value)} />
+          <SettingsToggleRow label={t("settingsDetails.direct")} hint={t("settingsDetails.directHint")} checked={Boolean(policies.membership.allowDirectLeadSale)} onCheckedChange={(value) => updateMembership("allowDirectLeadSale", value)} />
+          <SettingsToggleRow label={t("settingsDetails.clear")} hint={t("settingsDetails.clearHint")} checked={Boolean(policies.membership.requireClearBalanceToCancel)} onCheckedChange={(value) => updateMembership("requireClearBalanceToCancel", value)} />
+          <NumberSetting label={t("settingsDetails.review")} unit={currency} min={0} max={1000000} decimalPlaces={exponentFor(currency)}
+            value={(policies.membership.refundReviewThresholdMinor ?? DEFAULT_GYM_RULES.refundReviewThresholdMinor) / 10 ** exponentFor(currency)}
+            onValueChange={(value) => updateMembership("refundReviewThresholdMinor", Math.round(value * 10 ** exponentFor(currency)))} />
+          <p className="text-[12px] text-ink-2">{t("settingsDetails.reviewHint")}</p>
         </SettingsPanel>
 
         <SettingsPanel title={t("settingsDetails.text057")} description={t("settingsDetails.text058")}>

@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { Blob as NodeBlob } from "node:buffer";
+import { describe, expect, it, vi } from "vitest";
 import { convexTest, type TestConvex } from "convex-test";
 import { api, internal } from "./_generated/api";
 import schema from "./schema";
@@ -11,6 +12,51 @@ const money = (amount: number) => ({ amount, currency: "JOD" });
 const expectCode = async (request: Promise<unknown>, code: string) => {
   await expect(request).rejects.toMatchObject({ data: expect.objectContaining({ code }) });
 };
+
+// Test-only round trip for the branch-day fixture. Provider state, outboxes
+// and scheduled actions are deliberately absent. This is not a snapshot importer.
+async function restoreBranchDay(source: TestConvex<typeof schema>) {
+  const tables = [
+    "organizations", "users", "branches", "organizationMemberships", "roleDefinitions",
+    "domainRecords", "sequenceCounters", "auditEvents", "idempotencyRecords", "mediaAssets",
+  ] as const;
+  const backup = await source.run(async ctx => {
+    const org = await ctx.db.query("organizations").filter(q => q.eq(q.field("publicId"), "org-a")).unique();
+    const blob = new NodeBlob(["pilot-logo"], { type: "image/png" });
+    const storageId = await ctx.storage.store(blob as unknown as Blob);
+    await ctx.db.insert("mediaAssets", { organizationId: org!._id, publicId: "pilot-logo", ownerType: "gym_logo",
+      ownerPublicId: "org-a", storageId, contentType: "image/png", sizeBytes: blob.size, visibility: "public",
+      status: "active", createdAt: Date.now(), updatedAt: Date.now() });
+    await ctx.db.patch(org!._id, { brandLogoAssetId: "pilot-logo" });
+    const file = await ctx.storage.get(storageId);
+    const rows = [];
+    for (const table of tables) rows.push({ table, records: await ctx.db.query(table).collect() });
+    return { rows, storageId, mime: file!.type, bytes: Array.from(new Uint8Array(await file!.arrayBuffer())) };
+  });
+
+  const target = convexTest(schema, modules);
+  await target.run(async ctx => {
+    const file = new NodeBlob([Uint8Array.from(backup.bytes)], { type: backup.mime });
+    const id = await ctx.storage.store(file as unknown as Blob);
+    const ids = new Map<string, string>([[backup.storageId, id]]);
+    for (const { table, records } of backup.rows) {
+      // Reorder the tenants so references cannot rely on insertion order.
+      if (table === "organizations") records.reverse();
+      for (const row of records) {
+        const { _id, _creationTime, ...fields } = row;
+        const restored: typeof fields = JSON.parse(JSON.stringify(fields), (_key, value: unknown) =>
+          typeof value === "string" ? ids.get(value) ?? value : value);
+        ids.set(_id, await ctx.db.insert(table, restored));
+      }
+    }
+    const asset = await ctx.db.query("mediaAssets").unique();
+    const org = await ctx.db.get(asset!.organizationId);
+    expect(org?.publicId).toBe("org-a");
+    expect(org?.brandLogoAssetId).toBe(asset?.publicId);
+    expect(await (await ctx.storage.get(asset!.storageId))?.text()).toBe("pilot-logo");
+  });
+  return target;
+}
 
 async function seed(t: TestConvex<typeof schema>) {
   return await t.run(async (ctx) => {
@@ -79,6 +125,125 @@ async function factCounts(t: TestConvex<typeof schema>) {
 }
 
 describe("TODO-006 persisted money and staff handler matrix", () => {
+  it("runs a branch day through an invited desk, simultaneous scans, a lost receipt and the owner's close", async ({ onTestFinished }) => {
+    const t = convexTest(schema, modules);
+    await seed(t);
+    const owner = t.withIdentity({ subject: "clerk-owner-a" });
+    const manager = t.withIdentity({ subject: "clerk-manager-a1" });
+    const sales = t.withIdentity({ subject: "clerk-sales-a1" });
+    const desk = t.withIdentity({ subject: "clerk-reception-a1" });
+    const branchId = "branch-a1";
+    const email = "pilot-second-desk@example.test";
+    const request = { organizationId: "org-a", correlationId: "invite-pilot",
+      input: { name: "Pilot desk", email, role: "receptionist", branchScope: "selected", branchIds: [branchId] } };
+    // Use the public send/claim path, with a local transport that can only
+    // return these synthetic replies. The second send succeeds after a 503.
+    onTestFinished(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
+    let metadata: Record<string, unknown> | undefined;
+    let sends = 0;
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      if (url.endsWith("/invitations") && init?.method === "POST") {
+        sends++;
+        if (sends === 1) return new Response(null, { status: 503 });
+        const body = JSON.parse(String(init.body)) as { email_address: string; public_metadata: Record<string, unknown> };
+        expect(body.email_address).toBe(email);
+        metadata = body.public_metadata;
+        return Response.json({ id: "synthetic-invite" });
+      }
+      if (url.includes("/users/")) return Response.json({ public_metadata: metadata });
+      if (url.includes("/invitations")) return Response.json({ data: [{ id: "synthetic-invite", status: "accepted", email_address: email }] });
+      throw new Error("Unexpected invitation request");
+    });
+    vi.stubEnv("CLERK_SECRET_KEY", crypto.randomUUID());
+    vi.stubEnv("RIVET_SITE_URL", "https://example.test");
+    await expectCode(owner.action(api.invitations.send, request), "EXTERNAL_SERVICE_ERROR");
+    const failed = await t.run(async ctx => (await ctx.db.query("organizationMemberships").collect())
+      .filter(row => row.clerkInvitationStatus === "failed"));
+    expect(failed).toMatchObject([{ invitationStatus: "pending" }]);
+    const first = await owner.action(api.invitations.send, request);
+    expect(first.membershipId).toBe(failed[0]!._id);
+    expect(sends).toBe(2);
+    const identity = { subject: "clerk-pilot-second-desk", email };
+    const second = t.withIdentity(identity);
+    expect(await second.query(api.users.current, {})).toBeNull();
+    expect(await second.action(api.users.claimInvitation, {})).toMatchObject({ claimed: true });
+    expect(await second.action(api.users.claimInvitation, {})).toMatchObject({ claimed: false });
+    await second.mutation(api.users.setUiLocale, { accountId: identity.subject, locale: "ar" });
+    expect(await second.query(api.users.current, {})).toMatchObject({ id: first.userPublicId, uiLocale: "ar" });
+    await expectCode(second.mutation(api.domain.mutate, operation("shifts.open", { branchId: "branch-a2", openingFloat: money(0) })), "FORBIDDEN");
+    const shifts = await Promise.allSettled([desk, second].map(person =>
+      person.mutation(api.domain.mutate, operation("shifts.open", { branchId, openingFloat: money(5_000) }))));
+    expect(shifts.filter(item => item.status === "fulfilled")).toHaveLength(1);
+    const { shift } = await desk.query(api.domain.query, operation("shifts.current", { branchId })) as { shift: { id: string } };
+    const { member } = await sales.mutation(api.domain.mutate, operation("members.create", {
+      homeBranchId: branchId, fullName: "Synthetic Pilot", phone: "+962790011102", gender: "female", preferredLanguage: "ar",
+    })) as { member: { id: string } };
+    const memberId = member.id;
+    const saleInput = { memberId, planId: "plan-a", startDate: new Date().toISOString().slice(0, 10), idempotencyKey: "pilot-sale" };
+    const sale = await sales.mutation(api.domain.mutate, operation("memberships.sale", saleInput)) as { membership: { id: string }; charge: { id: string } };
+    expect(await sales.query(api.domain.query, operation("desk.outcome", { kind: "sale", memberId, idempotencyKey: "pilot-sale" }))).toMatchObject({ membershipId: sale.membership.id });
+    const collect = { memberId, chargeId: sale.charge.id, branchId, method: "cash", amount: money(50_000), idempotencyKey: "pilot-cash" };
+    const lookup = operation("desk.outcome", { kind: "payment", memberId, idempotencyKey: collect.idempotencyKey });
+    expect(await second.query(api.domain.query, lookup)).toBeNull();
+    // Both callers submitted before a confirmation was visible. Treat the first reply as lost.
+    await Promise.all([1, 2].map(() => second.mutation(api.domain.mutate, operation("payments.create", collect))));
+    const recovered = await second.query(api.domain.query, lookup) as { receiptId: string };
+    expect(await second.query(api.domain.query, operation("receipts.get", recovered))).toMatchObject({ payment: { amount: money(50_000), collectedById: first.userPublicId } });
+    await expectCode(desk.query(api.domain.query, lookup), "NOT_FOUND");
+    await expectCode(second.query(api.domain.query, operation("desk.outcome", { kind: "payment", memberId: "member-a1", idempotencyKey: collect.idempotencyKey })), "NOT_FOUND");
+    await expectCode(desk.mutation(api.domain.mutate, operation("payments.create", { ...collect, idempotencyKey: "another-desk" })), "VALIDATION_ERROR");
+    const scans = await Promise.all([desk, second].map(person => person.mutation(api.domain.mutate, operation("checkins.create", { memberId, branchId })))) as Array<{ decision: string; reasonCodes: string[] }>;
+    expect(scans.filter(item => item.decision !== "blocked")).toHaveLength(1);
+    expect(scans.find(item => item.decision === "blocked")?.reasonCodes).toContain("DUPLICATE_SCAN");
+    const countedCash = money(55_000);
+    expect(await desk.mutation(api.domain.mutate, operation("shifts.close", { shiftId: shift.id, countedCash }))).toMatchObject({ status: "closed", expectedCash: countedCash, variance: money(0) });
+    expect(await second.mutation(api.domain.mutate, operation("payments.create", collect))).toMatchObject({ receipt: { id: recovered.receiptId } });
+    expect(await owner.query(api.domain.query, operation("dashboard", { branchId }))).toMatchObject({ kpis: { netCollectionsToday: money(50_000), checkInsToday: 1 } });
+    expect(await owner.query(api.domain.query, operation("dashboard", { branchId: "branch-a2" }))).toMatchObject({ kpis: { netCollectionsToday: money(0), checkInsToday: 0 } });
+    expect((await factCounts(t)).payments).toHaveLength(1);
+    const audit = await manager.query(api.domain.query, operation("audit.list", { category: "payments" })) as { items: Array<{ action: string }> };
+    expect(audit.items.filter(item => item.action === "payment.collect")).toHaveLength(1);
+
+    const timeline = operation("members.timeline", { memberId });
+    const before = await owner.query(api.domain.query, timeline);
+    const restored = await restoreBranchDay(t);
+    const restoredOwner = restored.withIdentity({ subject: "clerk-owner-a" });
+    const restoredDesk = restored.withIdentity(identity);
+    expect(await restoredDesk.query(api.users.current, {})).toMatchObject({ id: first.userPublicId, uiLocale: "ar" });
+    expect(await restoredDesk.query(api.domain.query, lookup)).toEqual(recovered);
+    expect(await restoredDesk.mutation(api.domain.mutate, operation("payments.create", collect))).toMatchObject({ receipt: { id: recovered.receiptId } });
+    await expectCode(restoredDesk.mutation(api.domain.mutate, operation("shifts.open", { branchId: "branch-a2", openingFloat: money(0) })), "FORBIDDEN");
+    expect(await restoredOwner.query(api.domain.query, timeline)).toEqual(before);
+    expect(await restoredOwner.query(api.domain.query, operation("dashboard", { branchId }))).toMatchObject({ kpis: { netCollectionsToday: money(50_000), checkInsToday: 1 } });
+    expect(await restoredOwner.query(api.domain.query, operation("shifts.list", { branchId }))).toMatchObject({
+      items: [{ id: shift.id, status: "closed", expectedCash: countedCash, variance: money(0) }],
+    });
+    expect((await factCounts(restored)).payments).toHaveLength(1);
+    const restoredManager = restored.withIdentity({ subject: "clerk-manager-a1" });
+    expect(await restoredManager.query(api.domain.query, operation("audit.list", { category: "payments" }))).toEqual(audit);
+  });
+
+  it("can let reception renew without taking payments, including in a single sale request", async () => {
+    const t = convexTest(schema, modules);
+    const { orgA } = await seed(t);
+    await t.run(ctx => ctx.db.insert("roleDefinitions", {
+      organizationId: orgA, role: "receptionist", label: "Reception", description: "Front desk",
+      permissions: ["members.read", "memberships.sell", "payments.collect"], discountLimitMinor: 0,
+      isSystem: true, createdAt: Date.now(), updatedAt: Date.now(),
+    }));
+    const owner = t.withIdentity({ subject: "clerk-owner-a" });
+    const desk = t.withIdentity({ subject: "clerk-reception-a1" });
+    await owner.mutation(api.domain.mutate, operation("roles.update", { role: "receptionist", permissions: ["members.read", "memberships.sell"] }));
+    await owner.mutation(api.domain.mutate, operation("settings.operationalPolicies", { operationalPolicies: { membership: { allowRenewalPrepayment: true } } }));
+    await expectCode(desk.mutation(api.domain.mutate, operation("settings.operationalPolicies", { operationalPolicies: { membership: { allowRenewalPrepayment: false } } })), "FORBIDDEN");
+    const input = { membershipId: "membership-a1", idempotencyKey: "desk-renew-001" };
+    await expectCode(desk.mutation(api.domain.mutate, operation("memberships.renew", {
+      ...input, payment: { amount: money(10_000), method: "card", externalReference: "PRE123" },
+    })), "FORBIDDEN");
+    expect((await factCounts(t)).records.filter(record => record.data.previousMembershipId === input.membershipId)).toHaveLength(0);
+    expect(await desk.mutation(api.domain.mutate, operation("memberships.renew", input))).toMatchObject({ membership: { previousMembershipId: input.membershipId } });
+  });
+
   it("allows a routine collection once, rejects foreign identifiers, and preserves one immutable collection audit", async () => {
     const t = convexTest(schema, modules);
     await seed(t);

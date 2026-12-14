@@ -246,6 +246,62 @@ function sse(events: Array<Record<string, unknown>>): Response {
   return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
 }
 
+describe("synthetic Wazen balance evaluation", () => {
+  function reply(text: string | null) {
+    return sse([
+      { type: "message_start", message: { id: "msg_eval", type: "message", role: "assistant", model: "claude-sonnet-5-5",
+        content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 800, output_tokens: 1 } } },
+      { type: "content_block_start", index: 0, content_block: text === null
+        ? { type: "tool_use", id: "eval-lookup", name: "search_members", input: {} } : { type: "text", text: "" } },
+      { type: "content_block_delta", index: 0, delta: text === null
+        ? { type: "input_json_delta", partial_json: JSON.stringify({ membership: "outstanding" }) } : { type: "text_delta", text } },
+      { type: "content_block_stop", index: 0 },
+      { type: "message_delta", delta: { stop_reason: text === null ? "tool_use" : "end_turn", stop_sequence: null }, usage: { output_tokens: 70 } },
+      { type: "message_stop" },
+    ]);
+  }
+
+  beforeEach(() => {
+    vi.stubEnv("RIVET_AI_MODE", "live");
+    vi.stubEnv("RIVET_AI_PROTOCOL", "anthropic_messages");
+    vi.stubEnv("RIVET_AI_MODEL", "claude-sonnet-5-5");
+    vi.stubEnv("RIVET_AI_API_KEY", SECRET);
+  });
+
+  it("grades both languages through the streaming adapter without a gym or transcripts in the report", async () => {
+    const ar = "[لينا قمر](rivet://member/qa-lina) ٢٧٫٥٠٠ د.أ";
+    const en = "[Sami Wadi](rivet://member/qa-sami) 6.750 JOD";
+    const replies = [en, ar, null, en + "\n[Lina Qamar](rivet://member/qa-lina) 27.500 JOD",
+      null, ar + "\n[سامي وادي](rivet://member/qa-sami) ٦٫٧٥٠ د.أ"];
+    const fetchSpy = vi.fn(async () => reply(replies.shift()!));
+    vi.stubGlobal("fetch", fetchSpy);
+    const t = convexTest(schema, modules);
+    const result = await t.action(internal.aiEvaluation.runChatLive, { stopAtMicros: 500_000 });
+    expect(result).toMatchObject({ ran: true, report: { total: 4, passed: 4, calls: 6, stop: null } });
+    expect(fetchSpy).toHaveBeenCalledTimes(6);
+    expect(JSON.stringify(result)).not.toMatch(/qa-lina|rivet:\/\/|Sami|قمر|27\.500/);
+    expect(await t.run(ctx => ctx.db.query("aiUsage").collect())).toHaveLength(0);
+  });
+
+  it("honors the platform stop, refuses invalid limits and stops after a billed response crosses the threshold", async () => {
+    const fetchSpy = vi.fn(async () => reply("Wrong amount"));
+    vi.stubGlobal("fetch", fetchSpy);
+    const t = convexTest(schema, modules);
+    const run = (stopAtMicros: number) => t.action(internal.aiEvaluation.runChatLive, { stopAtMicros });
+    const control = await t.run(ctx => ctx.db.insert("aiControls", { key: "global", stopped: true, changedAt: Date.now() }));
+    expect(await run(0)).toEqual({ ran: false, reason: "invalid_threshold" });
+    expect(await run(1_000_001)).toEqual({ ran: false, reason: "invalid_threshold" });
+    expect(await run(1)).toEqual({ ran: false, reason: "global_stop" });
+    await t.run(ctx => ctx.db.patch(control, { stopped: false }));
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(await run(1)).toMatchObject({ ran: true, report: { calls: 1, passed: 0, stop: "budget_exhausted" } });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    vi.stubEnv("RIVET_AI_MODE", "fixture");
+    expect(await run(500_000)).toMatchObject({ ran: false, reason: "model_unavailable" });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("Ask RIVET with Claude", () => {
   it("streams Claude's reasoning summary and answer, with a cached prompt priced at cache rates", async () => {
     vi.stubEnv("RIVET_AI_MODE", "live");
@@ -363,8 +419,8 @@ describe("Wazen changes the person confirms", () => {
     return sale.membership;
   }
 
-  async function propose(t: TestConvex<typeof schema>, text: string, chatId?: string) {
-    const sent = await send(t, { text, context: [MEMBER], clientId: `c-${text.length}`, ...(chatId ? { chatId } : {}) });
+  async function propose(t: TestConvex<typeof schema>, text: string, chatId?: string, locale = "en") {
+    const sent = await send(t, { text, locale, context: [MEMBER], clientId: `c-${text.length}`, ...(chatId ? { chatId } : {}) });
     expect(await respond(t, sent.assistantMessageId)).toEqual({ status: "complete" });
     const answer = (await thread(t, sent.chatId)).messages.find((message) => message.id === sent.assistantMessageId)!;
     const part = answer.parts.find((item): item is Extract<ChatPart, { type: "tool" }> => item.type === "tool" && Boolean(item.action));
@@ -427,6 +483,61 @@ describe("Wazen changes the person confirms", () => {
     vi.setSystemTime(NOW);
     const latest = await propose(t, "Freeze his membership for 7 days because of travel", renewal.sent.chatId);
     expect(await mutate(t, "ai.chat.action", { messageId: latest.sent.assistantMessageId, partId: latest.part!.id, decision: "confirm" })).toMatchObject({ status: "done", result: { endDate: "2026-11-19" } });
+  });
+
+  it("dismisses then confirms freeze and return, with one audited effect and no trainer card", async () => {
+    vi.stubEnv("RIVET_AI_MODE", "fixture");
+    const t = convexTest(schema, modules);
+    await seed(t);
+    const term = await seedTerm(t);
+    const read = () => query(t, "memberships.get", { membershipId: term.id });
+    for (const [kind, prompt, status] of [
+      ["freeze_membership", "Freeze for 5 days because of travel", "frozen"],
+      ["unfreeze_membership", "Unfreeze because the member returned early", "expiring"],
+    ] as const) {
+      const trainer = "clerk-chat-trainer";
+      const denied = await send(t, { clientId: "coach-" + kind, text: prompt, context: [MEMBER] }, trainer);
+      await respond(t, denied.assistantMessageId, trainer);
+      expect((await thread(t, denied.chatId, trainer)).messages[1]!.parts.some(item => item.type === "tool" && item.action)).toBe(false);
+      for (const decision of ["dismiss", "confirm"]) {
+        const before = await read();
+        const { sent, part } = decision === "confirm"
+          ? await propose(t, kind === "freeze_membership" ? "جمّد الاشتراك لمدة ٥ أيام بسبب السفر" : "فك التجميد بسبب العودة من السفر", undefined, "ar")
+          : await propose(t, prompt);
+        expect(part?.action?.kind).toBe(kind);
+        expect(await read()).toEqual(before);
+        const args = { messageId: sent.assistantMessageId, partId: part!.id, decision };
+        expect(await mutate(t, "ai.chat.action", args)).toMatchObject({ status: decision === "confirm" ? "done" : "dismissed" });
+        if (decision === "dismiss") expect(await read()).toEqual(before);
+        else expect(await read()).toMatchObject({ status });
+        await expect(mutate(t, "ai.chat.action", { ...args, decision: "confirm" })).rejects.toMatchObject({ data: expect.objectContaining({ code: "CONFLICT" }) });
+      }
+    }
+    const audits = await t.run(ctx => ctx.db.query("auditEvents").collect());
+    expect(audits.filter(row => row.action === "ai.chat.action.confirm")).toHaveLength(2);
+    expect(audits.filter(row => row.action === "membership.freeze")).toHaveLength(1);
+    expect(audits.filter(row => row.action === "membership.unfreeze")).toHaveLength(1);
+  });
+
+  it("grounds the owner's English and Arabic answers in the same member and amount", async () => {
+    vi.stubEnv("RIVET_AI_MODE", "fixture");
+    const t = convexTest(schema, modules);
+    await seed(t);
+    const term = await seedTerm(t);
+    const { charge } = await query(t, "memberships.get", { membershipId: term.id }) as { charge: { id: string } };
+    await mutate(t, "payments.create", {
+      memberId: "chat-member", chargeId: charge.id, branchId: MAIN, method: "card", externalReference: "SYNTHETIC",
+      amount: { amount: 12_500, currency: "JOD" }, idempotencyKey: "chat-partial-payment",
+    });
+    for (const [locale, text] of [["en", "Brief me before I call Omar"], ["ar", "ملخص عن العضو قبل الاتصال"]]) {
+      const sent = await send(t, { locale, clientId: "call-" + locale, text, context: [MEMBER] });
+      await respond(t, sent.assistantMessageId);
+      const answer = (await thread(t, sent.chatId)).messages[1]!;
+      expect(answer.text).toContain("rivet://member/chat-member");
+      expect(answer.text).toContain("27.500");
+      expect(answer.text).toContain("12.500");
+      if (locale === "ar") expect(answer.text).toMatch(/[\u0600-\u06FF]/);
+    }
   });
 
   it("does not propose a change the person cannot make", async () => {

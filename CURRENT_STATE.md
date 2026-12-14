@@ -1,5 +1,230 @@
 # GymOS / RIVET current implementation state
 
+## Pilot handoff for Elias · 14 December 2026
+
+All three pilot passes are together on
+[`codex/pilot-correctness`](https://github.com/hashemnusair/Rivet/tree/codex/pilot-correctness).
+The branch starts from `a4325339`, verified against GitHub `main` on
+14 December. To continue in a clean checkout, run `git fetch origin`
+and `git switch --track origin/codex/pilot-correctness`. If the local
+branch already exists, switch to it and use `git pull --ff-only`.
+
+**Source handoff only.** This branch alone opts out of automatic Vercel
+deployments. The production release is unchanged. Start with the
+[pilot runbook](docs/12_SYSTEM_MAPS_AND_RELEASE_RUNBOOK.md#pilot-operating-day--13-december-2026)
+and the three dated entries below. The next milestone is a supervised
+operating day with synthetic data on separate devices. Before any merge
+to `main`, coordinate the Convex release for the new index and outcome
+query. Leave live Wazen testing and delivery checks for a separately
+approved rehearsal.
+
+## Pilot operating day · 13 December 2026
+
+**Local Pass 3 on `codex/pilot-correctness`.** At the time of this rehearsal,
+HEAD and the cached `origin/main` both pointed to `a4325339`. There were no
+hosted checks, customer data, delivery, deployment or push during the pass.
+The release record below is unchanged. Rehearse with the gym before
+switching its registers. The local results alone cannot establish readiness.
+
+**Reception.** Payment, sale and renewal dialogs now keep the original
+attempt ID when a response is lost. **Check saved result** reads the
+receipt or membership for that gym, staff account and member. A pending
+check blocks another submission. If a lookup returns no result the
+operator can verify the details and retry with the same ID. The marker
+survives reopening in the same tab if session storage is available.
+Another workstation needs a manual ledger check. The new
+[`desk.outcome` query](apps/web/convex/domain.ts) must ship before the
+[dialog changes](apps/web/src/features/membership-actions/desk-attempt.tsx).
+
+**Synthetic branch day.** The [operating-day test](apps/web/convex/domain.money-staff-matrix.test.ts)
+simulates a failed invitation, a successful retry and claim, an Arabic
+desk, a denied second branch, two competing shift opens, a sale, a lost
+confirmation and a duplicate scan. One 50 JOD collection plus 5 JOD
+opening cash closed at 55 JOD with zero variance. One receipt, one
+collection audit and one admitted visit survived a selective restore
+into a fresh test database, along with the staff access, language,
+timeline and sample file. The test harness serializes mutations.
+Hosted contention, identity, inboxes and full backup recovery remain open.
+
+**Owner reporting.** Before visit summaries are ready, the dashboard
+now reads a recent slice and looks up missing members by visit date.
+The additive [schema index](apps/web/convex/schema.ts) is required.
+The 300-member, two-branch, 180-day dashboard fell from 34,447 reads to
+3,071 during the rebuild and stayed at 2,348 with summaries ready.
+Both states are enforced in the benchmark. Longer gaps, large inactive
+rosters and repeated blocked scans can require additional reads. Check
+summary readiness and actual peak load before cutover.
+
+**Wazen.** The English and Arabic fixture briefs agree on a 12.500 JOD
+payment and 27.500 JOD outstanding. Freeze and early-return tests cover
+dismissal, confirmation, trainer restrictions, replay and audit. A new
+[internal evaluation](apps/web/convex/aiEvaluation.ts) checks four
+[synthetic questions](apps/web/src/lib/ai/evals/chat.ts) against exact
+member links and balances. Simulated replies passed. AI-5.6, AI-6.5,
+AI-6.6 and AI-7.7 still need live evidence. Keep assistance off for a
+pilot until accepted.
+
+**Local verification.** 24 script checks and 2,961 tests in 448 suites
+passed. Three opt-in suites were skipped. Both local benchmarks ran
+separately, as did the 720-member import. Live evaluation stayed off.
+Both typechecks, lint, the Arabic lock (247 decisions at revision 607)
+and the diff check passed. Browser tests used a simulated DOM with
+limited canvas and media support. No production build or device run.
+
+**Next.** Start with the [pilot runbook and repeatable commands](docs/12_SYSTEM_MAPS_AND_RELEASE_RUNBOOK.md#pilot-operating-day--13-december-2026)
+and [remaining gates](docs/13_PRODUCT_AND_OPERATIONS_TODO.md). Confirm
+the release revision, commercial wording, migration totals and support
+owners before a supervised trial. Use separate accounts on two devices
+and verify receipt delivery, daily close, recovery and gym-specific rules.
+
+## Pilot operating rules · 12 December 2026
+
+**Local Pass 2 on `codex/pilot-correctness`**, on top of the local
+correctness changes below. The release record is unchanged. No customer
+data, hosted services, external messages, deployment or push.
+
+**One setup per gym.** In Settings → Gym rules → Sales and payments,
+the gym can enable advance renewal payments, sales without a trial and
+requiring the member's full currently due balance before cancellation.
+Each switch starts off and applies across branches. Missing values in
+an older settings update preserve the saved rules. Settings → Roles &
+access provides shortcuts for reception duties. They change the same
+audited role permissions as the full editor. Collecting money with a
+sale requires payment permission even when staff may sell or renew.
+
+The refund setting controls review **after** recording a refund.
+Amounts strictly above the threshold are flagged. Zero flags every
+refund. The original default of 25,000 minor units is 25 JOD in Jordan.
+Only staff with refund permission may issue one. If the pilot requires
+an approval before payout, keep that permission with the approver.
+There is no pending payout workflow.
+
+**At reception.** From the renewals queue or Memberships, use Unpaid
+renewals to see the amount, branch and dates for a renewal. Advance
+payments must name that renewal's invoice. A scheduled plan change is
+excluded. A 30 JOD renewal with an 8 JOD deposit leaves 22 JOD due on
+the start date. Today's member debt stays unchanged. The collection
+uses the selected branch, falling back to the home branch when viewing
+all branches. The payment form names the desk. Returning the advance
+reopens the future invoice. Cancelling a prepaid future renewal requires
+returning its payment first. Checking a box never settles debt.
+
+**Date decision for the pilot.** Existing terms keep their dates. The
+current calculation adds the plan duration to the start date, and both
+days count. A 30-day setting therefore covers 31 calendar dates. The
+sale summary shows the inclusive count. Verify that convention against
+the gym's register before setting up its plans.
+
+**Households and migration.** A direct sale preserves open trials and
+day passes. When contacts match, the desk chooses a member by name and
+number or confirms a separate family member. The server checks the
+current matches again. For imports, map `shared_phone` and mark each
+household row yes with a distinct name and unique legacy member number.
+Shared emails still block import. Expired history is a per-file choice.
+The term must have ended before the cutoff and before today, without
+a current freeze. The importer still handles one term per member row.
+View a completed import in history to reconcile added and skipped rows,
+membership counts, shared phones, opening balances and past payments.
+The totals cover committed rows across chunks. Historical payments
+are evidence only. Opening balances remain collectible.
+
+**Start here for implementation.** See
+[`gym-rules.ts`](apps/web/src/lib/domain/gym-rules.ts),
+[`domain.ts`](apps/web/convex/domain.ts),
+[`member-identity.ts`](apps/web/src/lib/imports/member-identity.ts) and
+the [operational settings](apps/web/src/features/settings/operational-settings-sections.tsx).
+The remaining pilot checks in the previous entry still apply.
+
+**Local evidence.** `pnpm test` passed 24 script checks and 2,949 tests
+in 447 suites. Three opt-in tests were skipped in that run. Both local
+benchmarks passed separately and the 720-member import rehearsal also
+passed using the commands in the entry below. The six-month dashboard
+still read 34,447 documents without visit summaries and 2,348 with
+them. Confirm the summaries are ready in the target gym before cutover.
+The live AI evaluation stayed off. `pnpm typecheck`, `pnpm convex:typecheck`,
+`pnpm lint`, `python3 -B docs/arabic/verify-lock.py` and `git diff --check`
+passed. The UI checks used a simulated browser environment. A signed-in
+multi-role rehearsal on the target stack is still outstanding.
+
+## Pilot correctness review · 12 December 2026
+
+**Local candidate only.** Branch `codex/pilot-correctness` starts from
+`a4325339`. No deployment, live data, external messages or production changes.
+Keep the previous release checkpoints below as the deployment record.
+
+**Reception.** A complete, unique number or phone can resolve immediately
+at the home desk. Names and partial numbers require selection, even with
+one candidate. Arabic names and digits are normalized for comparison.
+Changing the input hides the previous verdict while the next search runs.
+An unrecognized prefix cannot match another card through its digits.
+
+For a member outside the staff account's usual branch scope, a receptionist,
+manager or owner at an authorized desk needs the complete member number or
+a valid pass for that desk. The member must be active and the current
+membership must allow entry at that branch. The desk gets identity and
+entry reasons only. Contact details, account balances, notes, plan details,
+profile actions and manager overrides remain outside that visit. The server
+checks the destination and eligibility again before recording a visit.
+Existing QR branch restrictions still apply. No gate or fingerprint
+integration is included.
+
+**Migration.** Optional file columns now cover the original member number,
+preferred language and marketing opt-in or opt-out. Keep legacy numbers
+as text in Excel to retain leading zeros. The importer accepts identifiers
+of 3–64 characters beginning with a letter or digit. Resolve exceptions
+before cutover. Numbers are unique within a gym, including archived records.
+Duplicates within a file are rejected on every affected row. Commit checks
+again for collisions and reserves numbers from subsequent chunks.
+Imported opt-outs are honored. An imported yes is recorded with imported
+provenance and remains unverified for campaign delivery. Missing preferences
+stay unknown. Missing language retains the existing English fallback.
+
+**Daily work and reporting.** Imported profiles and terms are excluded
+from new-member and new-sale totals. Staff with CRM access see the
+converted lead's earlier interactions on the member timeline. Follow-up
+counts use the visible Today queue before pagination. A reviewed cash
+difference drops out of pending approvals, including older drawer reviews.
+The original audit event remains intact. Legacy `revenue*` dashboard keys
+mean gross collections. Refunds and signed net collections are separate.
+Accounting revenue recognition did not change.
+
+**Synthetic rehearsal.** The two-branch test committed 360 profiles per
+branch. JOD 720 remained outstanding, with zero acquired members and zero
+collections. Scanning `ABD-1000` at the second desk recorded one visit
+for the visitor and left `SWF-1000` available for entry. The default test
+uses three profiles per branch. To repeat the larger in-memory run, use
+`RIVET_LARGE_IMPORT_TEST=1 pnpm --filter web exec vitest run convex/domain.member-import.test.ts`.
+
+**Local verification.** `pnpm test` passed 24 script checks and 2,938 tests
+across 447 suites. Three opt-in suites were skipped in the default run.
+`pnpm typecheck`, `pnpm convex:typecheck`, `pnpm lint`,
+`python3 -B docs/arabic/verify-lock.py` (247 decisions at revision 607)
+and `git diff --check` passed. The 720-member rehearsal above also passed.
+
+The two optional local benchmarks passed separately. Their assertions now
+fail if any measured desk or sales operation fails or exceeds the read
+limits, or if the dashboard exceeds them with visit summaries ready.
+Repeat with `RIVET_DASHBOARD_BENCH=1 pnpm --filter web exec vitest run --disableConsoleIntercept convex/domain.hot-paths.bench.test.ts convex/domain.dashboard-history.bench.test.ts`.
+The live AI evaluation stayed off.
+
+**Check visit summaries before cutover.** With 300 synthetic members and
+180 days of activity, all 19 measured desk and sales operations stayed
+within the benchmark limits. The dashboard read 2,348 documents with
+visit summaries ready. The fallback without summaries read 34,447, over
+the 32,000 limit. Verify completion of the existing visit-summary backfill
+in the target environment before relying on that dashboard. No hosted
+environment was inspected in this pass.
+
+**Before a paying pilot.** Review the [commercial wording and open
+decisions](docs/19_GO_LIVE_MESSAGING_EMAIL_LEGAL_PRICING.md#current-commercial-offer).
+Basic and Pro prices are unchanged. The published Terms and signed
+agreements remain unchanged. Test the candidate in an authenticated
+multi-role rehearsal before a real cutover. Confirm the first gym's
+renewal and prepayment workflow, migration exceptions, access hardware
+and support coverage. Live AI acceptance, delivery and recovery drills
+remain open. The local rehearsal does not establish hosted capacity or
+production readiness.
+
 ## A gym owner can ask RIVET to cancel the subscription (27 November 2026)
 
 Follow-up to the 25 November entry below, item 2 ("how can gyms cancel

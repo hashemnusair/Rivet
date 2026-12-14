@@ -1,5 +1,6 @@
 "use client";
 
+import { useDeskAttempt } from "./desk-attempt";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { CheckCircle2, ExternalLink } from "lucide-react";
 import Link from "next/link";
@@ -80,8 +81,10 @@ export function CollectPaymentDialog({
   const invalidate = useInvalidate();
   const [serverError, setServerError] = useState<string | null>(null);
   const [collected, setCollected] = useState<ReceiptDetail | null>(null);
+  const deskAttempt = useDeskAttempt(open, member.id, "payment");
   const [attempt, setAttempt] = useState(0);
   const settingsQuery = useApiQuery(qk.settings, (api) => api.getOrganizationSettings());
+  const desk = settingsQuery.data?.branches.find(branch => branch.id === (branchId ?? member.homeBranchId));
   const methods = (settingsQuery.data?.paymentMethods ?? []).filter((m) => m.enabled);
   const cashUnavailable = cashDrawerOpen === false;
   const methodUnavailable = (method: { key: PaymentMethodKey; affectsCashDrawer: boolean }) => cashUnavailable && (method.affectsCashDrawer || method.key === "cash");
@@ -146,7 +149,7 @@ export function CollectPaymentDialog({
 
   const mutation = useApiMutation(
     (api, values: FormValues) =>
-      api.createPayment(
+      deskAttempt.submit((key) => api.createPayment(
         {
           memberId: member.id,
           chargeId: selectedCharge?.id,
@@ -155,8 +158,8 @@ export function CollectPaymentDialog({
           method: values.method as PaymentMethodKey,
           externalReference: values.reference?.trim() || undefined,
         },
-        idempotencyKey,
-      ),
+        key,
+      ), idempotencyKey),
     {
       onSuccess: async (receipt) => {
         await invalidate();
@@ -210,7 +213,7 @@ export function CollectPaymentDialog({
                   <>
                     <dt className="text-ink-3">{t("renewFlow.payment.invoice")}</dt>
                     <dd><bdi>{collected.charge.description}</bdi></dd>
-                    <dt className="text-ink-3">{t("renewFlow.shared.stillOwed")}</dt>
+                    <dt className="text-ink-3">{t(selectedCharge?.id === collected.charge.id && selectedCharge.collectible === false ? "settingsDetails.dueAtStart" : "renewFlow.shared.stillOwed")}</dt>
                     <dd><MoneyText money={collected.charge.outstandingAmount} className={collected.charge.outstandingAmount.amount > 0 ? "font-semibold text-warning-deep" : "font-semibold text-success-deep"} /></dd>
                   </>
                 ) : null}
@@ -253,10 +256,12 @@ export function CollectPaymentDialog({
               form.setError("method", { message: t("renewFlow.shared.openShiftFirst") });
               return;
             }
-            mutation.mutate(values);
+            if (!deskAttempt.blocked && !mutation.isPending) mutation.mutate(values);
           })}
         >
           <DialogBody className="space-y-4">
+            {desk ? <p className="text-[13px] text-ink-2">{t("settingsDetails.paymentDesk", { branch: isolate(desk.name) })}</p> : null}
+            {deskAttempt.notice}
             {initialChargeMissing && !selectedCharge ? (
               <p role="alert" className="rounded-md border border-warning/40 bg-warning-bg/60 px-3 py-2.5 text-[13px] text-warning-deep">
                 {t("renewFlow.payment.invoiceGone")}
@@ -271,7 +276,7 @@ export function CollectPaymentDialog({
                 {selectedCharge ? (
                   <div className="flex items-center justify-between gap-3 rounded-md border border-warning/40 bg-warning-bg/60 px-3 py-2.5">
                     <span className="min-w-0">
-                      <span className="block text-[13px] font-medium text-warning-deep">{t("domain.paymentStatus.unpaid")}</span>
+                      <span className="block text-[13px] font-medium text-warning-deep">{t(selectedCharge.collectible === false ? "settingsDetails.dueAtStart" : "domain.paymentStatus.unpaid")}</span>
                       <span className="block truncate text-[12px] text-ink-2" data-testid="payment-invoice" dir="auto">{selectedCharge.description}</span>
                     </span>
                     <MoneyText money={outstanding} className="shrink-0 text-[15px] font-semibold text-warning-deep" />
@@ -339,7 +344,7 @@ export function CollectPaymentDialog({
                       <Input {...form.register("reference")} placeholder={t("renewFlow.shared.referencePlaceholder")} dir="ltr" />
                     </Field>
                     <div className="flex items-center justify-between border-t border-line pt-3 text-[13px]">
-                      <span className="text-ink-3">{t("renewFlow.payment.stillOwedAfter")}</span>
+                      <span className="text-ink-3">{t(selectedCharge?.collectible === false ? "settingsDetails.dueAtStart" : "renewFlow.payment.stillOwedAfter")}</span>
                       <MoneyText money={after} className={after.amount > 0 ? "font-semibold text-warning-deep" : "font-semibold text-success-deep"} />
                     </div>
                   </>
@@ -348,11 +353,11 @@ export function CollectPaymentDialog({
             )}
           </DialogBody>
           <DialogFooter>
-            {serverError ? <p role="alert" className="me-auto text-[12.5px] text-danger">{serverError}</p> : null}
+            {serverError && !deskAttempt.blocked ? <p role="alert" className="me-auto text-[12.5px] text-danger">{serverError}</p> : null}
             <Button type="button" variant="secondary" onClick={() => onOpenChange(false)} disabled={mutation.isPending}>
-              {t("common.action.cancel")}
+              {t(deskAttempt.saved ? "common.action.done" : "common.action.cancel")}
             </Button>
-            <Button type="submit" loading={mutation.isPending} disabled={outstanding.amount <= 0} data-testid="confirm-payment">
+            <Button type="submit" loading={mutation.isPending} disabled={deskAttempt.blocked || outstanding.amount <= 0} data-testid="confirm-payment">
               {mutation.isPending ? t("common.state.saving") : amountValue.amount > 0 ? t("renewFlow.payment.collectAmount", { amount: amountText(amountValue) }) : t("renewFlow.payment.collectPlain")}
             </Button>
           </DialogFooter>

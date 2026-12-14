@@ -1,6 +1,9 @@
 import { v } from "convex/values";
-import { internalAction } from "./_generated/server";
-import { adapterConfig } from "./aiPolicy";
+import { internal } from "./_generated/api";
+import { configuredChatModel } from "./aiChatModel";
+import { evaluateChatBalances } from "../src/lib/ai/evals/chat";
+import { internalAction, internalQuery } from "./_generated/server";
+import { adapterConfig, globalStopped } from "./aiPolicy";
 import { callModel } from "./aiModelCall";
 import { LIVE_EVAL_DEFAULT_MAX_COST_MICROS, runLiveEvaluation, type LiveEvalReport } from "../src/lib/ai/evals/live";
 import { NOTE_CASES_V2, NOTE_CASES_V2_MIXED } from "../src/lib/ai/evals/cases";
@@ -48,5 +51,34 @@ export const runLive = internalAction({
     const maxCostMicros = Math.min(requested, LIVE_EVAL_MAX_COST_CEILING_MICROS);
     const report = await runLiveEvaluation((task) => callModel(task, config), config, { maxCostMicros });
     return { ran: true, report: withoutNoteText(report) };
+  },
+});
+
+export const chatEvalStopped = internalQuery({
+  args: {},
+  handler: async (ctx): Promise<boolean> => (await globalStopped(ctx)).stopped,
+});
+
+type ChatEvaluationResult =
+  | { ran: false; reason: "invalid_threshold" | "model_unavailable" | "global_stop" }
+  | { ran: true; report: Awaited<ReturnType<typeof evaluateChatBalances>> };
+
+// AI-6.6 is separate from the note/filter evaluation. Only a deliberate
+// internal invocation can spend. The threshold is checked before each call,
+// so the last billed call can cross it. No tenant data or arbitrary prompts.
+export const runChatLive = internalAction({
+  args: { stopAtMicros: v.number() },
+  handler: async (ctx, { stopAtMicros }): Promise<ChatEvaluationResult> => {
+    if (!Number.isSafeInteger(stopAtMicros) || stopAtMicros < 1 || stopAtMicros > LIVE_EVAL_DEFAULT_MAX_COST_MICROS) {
+      return { ran: false, reason: "invalid_threshold" };
+    }
+    const config = adapterConfig();
+    if (!config.ready || config.protocol !== "anthropic_messages" || !config.price) return { ran: false, reason: "model_unavailable" };
+    const stopped = () => ctx.runQuery(internal.aiEvaluation.chatEvalStopped, {});
+    if (await stopped()) return { ran: false, reason: "global_stop" };
+    const model = configuredChatModel(config);
+    if (!model) return { ran: false, reason: "model_unavailable" };
+    const report = await evaluateChatBalances(model, { price: config.price, stopAtMicros, stopped });
+    return { ran: true, report };
   },
 });

@@ -79,6 +79,7 @@ function RetentionWorkspace() {
       <button type="button" aria-pressed={view === "at-risk"} onClick={() => setView("at-risk")} className={tabTriggerClassName}><Activity className="size-3.5" />{" "}{t("dashboard.today.kind.at_risk")}</button>
       <button type="button" aria-pressed={view === "renewals"} onClick={() => setView("renewals")} className={tabTriggerClassName}><CalendarClock className="size-3.5" />{" "}{t("dashboard.owner.renewalsCol")}</button>
     </div>
+    {view === "renewals" ? <Button variant="secondary" size="sm" asChild><Link href="/memberships?unpaidRenewals=1">{t("memberEnrollment.unpaidRenewals")}</Link></Button> : null}
     {view === "at-risk" ? <AtRiskQueuePage /> : <RenewalQueuePage />}
   </div>;
 }

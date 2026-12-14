@@ -1,5 +1,81 @@
 # 12 — System Maps and Release Runbook
 
+## Pilot operating day · 13 December 2026
+
+**Local candidate only.** This rehearsal uses generated records, simulated
+identities and intercepted provider responses. It never needs a deployment
+or an inbox. The earlier release history below still applies.
+
+### If reception loses a confirmation
+
+1. Keep the original tab, staff account and branch open. Do not ask for a
+   second payment. In the payment, sale or renewal dialog, choose **Check
+   saved result**. This only reads the outcome. Open the returned receipt
+   or member profile and check the amount, member, term and branch.
+2. If the check fails, keep the attempt pending. If nothing was found,
+   verify the transaction list and cash or terminal record. When the
+   original entry really is missing, retry the same details in that dialog.
+   It reuses the original request ID even if a late first write arrives.
+   A payment recorded here represents money taken separately at the desk.
+3. On another device, after the tab is gone, or if storage is blocked,
+   have the shift lead reconcile receipts, membership dates and the payment
+   record first. The original request ID may be unavailable. Keep one
+   numbered paper entry for unresolved collections. Assign one person to
+   clear the list against the till before close. Escalate any discrepancy
+   to the named support contact. Never enter another payment to fix a
+   missing confirmation.
+
+### Repeat the synthetic checks
+
+Run these from the repository root. Leave provider evaluation disabled.
+
+```sh
+RIVET_AI_LIVE_EVAL=0 pnpm test
+pnpm typecheck && pnpm convex:typecheck && pnpm lint
+python3 -B docs/arabic/verify-lock.py
+git diff --check
+RIVET_LARGE_IMPORT_TEST=1 pnpm --filter web exec vitest run convex/domain.member-import.test.ts
+RIVET_DASHBOARD_BENCH=1 pnpm --filter web exec vitest run --disableConsoleIntercept convex/domain.hot-paths.bench.test.ts convex/domain.dashboard-history.bench.test.ts
+pnpm --filter web exec vitest run convex/domain.money-staff-matrix.test.ts convex/ai.chat.test.ts src/lib/ai/evals/chat.test.ts
+```
+
+The branch-day case in `domain.money-staff-matrix.test.ts` retries an
+invitation after a delivery failure. Two desks try to open a shift. One
+opens with 5 JOD. Sales creates a 50 JOD membership. Reception records the
+cash and recovers one receipt after a repeated request. Two scans produce
+one entry and one duplicate. The drawer closes at 55 JOD with zero variance.
+The owner's branch report shows 50 JOD collected and one visit. The other
+branch shows zero for both.
+
+The test copies the selected tables for this scenario and a synthetic file
+into a fresh in-memory database. It checks the restored timeline, audit,
+staff access and language, linked file, shift, dashboard and payment replay.
+Queues, provider accounts and the rest of the database are outside this
+exercise. It gives no recovery-time estimate. The separate snapshot and
+file restore rehearsal below remains open.
+
+### Before the first live shift
+
+- Confirm the candidate revision and the backend serving it. The backend
+  needs the additive `by_org_type_member_occurred` index and `desk.outcome`
+  query before the matching frontend ships. Verify visit summaries are
+  ready (`member_visit_summary_v1`). Exercise the actual roster size,
+  including members who rarely visit, during the busiest expected shift.
+- On an approved test gym with synthetic data, repeat the day on two
+  devices using distinct accounts. Verify invitations, member sign-in,
+  receipts and reminders in controlled inboxes. Check the Arabic desk on
+  a phone and desktop. Confirm manager, trainer, member and other-branch
+  restrictions. Include a refund, manager review and a deliberate cash
+  discrepancy. Record device, build, role, timings and totals.
+- Name a lead and backup for migration, opening, closing and outages.
+  Reconcile each branch's imported members, dates, exceptions, balances
+  and history against the source before cutover. Confirm the gym's renewal
+  convention, payment rules, hardware needs and fallback for entry. Keep
+  the prior register available until the owner signs off the totals.
+- Hold the switch if a payment is unexplained, access crosses branches,
+  restoration is unproven or support is uncovered. Leave Wazen disabled
+  for the pilot until its separate acceptance is signed off.
+
 ## A page can load and still be failing — 25 November 2026
 
 From 23 to 25 November 2026 every Production page answered HTTP 500 with
@@ -616,6 +692,25 @@ the pilot release record above (one row per field; leave unknowns blank).
    through the same guarded dry run and deploy, after reading what the dry run would
    remove. This also withdraws the billing and export fixes listed above. The snapshot
    from step a is the way back for data.
+
+### Wazen balance evaluation · AI-6.6
+
+The local candidate adds `aiEvaluation:runChatLive`, an internal action
+for a separately authorized, billable check. It has no automatic trigger.
+It accepts only a positive integer `stopAtMicros` up to 1,000,000 (USD 1).
+The platform stop and spending threshold are checked before each model
+call. The last call can cross the threshold. Missing usage stops the run.
+Costs are outside any gym's allowance. No live run was made in this pass.
+
+The four questions cover one member and an outstanding list in English
+and Arabic. The reader serves only a fixed synthetic roster. Each line
+must link the correct person to the exact three-decimal JOD amount.
+The list must include Lina at 27.500 and Sami at 6.750, omit Nour at zero
+and come from a successful lookup. The check also rejects action cards.
+Record the candidate revision, model, four passing case IDs, call count,
+cost, timings and stop status. A partial run is inconclusive. The check
+covers these balances only. Steps 4–6 below and the three live action
+cards in AI-7.7 still require signed-in testing.
 
 ### Ask RIVET release and acceptance (steps 1–3 done 28 October 2026; steps 4–6 pending)
 

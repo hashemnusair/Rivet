@@ -92,3 +92,49 @@ describe("membership plan change verification", () => {
     }));
   });
 });
+
+describe("desk rules for renewals", () => {
+  it("keeps deposits out of today's debt, rechecks policy and requires refund before cancelling", async () => {
+    const t = convexTest(schema, modules);
+    await seed(t);
+    const owner = t.withIdentity({ subject: "clerk-plan-owner" });
+    const change = (membership: Record<string, unknown>) => owner.mutation(api.domain.mutate, operation("settings.operationalPolicies", { operationalPolicies: { membership } }));
+    const payment = { amount: { amount: 8_000, currency: "JOD" }, method: "card", externalReference: "PRE-1" };
+    const renew = () => owner.mutation(api.domain.mutate, operation("memberships.renew", { membershipId: "membership-next", payment, idempotencyKey: "deposit-001" }));
+    await expect(renew()).rejects.toThrow(/collectible/);
+    await expect(change({ allowRenewalPrepayment: "yes" })).rejects.toThrow(/settings/);
+    await expect(change({ refundReviewThresholdMinor: -1 })).rejects.toThrow(/settings/);
+    await change({ allowRenewalPrepayment: true, refundReviewThresholdMinor: 0 });
+    const term = await renew() as { membership: { id: string }; payment: { id: string }; charge: { id: string } };
+    expect(await renew()).toMatchObject({ payment: { id: term.payment.id } });
+    expect(await owner.query(api.domain.query, operation("desk.outcome", {
+      kind: "renewal", memberId: "member-next", idempotencyKey: "deposit-001",
+    }))).toMatchObject({ membershipId: term.membership.id, receiptId: expect.any(String) });
+    const list = () => owner.query(api.domain.query, operation("memberships.list", { unpaidRenewals: true, branchId: "plan-branch" }));
+    expect(await list()).toMatchObject({ items: [{ id: term.membership.id, status: "scheduled", startDate: dateInDays(6), outstanding: { amount: 0 }, upcomingAmount: { amount: 22_000 } }] });
+    const cancel = () => owner.mutation(api.domain.mutate, operation("memberships.cancel", { membershipId: term.membership.id, reason: "Member changed their mind" }));
+    await expect(cancel()).rejects.toThrow(/Refund the advance/);
+    await change({ allowRenewalPrepayment: false });
+    await expect(owner.mutation(api.domain.mutate, operation("payments.create", { ...payment, memberId: "member-next", chargeId: term.charge.id, idempotencyKey: "deposit-002" }))).rejects.toThrow(/collectible/);
+    await owner.mutation(api.domain.mutate, operation("payments.refund", { paymentId: term.payment.id, amount: payment.amount, reason: "Return unused advance", idempotencyKey: "deposit-return-001" }));
+    const audit = await t.run(ctx => ctx.db.query("auditEvents").collect());
+    expect(audit.find(event => event.action === "payment.refund")).toMatchObject({ approvalStatus: "pending" });
+    expect(await list()).toMatchObject({ items: [{ id: term.membership.id, paymentStatus: "unpaid", upcomingAmount: { amount: 30_000 } }] });
+    expect(await cancel()).toMatchObject({ status: "cancelled", charge: { status: "void" } });
+    expect(await list()).toMatchObject({ items: [] });
+  });
+
+  it("takes the remaining payment on the exact renewal and blocks cancellation with actual debt", async () => {
+    const t = convexTest(schema, modules);
+    await seed(t);
+    const owner = t.withIdentity({ subject: "clerk-plan-owner" });
+    await owner.mutation(api.domain.mutate, operation("settings.operationalPolicies", { operationalPolicies: { membership: { allowRenewalPrepayment: true, requireClearBalanceToCancel: true } } }));
+    const term = await owner.mutation(api.domain.mutate, operation("memberships.renew", { membershipId: "membership-next" })) as { charge: { id: string } };
+    for (const amount of [9_000, 21_000]) {
+      await owner.mutation(api.domain.mutate, operation("payments.create", { memberId: "member-next", chargeId: term.charge.id, amount: { amount, currency: "JOD" }, method: "card", externalReference: "DEP-" + amount, idempotencyKey: "renewal-payment-" + amount }));
+    }
+    expect(await owner.query(api.domain.query, operation("memberships.list", { unpaidRenewals: true }))).toMatchObject({ items: [] });
+    const change = await owner.mutation(api.domain.mutate, operation("memberships.plan_change", { membershipId: "membership-immediate", planId: "plan-pro", reason: "Switch today", effectiveDate: "immediate" })) as { membership: { id: string } };
+    await expect(owner.mutation(api.domain.mutate, operation("memberships.cancel", { membershipId: change.membership.id, reason: "Member request", owedMoneyPaid: true }))).rejects.toThrow(/outstanding payment/);
+  });
+});

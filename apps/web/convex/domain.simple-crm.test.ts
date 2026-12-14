@@ -7,7 +7,7 @@ declare global { interface ImportMeta { glob(pattern: string): Record<string, ()
 const modules = import.meta.glob("./**/*.ts");
 const operation = (name: string, input: Record<string, unknown> = {}) => ({ operation: name, input, correlationId: `cor-simple-crm-${name}` });
 
-async function seed(t: TestConvex<typeof schema>) {
+async function seed(t: TestConvex<typeof schema>, allowDirectLeadSale = false) {
   await t.run(async (ctx) => {
     const now = Date.now();
     const organization = await ctx.db.insert("organizations", { publicId: "simple-crm-org", name: "Simple CRM Gym", slug: "simple-crm-gym", status: "active", timezone: "Asia/Amman", currency: "JOD", createdAt: now, updatedAt: now });
@@ -18,7 +18,7 @@ async function seed(t: TestConvex<typeof schema>) {
     await ctx.db.insert("organizationMemberships", { organizationId: organization, userId: manager, role: "manager", branchIds: [branch], branchScope: "all", active: true, createdAt: now, updatedAt: now });
     const insertRecord = async (entityType: string, publicId: string, value: Record<string, unknown>) => ctx.db.insert("domainRecords", { organizationId: organization, entityType, publicId, branchId: branch, createdAt: now, updatedAt: now, data: { id: publicId, ...value } });
     await insertRecord("plan", "simple-crm-plan", { organizationId: "simple-crm-org", name: "Monthly", code: "MONTHLY", kind: "time", durationDays: 30, basePrice: { amount: 30_000, currency: "JOD" }, branchAccess: "all", branchIds: [], freezeAllowanceDays: 0, includedPtSessions: 2, status: "active" });
-    await insertRecord("settings", "settings", { operationalPolicies: { trialSchedules: [{ branchId: "simple-crm-branch", days: { fri: { enabled: true, opensAt: "08:00", closesAt: "20:00" } } }] } });
+    await insertRecord("settings", "settings", { operationalPolicies: { membership: { allowDirectLeadSale }, trialSchedules: [{ branchId: "simple-crm-branch", days: { fri: { enabled: true, opensAt: "08:00", closesAt: "20:00" } } }] } });
     await insertRecord("lead", "simple-crm-lead-scheduled", { organizationId: "simple-crm-org", branchId: "simple-crm-branch", fullName: "Lead scheduled", phone: "+962790001004", email: "scheduled@simple-crm.example", stage: "new", source: "walk_in", ownerId: "simple-crm-sales", createdAt: new Date(now).toISOString(), updatedAt: new Date(now).toISOString() });
     for (const [suffix, trialStatus] of [["existing", "completed"], ["custom", "completed"], ["unfinished", "confirmed"], ["reused", "completed"]] as const) {
       const phone = `+96279000${suffix === "existing" ? "1001" : suffix === "custom" ? "1002" : suffix === "unfinished" ? "1003" : "1005"}`;
@@ -48,10 +48,30 @@ describe("simple CRM membership sale", () => {
     }));
   });
 
+  it("counts lead follow-ups without tasks in the same branch queue and staff total", async () => {
+    const t = convexTest(schema, modules);
+    await seed(t);
+    await t.run(async ctx => {
+      const lead = (await ctx.db.query("domainRecords").collect()).find(row => row.publicId === "simple-crm-lead-scheduled")!;
+      await ctx.db.patch(lead._id, { data: { ...lead.data, nextFollowUpAt: "2025-05-01T10:00:00.000Z" } });
+    });
+    const sales = t.withIdentity({ subject: "clerk-simple-crm-sales" });
+    const dashboard = await sales.query(api.domain.query, operation("dashboard", { branchId: "simple-crm-branch" })) as {
+      kpis: { overdueFollowUps: number }; todayQueue: { overdueKindCounts: { follow_up: number } }; leaderboard: { overdueFollowUps: number }[];
+    };
+    expect(dashboard.todayQueue.overdueKindCounts.follow_up).toBeGreaterThan(0);
+    expect(dashboard.kpis.overdueFollowUps).toBe(dashboard.todayQueue.overdueKindCounts.follow_up);
+    expect(dashboard.leaderboard[0]?.overdueFollowUps).toBe(dashboard.kpis.overdueFollowUps);
+  });
+
   it("creates the member and an existing-plan membership atomically", async () => {
     const t = convexTest(schema, modules);
     await seed(t);
     const sales = t.withIdentity({ subject: "clerk-simple-crm-sales" });
+    await t.run(async ctx => {
+      const lead = (await ctx.db.query("domainRecords").collect()).find(row => row.publicId === "simple-crm-lead-existing")!;
+      await ctx.db.insert("domainRecords", { organizationId: lead.organizationId, branchId: lead.branchId, entityType: "timeline", publicId: "earlier", leadPublicId: lead.publicId, createdAt: Date.now(), updatedAt: Date.now(), data: { id: "earlier", leadId: lead.publicId, type: "call_attempt", title: "Trial discussed", occurredAt: "2025-02-01T09:00:00.000Z" } });
+    });
     const result = await sales.mutation(api.domain.mutate, operation("leads.complete_sale", {
       leadId: "simple-crm-lead-existing",
       homeBranchId: "simple-crm-branch",
@@ -78,6 +98,10 @@ describe("simple CRM membership sale", () => {
       bodyMessage: { key: "communicationCompletion.timeline.leadConvertedNewMemberBody", params: { name: "Lead existing", memberNumber: expect.any(String) } },
     }));
 
+    const history = await sales.query(api.domain.query, operation("members.timeline", { memberId: result.member.id })) as { items: { type: string; id: string }[] };
+    expect(history.items.filter(item => item.type === "lead_converted")).toHaveLength(1);
+    expect(history.items.filter(item => item.id === "earlier")).toHaveLength(1);
+    expect(await sales.query(api.domain.query, operation("members.timeline", { memberId: result.member.id, types: ["call_attempt"], pageSize: 1 }))).toMatchObject({ totalItems: 1, items: [{ id: "earlier" }] });
     const timeline = await t.run(async (ctx) => await ctx.db.query("domainRecords").withIndex("by_entity_type", (q) => q.eq("entityType", "timeline")).collect());
     expect(timeline.map((row) => row.data as Record<string, unknown>)).toContainEqual(expect.objectContaining({
       memberId: result.member.id,
@@ -161,6 +185,44 @@ describe("simple CRM membership sale", () => {
     await manager.mutation(api.domain.mutate, operation("members.delete", { memberId: "simple-crm-member-archived", reason: "Duplicate record confirmed", confirmation: "Archived member" }));
     const after = await sales.query(api.domain.query, operation("tasks.list", { status: "open", pageSize: 100 })) as { items: Array<{ id: string }> };
     expect(after.items.some((task) => task.id === "simple-crm-task-archived")).toBe(false);
+  });
+
+  it("never assigns a family sale by phone alone and rechecks the confirmed household", async () => {
+    const t = convexTest(schema, modules);
+    await seed(t, true);
+    const sales = t.withIdentity({ subject: "clerk-simple-crm-sales" });
+    await t.run(async ctx => {
+      const lead = (await ctx.db.query("domainRecords").withIndex("by_entity_type", q => q.eq("entityType", "lead")).collect())
+        .find(record => record.publicId === "simple-crm-lead-scheduled")!;
+      await ctx.db.patch(lead._id, { data: { ...lead.data, phone: "+962790001005" } });
+    });
+    const sell = (selection: Record<string, unknown>) => sales.mutation(api.domain.mutate, operation("leads.complete_sale", {
+      leadId: "simple-crm-lead-scheduled", homeBranchId: "simple-crm-branch", gender: "female", preferredLanguage: "ar",
+      startDate: "2026-08-13", idempotencyKey: "sell-shared-family",
+      membership: { mode: "existing", planId: "simple-crm-plan" }, ...selection,
+    }));
+    for (const selection of [{}, { existingMemberId: "other" }, { confirmedFamilyMemberIds: ["wrong-id"] }]) {
+      await expect(sell(selection)).rejects.toMatchObject({ data: expect.objectContaining({ code: "DUPLICATE_MEMBER" }) });
+    }
+    const sale = await sell({ confirmedFamilyMemberIds: ["simple-crm-member-reused"] }) as { member: { id: string }; membership: { memberId: string } };
+    expect(sale.member.id).not.toBe("simple-crm-member-reused");
+    expect(sale.membership.memberId).toBe(sale.member.id);
+  });
+
+  it("allows a walk-in sale without inventing a trial, but preserves pending appointments", async () => {
+    const t = convexTest(schema, modules);
+    await seed(t, true);
+    const sales = t.withIdentity({ subject: "clerk-simple-crm-sales" });
+    const sell = (leadId: string) => sales.mutation(api.domain.mutate, operation("leads.complete_sale", {
+      leadId, homeBranchId: "simple-crm-branch", gender: "female", preferredLanguage: "en",
+      startDate: "2026-08-13", idempotencyKey: "sell-" + leadId,
+      membership: { mode: "existing", planId: "simple-crm-plan" },
+    }));
+    await expect(sell("simple-crm-lead-unfinished")).rejects.toThrow(/trial/);
+    const result = await sell("simple-crm-lead-scheduled");
+    expect(result).toMatchObject({ membership: { planId: "simple-crm-plan" }, member: { fullName: "Lead scheduled" } });
+    const bookings = await t.run(ctx => ctx.db.query("domainRecords").withIndex("by_entity_type", q => q.eq("entityType", "trialBooking")).collect());
+    expect(bookings.some(booking => booking.data.leadId === "simple-crm-lead-scheduled")).toBe(false);
   });
 
   it("refuses a sale before the trial is completed and creates no member", async () => {

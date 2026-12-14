@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useQuery } from "@tanstack/react-query";
@@ -69,6 +70,33 @@ function HangingMembersQuery() {
 }
 
 describe("MembershipSaleDialog reason gates", () => {
+  it("finds the original renewal after a lost response and a reopened dialog", async () => {
+    const user = userEvent.setup();
+    const { api } = await renderWithApp(<div />);
+    const item = (await api.listRenewalQueue({ bucket: "expiring", pageSize: 5 })).items[0]!;
+    resetApiForTests();
+    function Desk() {
+      const [shown, setShown] = useState(true);
+      return shown ? <MembershipSaleDialog open onOpenChange={setShown} member={item.member} renewalOf={item.membership} />
+        : <button onClick={() => setShown(true)}>Reopen</button>;
+    }
+    const view = await renderWithApp(<Desk />);
+    const write = view.api.renewMembership.bind(view.api);
+    const renew = vi.spyOn(view.api, "renewMembership").mockImplementationOnce(async (...args) => {
+      await write(...args);
+      throw new TypeError("Synthetic lost response");
+    });
+    await user.click(await screen.findByTestId("confirm-sale"));
+    await screen.findByText(/could not confirm this membership/i);
+    expect(renew.mock.calls[0]![1].idempotencyKey).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await user.click(await screen.findByRole("button", { name: "Reopen" }));
+    await user.click(await screen.findByRole("button", { name: "Check saved result" }));
+    await screen.findByText(/already recorded/i);
+    expect(renew).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("confirm-sale")).toBeDisabled();
+  });
+
   it("keeps a future renewal invoice non-collectible until its successor term begins", async () => {
     const { api } = await renderWithApp(<div />);
     const expiringMember = (await api.listMembers({ membershipStatus: "expiring", pageSize: 100 })).items[0];

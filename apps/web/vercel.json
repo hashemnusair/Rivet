@@ -4,7 +4,9 @@
   "buildCommand": "pnpm build",
   "regions": ["dub1"],
   "git": {
-    "deploymentEnabled": true
+    "deploymentEnabled": {
+      "codex/pilot-correctness": false
+    }
   },
   "github": {
     "silent": true

@@ -1,6 +1,15 @@
 import type { apiErrors as EnApiErrors } from "../en/apiErrors";
 
 export const apiErrors: typeof EnApiErrors = {
+  unknownSale: "لم نتمكن من تأكيد حفظ الاشتراك. تحقّق من النتيجة قبل إعادة المحاولة.",
+  checkSaved: "التحقق من الحفظ",
+  checkedAbsent: "لم نعثر على سجل محفوظ. تحقّق من التفاصيل قبل إعادة المحاولة.",
+  checkedSaved: "تم التسجيل مسبقًا. لا تستلم الدفعة مرة أخرى.",
+  checkProfile: "فتح ملف العضو",
+  checkFamily: "راجع الأعضاء المتطابقين قبل البيع. يجب أن يختلف اسم فرد العائلة الجديد وبريده الإلكتروني إن وُجد.",
+  refundRenewalFirst: "ردّ الدفعة المقدمة قبل إلغاء هذا التجديد المجدول.",
+  gymRulesInvalid: "يرجى التحقق من إعدادات الاشتراكات والاسترداد.",
+  clearBalanceFirst: "يرجى تسجيل دفعة بالمبلغ المتبقي قبل إلغاء الاشتراك.",
   planCapacity: "تم الوصول إلى الحد المتاح في باقة {plan} ({limit}). اختر باقة أعلى أو وفّر سعة متاحة للمتابعة.",
   paymentSettingsPartial: "تعذّر حفظ بعض إعدادات الدفعات.",
   "unexpected": "حدث خطأ. يرجى المحاولة مجددًا.",

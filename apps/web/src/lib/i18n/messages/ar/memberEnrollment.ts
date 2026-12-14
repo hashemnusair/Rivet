@@ -1,6 +1,8 @@
 import { plural } from "../../dictionary";
 
 export const memberEnrollment = {
+  unpaidRenewals: "تجديدات غير مسددة",
+  unpaidHint: "تشمل التجديدات القادمة. يستحق أي مبلغ متبقٍ في تاريخ بدء التجديد.",
   enterFullName: "يرجى إدخال الاسم الكامل",
   enterPhone: "يرجى إدخال رقم الهاتف",
   validPhone: "يرجى إدخال رقم هاتف صحيح",

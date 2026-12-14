@@ -1,4 +1,13 @@
 export const apiErrors = {
+  unknownSale: "We could not confirm this membership was saved. Check the result before trying again.",
+  checkSaved: "Check saved result",
+  checkedAbsent: "No saved record was found. Verify the details before submitting again.",
+  checkedSaved: "Already recorded. Do not collect again.",
+  checkProfile: "Open member profile",
+  checkFamily: "Check the matching members before selling. A new family member needs a different name and a separate email if provided.",
+  refundRenewalFirst: "Refund the advance payment before cancelling this scheduled renewal.",
+  gymRulesInvalid: "Check the membership and refund settings.",
+  clearBalanceFirst: "Record the outstanding payment before cancelling this membership.",
   planCapacity: "The {plan} plan limit ({limit}) has been reached. Upgrade the plan or free capacity before continuing.",
   paymentSettingsPartial: "Some payment settings could not be saved.",
   "unexpected": "Something went wrong. Please try again.",

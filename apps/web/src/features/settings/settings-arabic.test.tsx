@@ -1,3 +1,4 @@
+import { OperationalRulesSection } from "./operational-settings-sections";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -61,6 +62,20 @@ describe("Arabic staff settings", () => {
     await user.type(search, "صُور");
     expect(screen.getByRole("tab", { name: "الصفحة العامة" })).toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "بيانات النادي" })).not.toBeInTheDocument();
+  });
+
+  it("saves the three independent reception rules from the Arabic controls", async () => {
+    const user = userEvent.setup();
+    const { api } = await renderWithApp(arabic(<OperationalRulesSection />));
+    for (const name of ["تحصيل دفعات التجديد مقدمًا", "بيع اشتراك دون تجربة", "اشتراط السداد قبل الإلغاء"]) {
+      const control = await screen.findByRole("switch", { name });
+      expect(control).toHaveAttribute("data-state", "unchecked");
+      await user.click(control);
+    }
+    await user.click(screen.getByRole("button", { name: "حفظ القواعد" }));
+    await waitFor(async () => expect((await api.getOrganizationSettings()).operationalPolicies.membership).toMatchObject({
+      allowRenewalPrepayment: true, allowDirectLeadSale: true, requireClearBalanceToCancel: true, refundReviewThresholdMinor: 25_000,
+    }));
   });
 
   it("keeps a failed payment setting pending and translates its structured failure on a language change", async () => {

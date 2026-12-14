@@ -1,4 +1,6 @@
 "use client";
+
+import { memberNumberKey } from "@/lib/members/lookup";
 import { useLocale, useT } from "@/lib/i18n/provider";
 
 
@@ -75,7 +77,7 @@ export default function ReceptionPage() {
   // Gate on the live *and* debounced query. Checking only the debounced value
   // would keep the previous member's verdict on screen for one debounce window
   // after the lane is cleared — at a busy desk that reads as the wrong person.
-  const lookupActive = query.trim().length >= 3 && debounced.trim().length >= 3;
+  const lookupActive = query.trim().length >= 3 && query.trim() === debounced.trim();
 
   // Lookup — runs as the receptionist types or a scanner dumps a member number
   const previewQuery = useApiQuery(
@@ -158,7 +160,12 @@ export default function ReceptionPage() {
     focusInput();
   }, [focusInput]);
 
-  const checkIn = useApiMutation((api) => api.createCheckIn({ memberId: preview!.member!.id, branchId: branchId!, source: query.trim().startsWith("rivet-pass.") ? "qr" : "search", ...(query.trim().startsWith("rivet-pass.") ? { entryPassToken: query.trim() } : {}) }), {
+  const checkIn = useApiMutation((api) => api.createCheckIn({
+    memberId: preview!.member!.id,
+    memberNumber: preview!.member!.memberNumber,
+    branchId: branchId!,
+    ...(query.trim().startsWith("rivet-pass.") ? { source: "qr", entryPassToken: query.trim() } : { source: "search" }),
+  }), {
     onSuccess: async (res) => {
       setResult(res);
       setRecentPage(1);
@@ -209,8 +216,7 @@ export default function ReceptionPage() {
     if (!pending || previewQuery.isFetching || !preview || result || checkIn.isPending) return;
     if (debounced.trim() !== pending) return;
     pendingCommit.current = null;
-    const squeeze = (value: string) => value.toLowerCase().replace(/[\s-]/g, "");
-    const exact = preview.found && preview.member && (pending.startsWith("rivet-pass.") || squeeze(preview.member.memberNumber) === squeeze(pending));
+    const exact = preview.found && preview.member && (pending.startsWith("rivet-pass.") || memberNumberKey(preview.member.memberNumber) === memberNumberKey(pending));
     if (exact && preview.decision !== "blocked") checkIn.mutate();
   }, [checkIn, debounced, preview, previewQuery.isFetching, result]);
 
@@ -247,6 +253,7 @@ export default function ReceptionPage() {
   const shown = result ?? preview;
   const decision = result?.decision ?? preview?.decision;
   const member = result?.member ?? preview?.member;
+  const visiting = member && "entryOnly" in member;
   const membership = result?.membership ?? preview?.membership;
   // A cancelled term cannot be renewed (the server refuses); the desk sells a
   // fresh membership instead, exactly as the member record does.
@@ -338,8 +345,8 @@ export default function ReceptionPage() {
             ) : !shown ? (
               <IdleState />
             ) : !member ? (
-              preview?.candidates && preview.candidates.length > 1 ? (
-                <CandidatesState message={preview.message} query={debounced} candidates={preview.candidates} branches={session?.branches ?? []} onChoose={chooseCandidate} />
+              preview?.candidates && preview.candidates.length > 0 ? (
+                <CandidatesState count={preview.candidateCount} query={debounced} candidates={preview.candidates} branches={session?.branches ?? []} onChoose={chooseCandidate} />
               ) : (
                 <NoMatchState message={preview?.message ?? ""} query={debounced} canCreate={can("members.write")} />
               )
@@ -356,9 +363,9 @@ export default function ReceptionPage() {
                 actorName={session?.user.name}
                 committed={committed}
                 busy={checkIn.isPending}
-                canOverride={can("checkins.override")}
-                canCollect={can("payments.collect")}
-                canSell={can("memberships.sell")}
+                canOverride={!visiting && can("checkins.override")}
+                canCollect={!visiting && can("payments.collect")}
+                canSell={!visiting && can("memberships.sell")}
                 cashBlocked={!shift}
                 renewable={Boolean(renewalOf)}
                 lastAcceptedCheckIn={lastAcceptedCheckIn}
@@ -454,7 +461,7 @@ export default function ReceptionPage() {
       </div>
 
       {/* Dialogs */}
-      {preview?.found && preview.member ? (
+      {preview?.found && preview.member && !visiting ? (
         <OverrideCheckInDialog
           open={dialog === "override"}
           onOpenChange={(v) => setDialog(v ? "override" : null)}
@@ -467,7 +474,7 @@ export default function ReceptionPage() {
           }}
         />
       ) : null}
-      {member ? (
+      {member && !("entryOnly" in member) ? (
         <CollectPaymentDialog
           open={dialog === "collect"}
           onOpenChange={(v) => setDialog(v ? "collect" : null)}
@@ -479,7 +486,7 @@ export default function ReceptionPage() {
           }}
         />
       ) : null}
-      {member ? (
+      {member && !("entryOnly" in member) ? (
         <MembershipSaleDialog
           open={dialog === "renew"}
           onOpenChange={(v) => setDialog(v ? "renew" : null)}
@@ -734,26 +741,23 @@ function NoMatchState({ message, query, canCreate }: { message: string; query: s
   );
 }
 
-/**
- * Several people matched. The desk picks one before any verdict is shown —
- * the console never decides for the first name in the list.
- */
+/** A partial match needs a deliberate choice, even for one candidate. */
 function CandidatesState({
-  message,
+  count,
   query,
   candidates,
   branches,
   onChoose,
 }: {
-  message: string;
+  count?: number;
   query: string;
   candidates: MemberSummary[];
   branches: Session["branches"];
   onChoose: (candidate: MemberSummary) => void;
 }) {
-  const { t, locale, isolate } = useLocale();
+  const { t, isolate } = useLocale();
   const f = useFormat();
-  const localizedMessage = lookupMessage({ message, query, candidateCount: candidates.length, locale, t, isolate });
+  const localizedMessage = t("deskCompletion.reception.lookup.matchCount", { count: count ?? candidates.length, query: isolate(query.trim()) });
   return (
     <div className="overflow-hidden rounded-lg border border-night-line bg-night-2 animate-settle" data-testid="checkin-candidates" role="region" aria-label={t("deskCompletion.reception.lookup.chooseMember")}>
       <div className="border-b border-night-line px-5 py-3">
@@ -844,7 +848,7 @@ function VerdictPanel({
   message: string;
   reasonCodes: string[];
   criticalNotes?: string;
-  member: { id: string; fullName: string; fullNameAr?: string; memberNumber: string; phone: string; currentPlanName?: string; membershipEndDate?: string; outstanding: { amount: number; currency: string } };
+  member: NonNullable<CheckInPreview["member"]>;
   membership?: MembershipSummary;
   occurredAt?: string;
   today: string;
@@ -868,8 +872,9 @@ function VerdictPanel({
   const duplicateScan = decision === "blocked" && reasonCodes.includes("DUPLICATE_SCAN");
   const verdict = duplicateScan ? VERDICT.duplicate! : (VERDICT[decision] ?? VERDICT.blocked!);
   const Icon = verdict.icon;
-  const outstanding = member.outstanding;
-  const hasBalance = outstanding.amount > 0;
+  const visiting = "entryOnly" in member;
+  const outstanding = visiting ? undefined : member.outstanding;
+  const hasBalance = (outstanding?.amount ?? 0) > 0;
   const meaningfulCodes = reasonCodes.filter((c) => c !== "OK" && !(duplicateScan && c === "DUPLICATE_SCAN"));
   const shownMessage = duplicateScan && lastAcceptedCheckIn
     ? t("deskCompletion.reception.message.duplicateAt", {
@@ -881,7 +886,7 @@ function VerdictPanel({
     : checkInMessage({ message, reasonCodes, decision, locale, t, isolate, today, formatDate: f.date, membership, actorName });
   // A future term has a start, not an expiry; a past one has already ended.
   const termLabel = membership?.status === "scheduled" ? t("renewFlow.adjust.planChange.starts") : membership?.status === "expired" ? t("deskCompletion.reception.verdict.termEnded") : t("crm.queues.ends");
-  const termValue = f.date(membership?.status === "scheduled" ? membership.startDate : member.membershipEndDate);
+  const termValue = f.date(membership?.status === "scheduled" ? membership.startDate : visiting ? undefined : member.membershipEndDate);
 
   return (
     <div
@@ -910,7 +915,7 @@ function VerdictPanel({
             </h2>
             {member.fullNameAr ? <p className="mt-0.5 break-words [overflow-wrap:anywhere] text-[13px] text-night-ink-2" dir="rtl">{member.fullNameAr}</p> : null}
             <p className="mt-1 break-words font-mono text-[12px] text-night-ink-3" dir="ltr">
-              {member.memberNumber} · {member.phone}
+              {member.memberNumber}{visiting ? null : <> · {member.phone}</>}
             </p>
           </div>
         </div>
@@ -918,7 +923,7 @@ function VerdictPanel({
         {/* Two columns until the lane is genuinely wide: four narrow cells cut
             "10-Visit Pass" and the end date to an ellipsis at the moment the
             desk needs to read them. */}
-        <dl className="grid min-w-0 grid-cols-2 gap-x-4 gap-y-3 2xl:grid-cols-4" data-testid="checkin-facts">
+        {!visiting && outstanding ? <dl className="grid min-w-0 grid-cols-2 gap-x-4 gap-y-3 2xl:grid-cols-4" data-testid="checkin-facts">
           <Cell label={t("reception.member.plan")} value={member.currentPlanName ?? t("deskCompletion.reception.verdict.noPlan")} muted={!member.currentPlanName} />
           <Cell label={termLabel} value={termValue} mono />
           <Cell
@@ -933,7 +938,7 @@ function VerdictPanel({
             mono
             tone={hasBalance ? "warn" : undefined}
           />
-        </dl>
+        </dl> : null}
       </div>
 
       {/* Reasons */}
@@ -957,12 +962,12 @@ function VerdictPanel({
 
       {/* Actions */}
       <div className="flex flex-col gap-3 border-t border-night-line bg-night px-5 py-3.5 sm:flex-row sm:flex-wrap sm:items-center">
-        <Button asChild size="sm" variant="night-ghost">
+        {!visiting ? <Button asChild size="sm" variant="night-ghost">
           <Link href={`/members/${member.id}`}>{t("deskCompletion.reception.verdict.profile")}</Link>
-        </Button>
+        </Button> : null}
 
         <div className="flex min-w-0 flex-wrap items-center gap-2 sm:ms-auto">
-          {hasBalance && canCollect ? (
+          {outstanding && hasBalance && canCollect ? (
             <Button
               size="sm"
               variant="night-outline"
@@ -974,7 +979,7 @@ function VerdictPanel({
             </Button>
           ) : null}
 
-          {canSell && (decision === "blocked" || member.membershipEndDate) ? (
+          {!visiting && canSell && (decision === "blocked" || member.membershipEndDate) ? (
             <Button size="sm" variant="night-outline" onClick={onRenew} data-testid="quick-renew">
               <RotateCcw /> {renewable ? t("memberProfile.header.renew") : t("renewFlow.sale.titleSell")}
             </Button>

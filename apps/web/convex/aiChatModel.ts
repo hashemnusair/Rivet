@@ -1,11 +1,12 @@
+import type { AiAdapterConfig } from "../src/lib/ai/model";
 import Anthropic, { APIConnectionTimeoutError, APIUserAbortError } from "@anthropic-ai/sdk";
 import type { ChatModel, ChatUsage, ModelBlock, ModelStopReason } from "../src/lib/ai/chat/engine";
 import { ChatModelError } from "../src/lib/ai/chat/engine";
 
 /**
  * Claude for Ask RIVET: one streamed Messages API call per step of an answer.
- * Runs only inside the respond action. The key is passed in by the caller,
- * which read it from the deployment environment; it never appears in a
+ * Runs only inside the respond action and the internal synthetic evaluation.
+ * The server reads the key from the deployment. It never appears in a
  * result, part, error or log line. No SDK retries and no SDK logging.
  */
 
@@ -15,6 +16,17 @@ export const CHAT_MAX_TOKENS = 8_000;
 const CHAT_TIMEOUT_MS = 90_000;
 
 export type ChatEffort = "low" | "medium" | "high";
+
+function effort(): ChatEffort {
+  const value = (process.env.RIVET_AI_CHAT_EFFORT ?? "").trim().toLowerCase();
+  return value === "medium" || value === "high" ? value : "low";
+}
+
+export function configuredChatModel(config: AiAdapterConfig): ChatModel | undefined {
+  const apiKey = process.env.RIVET_AI_API_KEY;
+  if (config.mode !== "live" || !config.baseUrl || !config.model || !apiKey) return undefined;
+  return anthropicChatModel({ baseUrl: config.baseUrl, model: config.model, effort: effort() }, apiKey);
+}
 
 function usageOf(raw: Anthropic.Usage | undefined): ChatUsage | undefined {
   if (!raw) return undefined;

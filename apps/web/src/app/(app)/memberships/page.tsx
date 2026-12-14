@@ -1,6 +1,7 @@
 "use client";
 import { useLocale } from "@/lib/i18n/provider";
 
+import { CollectPaymentDialog } from "@/features/membership-actions/payment-dialog";
 import { Search } from "lucide-react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
@@ -11,7 +12,7 @@ import { qk } from "@/lib/api/keys";
 import type { MembershipListQuery } from "@/lib/api/GymOSApi";
 import type { MembershipSummary } from "@/lib/domain/types";
 import { useApiMutation, useApiQuery, useInvalidate } from "@/lib/hooks/use-api";
-import { useApp } from "@/lib/providers/app-providers";
+import { useApp, usePermissions } from "@/lib/providers/app-providers";
 import { money } from "@/lib/utils/money";
 import { useFormat } from "@/lib/i18n/format";
 import { choiceFromParams, pageFromParams, useReplaceSearchParams, useUrlSearchText } from "@/lib/hooks/use-url-state";
@@ -46,10 +47,31 @@ function MembershipsWorkspace() {
   const status = choiceFromParams(params, "status", STATUS_FILTERS, "all");
   const paymentStatus = choiceFromParams(params, "payment", PAYMENT_FILTERS, "all");
   const page = pageFromParams(params);
-  const filtersActive = Boolean(debounced) || status !== "all" || paymentStatus !== "all";
+  const unpaidRenewals = params.get("unpaidRenewals") === "1";
+  const { can } = usePermissions();
+  const settings = useApiQuery(qk.settings, (api) => api.getOrganizationSettings(), { enabled: unpaidRenewals });
+  const loadInvoice = useApiMutation(async (api, term: MembershipSummary) => {
+    const branchId = session?.activeBranchId ?? term.homeBranchId;
+    const [detail, shift] = await Promise.all([
+      api.getMembership(term.id),
+      can("reconciliation.open_shift") ? api.getCurrentShiftTotals(branchId) : undefined,
+    ]);
+    const charge = detail.charge;
+    if (!charge || charge.outstandingAmount.amount <= 0 || charge.status === "void" || detail.cancelledAt) return null;
+    return { member: { ...detail.member, outstandingCharges: [charge] }, initialChargeId: charge.id,
+      branchId, cashDrawerOpen: shift === undefined ? undefined : Boolean(shift) };
+  });
+  const collect = (term: MembershipSummary) => unpaidRenewals && can("payments.collect") &&
+    (term.outstanding.amount > 0 || settings.data?.operationalPolicies.membership.allowRenewalPrepayment) ? (
+    <Button size="sm" variant="secondary" className="my-1 mx-2" disabled={loadInvoice.isPending}
+      onClick={(event) => { event.stopPropagation(); loadInvoice.mutate(term); }}>
+      {t("renewFlow.sale.collectNow")}
+    </Button>
+  ) : null;
+  const filtersActive = unpaidRenewals || Boolean(debounced) || status !== "all" || paymentStatus !== "all";
   const clearFilters = () => {
     setSearch("");
-    replaceParams({ q: undefined, status: undefined, payment: undefined });
+    replaceParams({ q: undefined, unpaidRenewals: undefined, status: undefined, payment: undefined });
   };
 
   const query: MembershipListQuery = useMemo(
@@ -60,9 +82,10 @@ function MembershipsWorkspace() {
       branchId: session?.activeBranchId,
       page,
       pageSize: 20,
-      sort: "-endDate",
+      unpaidRenewals: unpaidRenewals || undefined,
+      sort: unpaidRenewals ? "startDate" : "-endDate",
     }),
-    [debounced, status, paymentStatus, session?.activeBranchId, page],
+    [debounced, status, paymentStatus, unpaidRenewals, session?.activeBranchId, page],
   );
 
   const { data, isLoading, isError, refetch } = useApiQuery(qk.memberships(query), (api) => api.listMemberships(query));
@@ -74,6 +97,9 @@ function MembershipsWorkspace() {
         description={t("memberEnrollment.membershipsHint")}
       />
 
+      {unpaidRenewals ? <p className="text-[13px] text-ink-2">{t("memberEnrollment.unpaidHint")}</p> : null}
+      {loadInvoice.isError || loadInvoice.data === null ? <ErrorState layout="section" title={t("renewFlow.payment.invoiceGone")} onRetry={() => { loadInvoice.reset(); void refetch(); }} /> : null}
+      {loadInvoice.data ? <CollectPaymentDialog open {...loadInvoice.data} onOpenChange={(open) => { if (!open) loadInvoice.reset(); }} /> : null}
       <FreezeRequestsPanel />
 
       <div className="grid gap-2 sm:grid-cols-2 lg:flex lg:items-center">
@@ -88,6 +114,10 @@ function MembershipsWorkspace() {
             data-touch-target
           />
         </div>
+        <Button variant={unpaidRenewals ? "signal" : "secondary"} aria-pressed={unpaidRenewals}
+          onClick={() => replaceParams({ unpaidRenewals: unpaidRenewals ? undefined : "1", status: undefined, payment: undefined, page: undefined })}>
+          {t("memberEnrollment.unpaidRenewals")}
+        </Button>
         <Select value={status} onValueChange={(v) => replaceParams({ status: v === "all" ? undefined : v })}>
           <SelectTrigger sizeVariant="sm" className="w-full lg:w-40" aria-label={t("memberEnrollment.statusFilter")} data-touch-target>
             <SelectValue />
@@ -130,14 +160,14 @@ function MembershipsWorkspace() {
           </div>
         ) : !data || data.items.length === 0 ? (
           filtersActive ? (
-            <EmptyState title={t("memberEnrollment.noMembershipMatches")} description={t("memberEnrollment.tryOtherFilters")} className="border-0" action={<Button variant="secondary" size="sm" onClick={clearFilters}>{t("common.action.clearFilters")}</Button>} />
+            <EmptyState title={t("memberEnrollment.noMembershipMatches")} description={t("memberEnrollment.tryOtherFilters")} className="border-0" />
           ) : (
             <EmptyState title={t("memberEnrollment.noMemberships")} description={t("memberEnrollment.noMembershipsHint")} className="border-0" />
           )
         ) : (
           <>
           <ul className="divide-y divide-line lg:hidden" aria-label={t("memberProfile.tabs.memberships")}>
-            {data.items.map((membership) => <MembershipCompactRow key={membership.id} membership={membership} />)}
+            {data.items.map((membership) => <MembershipCompactRow key={membership.id} membership={membership} action={collect(membership)} />)}
           </ul>
           <Table className="hidden lg:table">
             <TableHeader>
@@ -186,6 +216,7 @@ function MembershipsWorkspace() {
                     ) : (
                       <span className="text-[12px] tabular text-ink-4">—</span>
                     )}
+                    {collect(m)}
                   </TableCell>
                   <TableCell className="text-[12.5px] text-ink-2">{m.branchName.split("— ")[1] ?? m.branchName}</TableCell>
                 </TableRow>
@@ -201,7 +232,7 @@ function MembershipsWorkspace() {
   );
 }
 
-function MembershipCompactRow({ membership }: { membership: MembershipSummary }) {
+function MembershipCompactRow({ membership, action }: { membership: MembershipSummary; action: React.ReactNode }) {
   const { t, isolate } = useLocale();
   const f = useFormat();
   return (
@@ -218,9 +249,10 @@ function MembershipCompactRow({ membership }: { membership: MembershipSummary })
           <div><p className="text-ink-3">{t("renewFlow.adjust.planChange.rowPlan")}</p><p className="mt-0.5 font-medium text-ink">{membership.planName}</p></div>
           <div><p className="text-ink-3">{t("members.tabs.membershipColumns.payment")}</p><div className="mt-0.5"><PaymentStatusChip status={membership.paymentStatus} /></div></div>
           <div><p className="text-ink-3">{t("renewFlow.sale.rowDates")}</p><p className="mt-0.5 tabular text-ink">{t("memberEnrollment.dateRange", { start: isolate(f.date(membership.startDate)), end: isolate(f.date(membership.endDate)) })}</p><DaysUntilText date={membership.endDate} className="mt-0.5 block text-[12px]" /></div>
-          <div><p className="text-ink-3">{t("members.list.columns.balance")}</p><p className={`mt-0.5 font-medium ${membership.outstanding.amount > 0 ? "text-warning-deep" : "text-ink-3"}`}>{membership.outstanding.amount > 0 ? <MoneyText money={membership.outstanding} /> : t("memberEnrollment.nothing")}</p></div>
+          <div><p className="text-ink-3">{t("members.list.columns.balance")}</p><p className={`mt-0.5 font-medium ${membership.outstanding.amount > 0 ? "text-warning-deep" : "text-ink-3"}`}>{membership.outstanding.amount > 0 ? <MoneyText money={membership.outstanding} /> : membership.upcomingAmount?.amount ? t("memberEnrollment.dueOn", { amount: isolate(f.money(membership.upcomingAmount)), date: isolate(f.date(membership.startDate)) }) : t("memberEnrollment.nothing")}</p></div>
         </div>
       </Link>
+      {action}
     </li>
   );
 }

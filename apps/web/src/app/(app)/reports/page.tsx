@@ -151,7 +151,11 @@ function ReportsPageInner() {
               headers: [t("reportsWorkspace.item"), t("reportsWorkspace.value")],
               rows: [
                 [t("reportsWorkspace.revenueToday"), f.money(dashboard.kpis.revenueToday)],
+                [t("reportsWorkspace.refundsToday"), f.money(dashboard.kpis.refundsToday)],
+                [t("reportsWorkspace.netToday"), f.money(dashboard.kpis.netCollectionsToday)],
                 [t("reportsWorkspace.revenueMonth"), f.money(dashboard.kpis.revenueThisMonth)],
+                [t("reportsWorkspace.refundsMonth"), f.money(dashboard.kpis.refundsThisMonth)],
+                [t("reportsWorkspace.netMonth"), f.money(dashboard.kpis.netCollectionsThisMonth)],
                 [t("reportsWorkspace.unpaid"), f.money(dashboard.kpis.outstandingTotal)],
                 [t("reportsWorkspace.newMembersMonth"), dashboard.kpis.newMembersThisMonth],
                 [t("reportsWorkspace.checkinsToday"), dashboard.kpis.checkInsToday],
@@ -220,8 +224,8 @@ function ReportsPageInner() {
             <ReportStat label={t("memberProfile.pt.orderStatus.refunded")} value={<MoneyText money={money(totals.refunded, currency)} compact />} tone={totals.refunded > 0 ? "warning" : undefined} context={t("reportsWorkspace.refundCount", { count: totals.refundCount })} href={ledgerHref({ type: "refund" })} />
             <ReportStat label={t("reportsWorkspace.cancelledPayments")} value={<MoneyText money={money(totals.voided, currency)} compact />} tone={totals.voided > 0 ? "warning" : undefined} context={t("reportsWorkspace.payments", { count: totals.voidCount })} />
             <ReportStat label={t("dashboard.owner.collected")} value={<MoneyText money={money(totals.collected, currency)} compact />} context={t("reportsWorkspace.payments", { count: totals.paymentCount })} />
-            <ReportStat label={t("reportsWorkspace.afterRefunds")} value={<MoneyText money={money(totals.collected - totals.refunded, currency)} compact signed={totals.collected - totals.refunded < 0} />} context={t("reportsWorkspace.collectedMinusRefunds")} />
-            <ReportStat label={t("common.time.thisMonth")} value={<MoneyText money={dashboard.kpis.revenueThisMonth} compact />} context={t("reportsWorkspace.newMembers", { count: dashboard.kpis.newMembersThisMonth })} />
+            <ReportStat label={t("reportsWorkspace.netCollections")} value={<MoneyText money={money(totals.collected - totals.refunded, currency)} compact signed={totals.collected - totals.refunded < 0} />} context={t("reportsWorkspace.collectedMinusRefunds")} />
+            <ReportStat label={t("reportsWorkspace.revenueMonth")} value={<MoneyText money={dashboard.kpis.revenueThisMonth} compact />} context={t("reportsWorkspace.newMembers", { count: dashboard.kpis.newMembersThisMonth })} />
           </section></div>
 
           <div className="grid gap-5 xl:grid-cols-2">

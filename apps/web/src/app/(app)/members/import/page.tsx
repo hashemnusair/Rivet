@@ -1,4 +1,7 @@
 "use client";
+
+import { reconcileMemberImport } from "@/lib/imports/member-import";
+import { identityColumns } from "@/lib/imports/member-identity";
 import { useLocale } from "@/lib/i18n/provider";
 
 import { AlertTriangle, ArrowLeft, CheckCircle2, Download, FileSpreadsheet, FileUp, History, RotateCcw, Upload } from "lucide-react";
@@ -52,6 +55,7 @@ export default function MemberImportPage() {
   const [matrix, setMatrix] = useState<ImportMatrix>([]);
   const [mapping, setMapping] = useState<MemberImportColumnMapping>({});
   const [planMappings, setPlanMappings] = useState<MemberImportPlanMapping>({});
+  const [includeExpiredTerms, setIncludeExpiredTerms] = useState(false);
   const [migrationCutoffDate, setMigrationCutoffDate] = useState(() => todayInTimezone());
   const [preview, setPreview] = useState<MemberImportPreview>();
   const [result, setResult] = useState<MemberImportCommitResult>();
@@ -105,6 +109,7 @@ export default function MemberImportPage() {
   const setSource = (nextMatrix: ImportMatrix, details: { fileName: string; sourceKind: MemberImportPreviewInput["sourceKind"]; size: number; csvText?: string }) => {
     const clean = nextMatrix.filter((row) => row.some((cell) => cell.trim()));
     setMatrix(clean);
+    setIncludeExpiredTerms(false);
     setMapping(inferMemberImportMapping(clean[0] ?? []));
     setPlanMappings({});
     setFileName(details.fileName);
@@ -149,7 +154,7 @@ export default function MemberImportPage() {
   const runPreview = () => {
     const selectedBranchId = visibleBranchId(session?.branches, branchId);
     if (!selectedBranchId || !hasRequiredMapping || matrix.length < 2) return;
-    previewMutation.mutate({ csv: mappedCsv, branchId: selectedBranchId, sourceFileName: fileName || undefined, sourceKind, sourceHeaders: headers, columnMapping: mapping, migrationCutoffDate, planMappings });
+    previewMutation.mutate({ includeExpiredTerms, csv: mappedCsv, branchId: selectedBranchId, sourceFileName: fileName || undefined, sourceKind, sourceHeaders: headers, columnMapping: mapping, migrationCutoffDate, planMappings });
   };
 
   const commit = async () => {
@@ -189,9 +194,12 @@ export default function MemberImportPage() {
     try {
     const detail = await getApi().getMemberImport(item.id);
     setBranchId(detail.branchId);
+    setResult(undefined);
+    setCommitNotice(undefined);
     setPreview(detail);
     setFileName(detail.sourceFileName ?? "");
     setSourceKind(detail.sourceKind ?? "csv");
+    setIncludeExpiredTerms(detail.includeExpiredTerms === true);
     setMigrationCutoffDate(detail.migrationCutoffDate ?? todayInTimezone(session?.organization.timezone));
     setPlanMappings(detail.planMappings ?? {});
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -242,6 +250,11 @@ export default function MemberImportPage() {
     {headers.length ? <section className="panel overflow-hidden">
       <header className="border-b border-line px-5 py-4"><h2 className="font-display text-[15px] font-semibold text-ink">{t("memberMigration.matchColumns")}</h2><p className="mt-1 text-[12.5px] text-ink-2">{t("memberMigration.columnsHint")}</p></header>
       <div className="grid gap-4 p-5 md:grid-cols-2 xl:grid-cols-4"><MappingSelect label={t("common.label.fullName")} required headers={headers} value={mapping.fullName} onChange={(value) => { setMapping((current) => ({ ...current, fullName: value })); }} /><MappingSelect label={t("common.label.phone")} required headers={headers} value={mapping.phone} onChange={(value) => { setMapping((current) => ({ ...current, phone: value })); }} /><MappingSelect label={t("memberProfile.details.gender")} required headers={headers} value={mapping.gender} onChange={(value) => { setMapping((current) => ({ ...current, gender: value })); }} /><MappingSelect label={t("common.label.email")} headers={headers} value={mapping.email} onChange={(value) => { setMapping((current) => ({ ...current, email: value })); }} /></div>
+      <div className="grid gap-4 px-5 pb-5 md:grid-cols-2 xl:grid-cols-4">
+        {identityColumns.map(field => <MappingSelect key={field} label={t(`memberMigration.${field}`)} headers={headers} value={mapping[field]} onChange={value => { setMapping(current => ({ ...current, [field]: value })); setPreview(undefined); setResult(undefined); }} />)}
+        <p className="text-[12px] text-ink-3 col-span-full">{t("memberMigration.sharingHint")}</p>
+        <p className="text-[12px] text-ink-3 col-span-full">{t("memberMigration.preferenceHint")}</p>
+      </div>
       <ImportSuggestions matrix={matrix} mapping={mapping} sourcePlans={sourcePlans} plans={(plans.data?.items ?? []).map((plan) => ({ id: plan.id, name: plan.name, kind: plan.kind, durationDays: plan.durationDays, visitAllowance: plan.visitAllowance }))} planMappings={planMappings} onApply={(columns, planSuggestions) => {
         if (columns.length) setMapping((current) => ({ ...current, ...Object.fromEntries(columns.filter((item) => current[item.field] == null).map((item) => [item.field, item.index])) }));
         if (planSuggestions.length) setPlanMappings((current) => ({ ...current, ...Object.fromEntries(planSuggestions.filter((item) => !current[item.sourceName]).map((item) => [item.sourceName, item.planId])) }));
@@ -249,6 +262,14 @@ export default function MemberImportPage() {
       }} />
       <div className="border-t border-line px-5 py-5">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between"><div><h3 className="text-[13px] font-semibold text-ink">{t("memberMigration.bringMemberships")}</h3><p className="mt-1 max-w-3xl text-[12px] leading-5 text-ink-2">{t("memberMigration.membershipHint")}</p></div><label className="w-full space-y-1.5 sm:w-52"><span className="text-[12px] font-medium text-ink">{t("memberMigration.listDate")}</span><Input type="date" value={migrationCutoffDate} onChange={(event) => { setMigrationCutoffDate(event.target.value); setPreview(undefined); setResult(undefined); }} aria-label={t("memberMigration.listDate")} /></label></div>
+        <label className="mt-4 flex items-start gap-2 text-[13px]">
+          <input type="checkbox" className="mt-1" checked={includeExpiredTerms} onChange={(event) => {
+            setIncludeExpiredTerms(event.target.checked);
+            setPreview(undefined);
+            setResult(undefined);
+          }} />
+          <span>{t("memberMigration.includeExpired")}<span className="block text-[12px] text-ink-3">{t("memberMigration.expiredHint")}</span></span>
+        </label>
         <div className="mt-5 grid gap-4 md:grid-cols-2 xl:grid-cols-3">{OPTIONAL_MEMBERSHIP_IMPORT_FIELDS.map(({ field }) => <MappingSelect key={field} label={importColumnLabel(t, field)} headers={headers} value={mapping[field]} onChange={(value) => { setMapping((current) => ({ ...current, [field]: value })); if (field === "sourcePlanName") setPlanMappings({}); setPreview(undefined); setResult(undefined); }} />)}</div>
         {sourcePlans.length ? <div className="mt-5 rounded-lg border border-line bg-sunken p-4"><div className="flex items-start justify-between gap-4"><div><h4 className="text-[12.5px] font-semibold text-ink">{t("memberMigration.matchPlans")}</h4><p className="mt-1 text-[12px] leading-5 text-ink-2">{t("memberMigration.plansHint")}</p></div><span className="shrink-0 text-[12px] tabular-nums text-ink-3">{t("memberMigration.plansMatched", { matched: f.number(Object.keys(planMappings).filter((name) => sourcePlans.includes(name)).length), total: f.number(sourcePlans.length) })}</span></div><div className="mt-4 grid gap-3 lg:grid-cols-2">{sourcePlans.map((sourceName) => <div key={sourceName} className="rounded-md border border-line bg-surface px-3 py-3"><label className="grid items-center gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(180px,0.8fr)]"><span className="truncate text-[12.5px] font-medium text-ink" dir="auto" title={sourceName}>{sourceName}</span><Select value={planMappings[sourceName] ?? "none"} onValueChange={(value) => { setPlanMappings((current) => ({ ...current, [sourceName]: value === "none" ? "" : value })); setPreview(undefined); setResult(undefined); }}><SelectTrigger aria-label={t("memberMigration.planFor", { name: sourceName })}><SelectValue placeholder={t("renewFlow.sale.errors.choosePlan")} /></SelectTrigger><SelectContent><SelectItem value="none">{t("renewFlow.sale.errors.choosePlan")}</SelectItem>{plans.data?.items.map((plan) => <SelectItem key={plan.id} value={plan.id}>{plan.name}</SelectItem>)}</SelectContent></Select></label></div>)}</div></div> : null}
         {hasMembershipColumns ? <p className="mt-4 text-[12px] leading-5 text-ink-3">{t("memberMigration.membershipColumnsHint", { currency: locale === "ar" && session?.organization.currency === "JOD" ? "د.أ" : session?.organization.currency ?? "JOD" })}</p> : null}
@@ -258,6 +279,7 @@ export default function MemberImportPage() {
 
     {preview ? <section className="panel animate-settle overflow-hidden">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-4"><div><h2 className="font-display text-[15px] font-semibold text-ink">{t("memberMigration.reviewTitle")}</h2><p className="mt-1 text-[12.5px] text-ink-2">{t("memberMigration.previewSummary", { rows: t("memberMigration.rows", { count: preview.totalRows }), ready: f.number(preview.validRows), duplicates: f.number(preview.duplicateRows), invalid: f.number(preview.errorRows) })}</p>{preview.membershipRows ? <p className="mt-1 text-[12px] text-ink-3">{t("memberMigration.migrationSummary", { memberships: t("memberEnrollment.membershipCount", { count: preview.membershipRows }), balances: f.number(preview.openingBalanceRows ?? 0), payments: f.number(preview.historicalEvidenceRows ?? 0), date: isolate(preview.migrationCutoffDate ? f.date(preview.migrationCutoffDate) : "—") })}</p> : null}</div><div className="flex flex-wrap gap-2">{rejectedRows.length > 0 ? <Button type="button" variant="secondary" onClick={() => downloadTextFile({ content: rejectedCsv, fileName: `rivet-rejected-${preview.id}.csv`, mimeType: "text/csv;charset=utf-8" })}><Download /> {" "}{t("memberMigration.problemDownload")}</Button> : null}<Button onClick={commit} disabled={validRows.length === 0 || committing || preview.status === "completed" || preview.status === "undone"} loading={committing}>{committing ? t("memberMigration.importing") : preview.status === "processing" ? t("memberMigration.resumeImport") : preview.status === "completed" ? t("memberMigration.importComplete") : t("memberMigration.importMembers", { members: t("memberMigration.members", { count: validRows.length }) })}</Button></div></div>
+      {preview.status === "completed" ? <ImportTotals preview={preview} currency={preview.currency ?? session?.organization.currency ?? "JOD"} /> : null}
       <ImportPreviewRows preview={preview} currency={preview.currency ?? session?.organization.currency ?? "JOD"} />
     </section> : null}
 
@@ -278,6 +300,28 @@ function MappingSelect({ label, required, headers, value, onChange }: { label: s
   return <label className="space-y-1.5"><span className="text-[12.5px] font-medium text-ink">{label}{required ? <span className="text-danger"> *</span> : null}</span><Select value={value == null ? "none" : String(value)} onValueChange={(next) => onChange(next === "none" ? undefined : Number(next))}><SelectTrigger aria-label={t("memberMigration.columnFor", { label: locale === "en" ? label.toLowerCase() : label })}><SelectValue placeholder={t("memberMigration.chooseColumn")} /></SelectTrigger><SelectContent><SelectItem value="none">{required ? t("memberMigration.chooseColumn") : t("memberMigration.dontImport")}</SelectItem>{headers.map((header, index) => <SelectItem key={`${header}-${index}`} value={String(index)}>{header || t("memberMigration.columnNumber", { number: f.number(index + 1) })}</SelectItem>)}</SelectContent></Select></label>;
 }
 
+function ImportTotals({ preview, currency }: { preview: MemberImportPreview; currency: string }) {
+  const { t } = useLocale();
+  const f = useFormat();
+  const totals = reconcileMemberImport(preview.rows, preview.migrationCutoffDate ?? "");
+  const fields = [
+    [t("memberMigration.addedCount"), f.number(totals.added)],
+    [t("memberMigration.skipped"), f.number(totals.skipped)],
+    [t("memberMigration.termsAdded"), f.number(totals.terms)],
+    [t("memberMigration.expiredCount"), f.number(totals.expired)],
+    [t("memberMigration.sharedCount"), f.number(totals.shared)],
+    [t("memberMigration.openingTotal"), f.money(money(totals.opening, currency))],
+    [t("memberMigration.evidenceTotal"), f.money(money(totals.historical, currency))],
+  ];
+  return <section className="border-b border-line px-5 py-4">
+    <h3 className="text-[14px] font-semibold">{t("memberMigration.batchTotals")}</h3>
+    <dl className="my-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
+      {fields.map(([label, value]) => <div key={label}><dt className="text-[12px] text-ink-3">{label}</dt><dd className="tabular"><bdi>{value}</bdi></dd></div>)}
+    </dl>
+    <p className="text-[12px] text-ink-2">{t("memberMigration.evidenceHint")}</p>
+  </section>;
+}
+
 function ImportPreviewRows({ preview, currency }: { preview: MemberImportPreview; currency: string }) {
   const { t, locale, isolate } = useLocale();
   const f = useFormat();
@@ -290,7 +334,7 @@ function ImportPreviewRows({ preview, currency }: { preview: MemberImportPreview
           <li key={row.rowNumber} className="space-y-3 px-4 py-3.5">
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
-                <p className="truncate text-[13.5px] font-semibold text-ink">{row.fullName || t("memberMigration.nameMissing")}</p>
+                <p className="truncate text-[13.5px] font-semibold text-ink">{row.fullName || t("memberMigration.nameMissing")}{row.memberNumber ? <> · <bdi>{row.memberNumber}</bdi></> : null}</p>
                 <p className="mt-0.5 text-[12px] text-ink-3">{t("memberMigration.rowNumber", { number: f.number(row.rowNumber) })} · {row.email ? <bdi dir="ltr">{row.email}</bdi> : t("memberMigration.noEmail")}</p>
               </div>
               <ImportRowStatus row={row} />
@@ -306,7 +350,7 @@ function ImportPreviewRows({ preview, currency }: { preview: MemberImportPreview
       </ul>
       <table className="hidden w-full min-w-[960px] text-start text-[12.5px] lg:table">
         <thead className="sticky top-0 bg-sunken text-[12px] text-ink-3"><tr><th className="px-5 py-2 text-start font-medium">{t("memberMigration.row")}</th><th className="px-3 py-2 text-start font-medium">{t("palette.kind.member")}</th><th className="px-3 py-2 text-start font-medium">{t("common.label.phone")}</th><th className="px-3 py-2 text-start font-medium">{t("memberProfile.followUp.membershipFallback")}</th><th className="px-3 py-2 text-start font-medium">{t("memberMigration.unpaidAmount")}</th><th className="px-5 py-2 text-start font-medium">{t("memberProfile.checkIns.result")}</th></tr></thead>
-        <tbody className="divide-y divide-line">{preview.rows.map((row) => <tr key={row.rowNumber}><td className="px-5 py-3 font-mono text-ink-3">{row.rowNumber}</td><td className="px-3 py-3"><p className="font-medium text-ink">{row.fullName || "—"}</p><p className="mt-0.5 text-[12px] text-ink-3">{row.email || t("memberMigration.noEmail")}</p></td><td className="px-3 py-3 text-ink-2" dir="ltr">{row.phone || "—"}</td><td className="px-3 py-3 text-ink-2">{row.planName ? <><p className="font-medium text-ink">{row.planName}</p><p className="mt-0.5 text-[12px] text-ink-3">{dateRange(row)}</p></> : t("domain.membershipStatus.none")}</td><td className="px-3 py-3 tabular text-ink-2">{row.openingBalanceMinor ? f.money(money(row.openingBalanceMinor, currency)) : "—"}</td><td className="px-5 py-3"><ImportRowStatus row={row} />{row.errors.length ? <span className="ms-2 text-[12px] text-ink-3">{memberImportErrors(t, row, isolate).join(locale === "ar" ? "؛ " : "; ")}</span> : null}</td></tr>)}</tbody>
+        <tbody className="divide-y divide-line">{preview.rows.map((row) => <tr key={row.rowNumber}><td className="px-5 py-3 font-mono text-ink-3">{row.rowNumber}</td><td className="px-3 py-3"><p className="font-medium text-ink">{row.fullName || "—"}{row.memberNumber ? <> · <bdi>{row.memberNumber}</bdi></> : null}</p><p className="mt-0.5 text-[12px] text-ink-3">{row.email || t("memberMigration.noEmail")}</p></td><td className="px-3 py-3 text-ink-2" dir="ltr">{row.phone || "—"}</td><td className="px-3 py-3 text-ink-2">{row.planName ? <><p className="font-medium text-ink">{row.planName}</p><p className="mt-0.5 text-[12px] text-ink-3">{dateRange(row)}</p></> : t("domain.membershipStatus.none")}</td><td className="px-3 py-3 tabular text-ink-2">{row.openingBalanceMinor ? f.money(money(row.openingBalanceMinor, currency)) : "—"}</td><td className="px-5 py-3"><ImportRowStatus row={row} />{row.errors.length ? <span className="ms-2 text-[12px] text-ink-3">{memberImportErrors(t, row, isolate).join(locale === "ar" ? "؛ " : "; ")}</span> : null}</td></tr>)}</tbody>
       </table>
     </div>
   );

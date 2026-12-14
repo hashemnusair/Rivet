@@ -96,9 +96,20 @@ describe("server domain invariants", () => {
     );
 
     expect(summary.revenueToday).toBe(10_000);
+    expect(summary.refundsToday).toBe(2_000);
+    expect(summary.netCollectionsToday).toBe(8_000);
+    expect(summary.netCollectionsThisMonth).toBe(28_000);
     expect(summary.revenueThisMonth).toBe(30_000);
     expect(summary.revenuePrevMonth).toBe(30_000);
     expect(summary.rangePayments).toHaveLength(3);
     expect(summary.revenueSeries.at(-1)).toEqual({ date: "2026-08-08", collected: 10_000, refunds: 2_000 });
+  });
+
+  it("keeps a refund-only day negative even when the selected chart covers a different period", () => {
+    const summary = dashboardRevenueSummary([
+      { type: "refund", amount: -5_000, occurredAt: "2026-08-08T10:00:00Z" },
+      { type: "refund", amount: -2_000, status: "voided", occurredAt: "2026-08-08T11:00:00Z" },
+    ], { today: "2026-08-08", from: "2026-07-01", to: "2026-07-31", timezone: "Asia/Amman" });
+    expect(summary).toMatchObject({ revenueToday: 0, refundsToday: 5_000, netCollectionsToday: -5_000, netCollectionsThisMonth: -5_000 });
   });
 });

@@ -1,4 +1,5 @@
 "use client";
+import { canAddFamilyMember, directSaleAllowed } from "@/lib/domain/gym-rules";
 import { useLocale, useT, type TKey } from "@/lib/i18n/provider";
 
 
@@ -17,7 +18,7 @@ import { LEAD_STATUS_LABEL_KEYS, leadStatusKey } from "@/lib/crm/lead-status";
 import type { MembershipPlan, TrialBookingStatus, WeekdayKey } from "@/lib/domain/types";
 import { useApiMutation, useApiQuery, useInvalidate } from "@/lib/hooks/use-api";
 import { useRealtimeApiQuery } from "@/lib/hooks/use-realtime-api";
-import { useApp } from "@/lib/providers/app-providers";
+import { useApp, usePermissions } from "@/lib/providers/app-providers";
 import { addDays, todayISODate } from "@/lib/utils/dates";
 import { exponentFor, money, readMoneyInput, toMajorString } from "@/lib/utils/money";
 import { latinDigits } from "@/lib/utils/text";
@@ -83,6 +84,7 @@ export default function LeadDetailPageClient() {
   const [scheduleOpen, setScheduleOpen] = useState(false);
   const [contactEditOpen, setContactEditOpen] = useState(false);
   const [dayPassOpen, setDayPassOpen] = useState(false);
+  const { can } = usePermissions();
   const { session } = useApp();
   const format = useFormat(session?.organization.timezone);
 
@@ -164,6 +166,9 @@ export default function LeadDetailPageClient() {
   const trialDone = progressFacts.hasTrialCompletion && Boolean(trialMilestone);
   const saleDone = progressFacts.hasConversion && Boolean(saleMilestone);
   const saleFailed = progressFacts.hasLoss;
+  const direct = directSaleAllowed(settingsQuery.data?.operationalPolicies.membership.allowDirectLeadSale, lead.stage, trialStatus);
+  const readyForSale = trialDone || direct;
+  const canSell = can("crm.write") && can("members.write") && can("memberships.sell");
   const trialStopped = progressFacts.hasTrialNoShow || progressFacts.hasTrialCancellation;
   const dayPass = Boolean(lead.trialBooking && isDayPassBooking(lead.trialBooking));
   const dayPassUnpaid = Boolean(lead.trialBooking && dayPassAwaitsPayment(lead.trialBooking));
@@ -218,8 +223,8 @@ export default function LeadDetailPageClient() {
         </div>
 
         <ol className="mt-5 grid grid-cols-3 gap-2" aria-label={t("crmCompletion.lead.salesSteps")} data-testid="lead-stage-progress">
-          <SimpleStep number={1} title={dayPass ? t("crmCompletion.dayPass.label") : t("crm.lead.trial")} state={trialDone ? "done" : trialStopped ? "stopped" : "current"} detail={trialDone ? t("crm.lead.completed") : trialStatus ? trialStatusLabel(trialStatus, t) : progressFacts.hasTrialBooking ? t("memberProfile.pt.bookingStatus.reserved") : t("crmCompletion.lead.notBooked")} />
-          <SimpleStep number={2} title={t("crm.lead.membershipSale")} state={saleDone ? "done" : saleFailed ? "stopped" : trialDone ? "current" : "waiting"} detail={saleDone ? t("crm.lead.membershipSold") : saleFailed ? t("crm.lead.notSold") : trialDone ? t("crm.lead.ready") : t("crm.lead.afterTrial")} />
+          <SimpleStep number={1} title={dayPass ? t("crmCompletion.dayPass.label") : t("crm.lead.trial")} state={trialDone ? "done" : trialStopped ? "stopped" : direct || saleDone ? "waiting" : "current"} detail={trialDone ? t("crm.lead.completed") : trialStatus ? trialStatusLabel(trialStatus, t) : progressFacts.hasTrialBooking ? t("memberProfile.pt.bookingStatus.reserved") : saleDone ? t("settingsDetails.noTrial") : direct ? t("settingsDetails.trialOptional") : t("crmCompletion.lead.notBooked")} />
+          <SimpleStep number={2} title={t("crm.lead.membershipSale")} state={saleDone ? "done" : saleFailed ? "stopped" : readyForSale ? "current" : "waiting"} detail={saleDone ? t("crm.lead.membershipSold") : saleFailed ? t("crm.lead.notSold") : readyForSale ? t("crm.lead.ready") : t("crm.lead.afterTrial")} />
           <SimpleStep number={3} title={t("crm.lead.member")} state={saleDone ? "done" : saleFailed ? "stopped" : "waiting"} detail={saleDone ? t("crmCompletion.lead.memberAdded") : t("crmCompletion.lead.addedAfterSale")} />
         </ol>
       </header>
@@ -258,7 +263,7 @@ export default function LeadDetailPageClient() {
                   <p className="mt-4 rounded-md border border-line bg-sunken p-3 text-[12.5px] text-ink-2">{t("crmCompletion.lead.trialDidNotHappen")}</p>
                 )}
               </>
-            ) : (
+            ) : saleDone ? <p>{t("settingsDetails.noTrial")}</p> : (
               <div className="mt-3">
                 <p className="text-[12.5px] text-ink-2">{trialAgreedOnCall ? t("crmCompletion.lead.agreedOnCallHint") : t("crmCompletion.lead.scheduleHint")}</p>
                 <Button className="mt-4 w-full" onClick={() => setScheduleOpen(true)}><CalendarClock />{" "}{t("crm.lead.scheduleTrial")}</Button>
@@ -282,14 +287,14 @@ export default function LeadDetailPageClient() {
             )}
           </section>
 
-          {trialDone && !saleDone && !saleFailed ? (
+          {readyForSale && canSell && !saleDone && !saleFailed ? (
             <section className="panel p-4" data-testid="membership-sale-step">
 
-              <h2 className="mt-1 font-display text-[16px] font-semibold">{t("crm.lead.wasSold")}</h2>
+              <h2 className="mt-1 font-display text-[16px] font-semibold">{t(direct ? "settingsDetails.sellNow" : "crm.lead.wasSold")}</h2>
               <p className="mt-2 text-[12.5px] leading-relaxed text-ink-2">{t("crmCompletion.lead.saleAddsMember")}</p>
               <div className="mt-4 flex flex-wrap gap-2">
-                <Button data-testid="sell-membership" onClick={() => setSaleOpen(true)}><CreditCard />{" "}{t("crm.lead.membershipSold")}</Button>
-                <Button variant="secondary" onClick={() => setNotSuccessfulOpen(true)}>{t("crm.lead.notSold")}</Button>
+                <Button data-testid="sell-membership" onClick={() => setSaleOpen(true)}><CreditCard />{" "}{t(direct ? "settingsDetails.sellNow" : "crm.lead.membershipSold")}</Button>
+                {trialDone ? <Button variant="secondary" onClick={() => setNotSuccessfulOpen(true)}>{t("crm.lead.notSold")}</Button> : null}
               </div>
             </section>
           ) : null}
@@ -326,7 +331,7 @@ export default function LeadDetailPageClient() {
         </section>
       </div>
 
-      <CompleteSaleDialog leadId={lead.id} fullName={lead.fullName} phone={lead.phone} branchId={lead.branchId} open={saleOpen} onOpenChange={setSaleOpen} />
+      <CompleteSaleDialog email={lead.email} leadId={lead.id} fullName={lead.fullName} phone={lead.phone} branchId={lead.branchId} open={saleOpen} onOpenChange={setSaleOpen} />
       {lead.trialBooking && dayPass ? <RecordDayPassPaymentDialog booking={lead.trialBooking} open={dayPassOpen} onOpenChange={setDayPassOpen} /> : null}
       <EditLeadContactDialog leadId={lead.id} fullName={lead.fullName} phone={lead.phone} email={lead.email} open={contactEditOpen} onOpenChange={setContactEditOpen} />
 
@@ -380,7 +385,7 @@ function SimpleStep({ number, title, detail, state }: { number: number; title: s
   );
 }
 
-function CompleteSaleDialog({ leadId, fullName, phone, branchId, open, onOpenChange }: { leadId: string; fullName: string; phone: string; branchId: string; open: boolean; onOpenChange: (open: boolean) => void }) {
+function CompleteSaleDialog({ leadId, fullName, phone, email, branchId, open, onOpenChange }: { email?: string; leadId: string; fullName: string; phone: string; branchId: string; open: boolean; onOpenChange: (open: boolean) => void }) {
   const { t, locale, isolate } = useLocale();
   const { session } = useApp();
   const router = useRouter();
@@ -406,10 +411,21 @@ function CompleteSaleDialog({ leadId, fullName, phone, branchId, open, onOpenCha
   const customPtSessionsValue = parseCount(customPtSessions, 0, 100);
   const [idempotencyKey, setIdempotencyKey] = useState("");
   const [serverError, setServerError] = useState<string | null>(null);
+  const [recipient, setRecipient] = useState("");
+  const contacts = useApiQuery(["lead-sale-contacts", leadId], (api) => api.checkMemberDuplicates({ phone, email }),
+    { enabled: open, staleTime: 0 });
+  const matches = contacts.data ?? [];
+  const addingFamily = recipient === "new-family";
+  const existingId = recipient && !addingFamily ? recipient : "";
+  const profile = useApiQuery(qk.member(existingId), (api) => api.getMember(existingId), { enabled: open && Boolean(existingId) });
+  const selectedBranch = profile.data?.homeBranchId ?? homeBranchId;
+  const selectedGender = profile.data?.gender ?? gender;
+  const recipientReady = contacts.isSuccess && !contacts.isFetching && (addingFamily ? canAddFamilyMember(matches, fullName)
+    : recipient ? matches.some(match => match.memberId === recipient) : matches.length === 0);
   const [duplicateMemberId, setDuplicateMemberId] = useState<string | null>(null);
   const [navigationPending, setNavigationPending] = useState(false);
 
-  const availablePlans = useMemo(() => (plansQuery.data?.items ?? []).filter((plan) => plan.branchAccess === "all" || plan.branchIds.includes(homeBranchId)), [homeBranchId, plansQuery.data?.items]);
+  const availablePlans = useMemo(() => (plansQuery.data?.items ?? []).filter((plan) => plan.branchAccess === "all" || plan.branchIds.includes(selectedBranch)), [selectedBranch, plansQuery.data?.items]);
   const selectedPlan = availablePlans.find((plan) => plan.id === planId);
 
   useEffect(() => {
@@ -419,12 +435,13 @@ function CompleteSaleDialog({ leadId, fullName, phone, branchId, open, onOpenCha
     setGender("");
     setMarketingOptIn(true);
     setMarketingPreferenceSource("system_default");
-    setStartDate(todayISODate());
+    setStartDate(todayISODate(session?.organization.timezone));
     setIdempotencyKey(crypto.randomUUID());
     setServerError(null);
+    setRecipient("");
     setDuplicateMemberId(null);
     setNavigationPending(false);
-  }, [branchId, open]);
+  }, [branchId, open, session?.organization.timezone]);
 
   useEffect(() => {
     if (mode === "existing" && !availablePlans.some((plan) => plan.id === planId)) setPlanId(availablePlans[0]?.id ?? "");
@@ -432,13 +449,14 @@ function CompleteSaleDialog({ leadId, fullName, phone, branchId, open, onOpenCha
 
   const mutation = useApiMutation(
     (api) => {
-      if (!gender) throw new Error(t("crmCompletion.lead.genderRequired"));
+      if (!selectedGender) throw new Error(t("crmCompletion.lead.genderRequired"));
       return api.completeLeadSale(leadId, {
-      homeBranchId,
-      gender,
-      preferredLanguage,
-      marketingOptIn,
-      marketingPreferenceSource,
+      existingMemberId: existingId || undefined,
+      confirmedFamilyMemberIds: addingFamily ? matches.map(match => match.memberId) : undefined,
+      homeBranchId: selectedBranch,
+      gender: selectedGender,
+      preferredLanguage: profile.data?.preferredLanguage ?? preferredLanguage,
+      ...(!existingId ? { marketingOptIn, marketingPreferenceSource } : {}),
       startDate,
       idempotencyKey,
       membership: mode === "existing"
@@ -468,7 +486,7 @@ function CompleteSaleDialog({ leadId, fullName, phone, branchId, open, onOpenCha
   );
 
   const customValid = customName.trim().length >= 2 && customPriceRead.ok && customDurationValue !== undefined && customPtSessionsValue !== undefined;
-  const canSubmit = Boolean(homeBranchId && gender && startDate && idempotencyKey && (mode === "existing" ? planId : customValid));
+  const canSubmit = Boolean(recipientReady && (!existingId || profile.data) && selectedBranch && selectedGender && startDate && idempotencyKey && (mode === "existing" ? planId : customValid));
 
   return (
     <Dialog open={open} onOpenChange={(nextOpen) => { if (!navigationPending) onOpenChange(nextOpen); }}>
@@ -476,12 +494,29 @@ function CompleteSaleDialog({ leadId, fullName, phone, branchId, open, onOpenCha
         <DialogHeader><DialogTitle>{navigationPending ? t("crmCompletion.lead.openingMember") : t("crmCompletion.lead.completeSale")}</DialogTitle><DialogDescription>{navigationPending ? t("crmCompletion.lead.saleCompleteOpening") : t("crmCompletion.lead.saleIncludes")}</DialogDescription></DialogHeader>
         <DialogBody className="space-y-4">
           <div className="rounded-md border border-line bg-sunken p-3 text-[13px]"><p className="font-medium" dir="auto">{fullName}</p><p className="font-mono text-[12px] text-ink-3" dir="ltr">{phone}</p></div>
+          {contacts.isError || contacts.isBackgroundError ? <ErrorState layout="section" title={t("settingsDetails.checkContacts")} onRetry={() => contacts.refetch()} /> : null}
+          {existingId && profile.isError ? <ErrorState layout="section" onRetry={() => profile.refetch()} /> : null}
+          {matches.length ? (
+            <fieldset className="space-y-2 rounded-md border border-line p-3 text-[13px]">
+              <legend className="font-semibold">{t("settingsDetails.chooseMember")}</legend>
+              <p className="text-ink-2">{t("settingsDetails.memberChoiceHint")}</p>
+              {matches.map(match => <label key={match.memberId} className="flex min-h-9 items-center gap-2">
+                <input type="radio" name="recipient" value={match.memberId} checked={recipient === match.memberId} onChange={() => setRecipient(match.memberId)} />
+                <bdi>{match.fullName}</bdi> · <bdi dir="ltr">{match.memberNumber}</bdi>
+              </label>)}
+              {canAddFamilyMember(matches, fullName) ? <label className="flex min-h-9 items-center gap-2">
+                <input type="radio" name="recipient" value="new-family" checked={addingFamily} onChange={() => setRecipient("new-family")} />
+                {t("settingsDetails.familyOption")}
+              </label> : null}
+            </fieldset>
+          ) : null}
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label={t("crm.lead.membership.homeBranch")} required>
-              <Select value={homeBranchId} onValueChange={setHomeBranchId}><SelectTrigger aria-label={t("crm.lead.membership.homeBranch")}><SelectValue /></SelectTrigger><SelectContent>{session?.branches.map((branch) => <SelectItem key={branch.id} value={branch.id}>{branch.name}</SelectItem>)}</SelectContent></Select>
+              <Select value={selectedBranch} disabled={Boolean(existingId)} onValueChange={setHomeBranchId}><SelectTrigger aria-label={t("crm.lead.membership.homeBranch")}><SelectValue /></SelectTrigger><SelectContent>{session?.branches.map((branch) => <SelectItem key={branch.id} value={branch.id}>{branch.name}</SelectItem>)}</SelectContent></Select>
             </Field>
             <Field label={t("crm.lead.membership.starts")} required><Input type="date" dir="ltr" value={startDate} onChange={(event) => setStartDate(event.target.value)} /></Field>
           </div>
+          {!existingId || !profile.data?.gender ? <>
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label={t("memberProfile.details.gender")} required>
               <select aria-label={t("memberProfile.details.gender")} className="h-9 w-full rounded-md border border-line-2 bg-surface px-3 text-[13.5px]" value={gender} onChange={(event) => setGender(event.target.value as "male" | "female" | "")} disabled={navigationPending} required>
@@ -518,6 +553,7 @@ function CompleteSaleDialog({ leadId, fullName, phone, branchId, open, onOpenCha
               disabled={navigationPending}
             />
           </div>
+          </> : null}
           <Field label={t("crm.lead.membership.heading")} required>
             <Select value={mode} onValueChange={(value) => setMode(value as "existing" | "custom")}><SelectTrigger aria-label={t("crmCompletion.lead.planOrCustom")}><SelectValue /></SelectTrigger><SelectContent><SelectItem value="existing">{t("crm.lead.membership.chooseExisting")}</SelectItem><SelectItem value="custom">{t("crm.lead.membership.enterCustom")}</SelectItem></SelectContent></Select>
           </Field>
@@ -544,7 +580,7 @@ function CompleteSaleDialog({ leadId, fullName, phone, branchId, open, onOpenCha
           {navigationPending ? <p role="status" className="rounded-md border border-success/30 bg-success-bg/40 px-3 py-2.5 text-[13px] text-success-deep">{t("crm.lead.openingMember")}</p> : null}
           {serverError ? <div role="alert" className="rounded-md border border-danger/30 bg-danger-bg/50 px-3 py-2.5 text-[13px] text-danger"><p>{serverError}</p>{duplicateMemberId ? <Link href={`/members/${duplicateMemberId}`} className="mt-1 inline-flex font-medium underline underline-offset-2">{t("crm.lead.membership.openExistingMember")}</Link> : null}</div> : null}
         </DialogBody>
-        <DialogFooter><Button variant="secondary" disabled={navigationPending} onClick={() => onOpenChange(false)}>{t("common.action.cancel")}</Button><Button data-testid="confirm-membership-sale" disabled={!canSubmit || navigationPending} loading={mutation.isPending || navigationPending} onClick={() => mutation.mutate()}>{t("crmCompletion.lead.addMember")}</Button></DialogFooter>
+        <DialogFooter><Button variant="secondary" disabled={navigationPending} onClick={() => onOpenChange(false)}>{t("common.action.cancel")}</Button><Button data-testid="confirm-membership-sale" disabled={!canSubmit || navigationPending} loading={mutation.isPending || navigationPending} onClick={() => mutation.mutate()}>{t(existingId ? "settingsDetails.sellNow" : "crmCompletion.lead.addMember")}</Button></DialogFooter>
       </DialogContent>
     </Dialog>
   );

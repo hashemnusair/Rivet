@@ -763,6 +763,9 @@ export class ConvexGymOSApi implements GymOSApi {
   createPayment(input: T.CreatePaymentInput, idempotencyKey: string): Promise<T.ReceiptDetail> { return this.mutate("payments.create", { ...input, idempotencyKey }); }
   refundPayment(paymentId: T.UUID, input: T.RefundPaymentInput): Promise<T.ReceiptDetail> { return this.mutate("payments.refund", { paymentId, ...input }); }
   voidPayment(paymentId: T.UUID, input: T.VoidPaymentInput): Promise<T.ReceiptDetail> { return this.mutate("payments.void", { paymentId, ...input }); }
+  getDeskOutcome(input: import("./GymOSApi").DeskLookup): Promise<import("./GymOSApi").DeskOutcome | null> {
+    return this.query("desk.outcome", input);
+  }
   getReceipt(receiptId: T.UUID): Promise<T.ReceiptDetail> { return this.query("receipts.get", { receiptId }); }
   checkoutRetail(input: T.RetailCheckoutInput): Promise<T.ReceiptDetail & { receiptId: T.UUID; retailSale: T.RetailSale }> { return this.mutate("operations.retail.checkout", input); }
   refundRetailSale(saleId: T.UUID, input: T.RefundRetailSaleInput): Promise<T.ReceiptDetail & { retailSale: T.RetailSale }> { return this.mutate("operations.retail.refund", { saleId, ...input }); }

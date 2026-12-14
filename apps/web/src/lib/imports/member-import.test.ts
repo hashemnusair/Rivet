@@ -1,10 +1,39 @@
+import { importIdentities } from "./member-identity";
 import { describe, expect, it } from "vitest";
-import { inferMemberImportMapping, mappedMemberCsv, parseCsvMatrix, rejectedMemberRowsCsv, sourcePlanNames } from "./member-import";
+import { reconcileMemberImport, inferMemberImportMapping, mappedMemberCsv, parseCsvMatrix, rejectedMemberRowsCsv, sourcePlanNames } from "./member-import";
 
 describe("member import mapping", () => {
+  it("preserves household flags in Arabic files and sums committed rows only", () => {
+    const matrix = [["الاسم", "رقم العضو", "هاتف مشترك"], ["Test", "00042", "نعم"]];
+    const mapping = inferMemberImportMapping(matrix[0]!);
+    expect(mapping).toMatchObject({ memberNumber: 1, sharedPhone: 2 });
+    expect(mappedMemberCsv(matrix, mapping)).toMatch(/,00042,نعم$/);
+    const row = { rowNumber: 2, status: "committed" as const, fullName: "Test", phone: "0790000000", sharedPhone: true, planId: "plan",
+      membershipEndDate: "2025-03-12", openingBalanceMinor: 1_250, historicalPaidMinor: 30_000, errors: [], duplicateMemberIds: [] };
+    expect(reconcileMemberImport([
+      row, { ...row, membershipEndDate: "2025-02-01", historicalPaidMinor: 15_000, openingBalanceMinor: 0 },
+      { ...row, status: "skipped" }, { ...row, status: "duplicate" },
+    ], "2025-03-01")).toEqual({ added: 2, skipped: 2, shared: 2, terms: 2, expired: 1, historical: 45_000, opening: 1_250 });
+  });
+
   it("recognizes common English and Arabic spreadsheet headers", () => {
     expect(inferMemberImportMapping(["Customer Name", "Mobile Number", "Gender", "Email Address"])).toEqual({ fullName: 0, phone: 1, gender: 2, email: 3 });
     expect(inferMemberImportMapping(["رقم الهاتف", "اسم العضو", "الجنس"])).toEqual({ fullName: 1, phone: 0, gender: 2 });
+  });
+
+  it("preserves a zero-padded card and Arabic preferences through the mapping step", () => {
+    const matrix = [["الاسم", "رقم العضو", "اللغة المفضلة", "الموافقة على التسويق"], ["Test", "00042", "العربية", "لا"]];
+    const mapping = inferMemberImportMapping(matrix[0]!);
+    expect(mapping).toMatchObject({ memberNumber: 1, preferredLanguage: 2, marketingOptIn: 3 });
+    expect(mappedMemberCsv(matrix, mapping)).toMatch(/,00042,العربية,لا$/);
+  });
+
+  it("honors negative opt-out columns and flags conflicting or malformed preferences", () => {
+    const rows = importIdentities(["marketing_opt_out", "marketing_opt_in"], [["نعم", ""], ["no", ""], ["yes", "yes"], ["maybe", "no"]], new Set());
+    expect(rows[0]?.fields.marketingOptIn).toBe(false);
+    expect(rows[1]?.fields.marketingOptIn).toBeUndefined();
+    expect(rows[2]?.errors).toContain("Invalid marketing preference");
+    expect(rows[3]?.errors).toContain("Invalid marketing preference");
   });
 
   it("converts arbitrary mapped columns into the canonical server contract", () => {

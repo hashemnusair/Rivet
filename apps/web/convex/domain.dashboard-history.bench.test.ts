@@ -15,8 +15,8 @@ const modules = import.meta.glob("./**/*.ts");
  * one owner dashboard load after 7, 60 and 180 days of that history:
  * documents read, index ranges, bytes read and wall time. Convex refuses a
  * query past 32,000 documents, 4,096 index ranges or 16 MiB read. Each size
- * is measured before member-visit summaries exist (the transition after a
- * deploy, which still reads every check-in) and after (steady state). The
+ * is measured before member-visit summaries exist (recent check-ins plus
+ * per-member history lookups) and after (steady state). The
  * summaries are written with the live check-in code; the backfill has its own
  * test, and convex-test's table scans make running it here impractically slow.
  *
@@ -82,5 +82,7 @@ describe.skipIf(!process.env.RIVET_DASHBOARD_BENCH)("dashboard cost against hist
     }
     console.table(results);
     expect(results).toHaveLength(6);
+    // The dashboard must remain usable throughout a visit-summary rebuild.
+    expect(results.filter(row => !row.withinConvexLimits)).toEqual([]);
   }, 600_000);
 });

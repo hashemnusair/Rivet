@@ -16,9 +16,10 @@ describe("resolveMemberLookup", () => {
     expect(result.exact).toBe(false);
   });
 
-  it("resolves a fragment that only one person matches", () => {
+  it("keeps a unique name fragment as a suggestion", () => {
     const result = resolveMemberLookup(people, "salem");
-    expect(result.member?.id).toBe("m2");
+    expect(result.member).toBeUndefined();
+    expect(result.candidates.map(item => item.id)).toEqual(["m2"]);
   });
 
   it("treats a complete member number as an identity, even when it is also a prefix of another", () => {
@@ -45,8 +46,17 @@ describe("resolveMemberLookup", () => {
 
   it("keeps short digit runs as partial searches rather than phone identities", () => {
     const result = resolveMemberLookup(people, "9988", "962");
-    expect(result.member?.id).toBe("m2");
+    expect(result.member).toBeUndefined();
+    expect(result.candidates.map(item => item.id)).toEqual(["m2"]);
     expect(result.exact).toBe(false);
+  });
+
+  it("never treats a different branch prefix as a phone or a suffix-only match", () => {
+    for (const query of ["SWF-1001", "ABD-0791112233", "SWF-١٠٠١", "---"]) {
+      expect(resolveMemberLookup(people, query, "962")).toEqual({ candidates: [], exact: false });
+    }
+    expect(resolveMemberLookup(people, "ABD-۱۰۰۱").member?.id).toBe("m1");
+    expect(resolveMemberLookup(people, "٠٧٩١١١٢٢٣٣", "962").member?.id).toBe("m1");
   });
 
   it("returns nobody for a query nothing matches", () => {

@@ -1,5 +1,6 @@
 "use client";
 
+import { useDeskAttempt } from "./desk-attempt";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { AlertTriangle } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -19,7 +20,7 @@ import type {
   RenewMembershipInput,
   UUID,
 } from "@/lib/domain/types";
-import { usePermissions } from "@/lib/providers/app-providers";
+import { useApp, usePermissions } from "@/lib/providers/app-providers";
 import { addDays, todayISODate } from "@/lib/utils/dates";
 import { cn } from "@/lib/utils/cn";
 import { money, parseMoneyInput, toMajorString } from "@/lib/utils/money";
@@ -89,6 +90,9 @@ export function MembershipSaleDialog({
   const moneyInputError = useMoneyInputError();
   const schema = useMemo(() => makeSchema(t), [t]);
   const invalidate = useInvalidate();
+  const { session } = useApp();
+  const today = todayISODate(session?.organization.timezone);
+  const deskAttempt = useDeskAttempt(open, member.id, isRenewal ? "renewal" : "sale");
   const { can, role } = usePermissions();
   const [serverError, setServerError] = useState<string | null>(null);
 
@@ -109,15 +113,15 @@ export function MembershipSaleDialog({
     defaultValues: {
       planId: renewalOf?.planId ?? "",
       startDate: isRenewal
-        ? renewalOf && renewalOf.endDate >= todayISODate()
+        ? renewalOf && renewalOf.endDate >= today
           ? addDays(renewalOf.endDate, 1)
-          : todayISODate()
-        : todayISODate(),
+          : today
+        : today,
       priceOverride: "",
       overrideReason: "",
       discount: "",
       discountReason: "",
-      payNow: !isRenewal,
+      payNow: !isRenewal && can("payments.collect"),
       payAmount: "",
       payMethod: defaultMethod,
       paymentReference: "",
@@ -129,15 +133,15 @@ export function MembershipSaleDialog({
       form.reset({
         planId: renewalOf?.planId ?? "",
         startDate: isRenewal
-          ? renewalOf && renewalOf.endDate >= todayISODate()
+          ? renewalOf && renewalOf.endDate >= today
             ? addDays(renewalOf.endDate, 1)
-            : todayISODate()
-          : todayISODate(),
+            : today
+          : today,
         priceOverride: "",
         overrideReason: "",
         discount: "",
         discountReason: "",
-        payNow: !isRenewal,
+        payNow: !isRenewal && can("payments.collect"),
         payAmount: "",
         payMethod: defaultMethod,
         paymentReference: "",
@@ -153,12 +157,15 @@ export function MembershipSaleDialog({
   const watchPayNow = form.watch("payNow");
   const watchPayAmount = form.watch("payAmount");
   const watchPayMethod = form.watch("payMethod");
-  const renewalStartsInFuture = isRenewal && form.watch("startDate") > todayISODate();
+  const renewalStartsInFuture = isRenewal && form.watch("startDate") > today;
+  const desk = settingsQuery.data?.branches.find(branch => branch.id === (branchId ?? member.homeBranchId));
+  const prepaymentEnabled = settingsQuery.data?.operationalPolicies.membership.allowRenewalPrepayment === true;
+  const collectionDisabled = !can("payments.collect") || (renewalStartsInFuture && !prepaymentEnabled);
   const paymentReferenceRequired = watchPayMethod === "card" || watchPayMethod === "bank_transfer" || watchPayMethod === "cliq";
 
   useEffect(() => {
-    if (renewalStartsInFuture && form.getValues("payNow")) form.setValue("payNow", false);
-  }, [form, renewalStartsInFuture]);
+    if (collectionDisabled && form.getValues("payNow")) form.setValue("payNow", false);
+  }, [form, collectionDisabled, open]);
 
   // Settings can arrive after the dialog opened: move off a method the desk
   // cannot take right now, but never off one the operator chose deliberately.
@@ -195,8 +202,8 @@ export function MembershipSaleDialog({
   const canOverridePrice = can("memberships.override_dates");
   const canDiscount = can("payments.discount");
   const standardStartDate = isRenewal && renewalOf
-    ? renewalOf.endDate >= todayISODate() ? addDays(renewalOf.endDate, 1) : todayISODate()
-    : todayISODate();
+    ? renewalOf.endDate >= today ? addDays(renewalOf.endDate, 1) : today
+    : today;
   const needsOverrideReason = Boolean(
     (plan && priceOverride !== null && priceOverride.amount !== plan.basePrice.amount)
     || form.watch("startDate") !== standardStartDate,
@@ -204,7 +211,9 @@ export function MembershipSaleDialog({
 
   const mutation = useApiMutation(
     (api, input: { sale?: CreateMembershipSaleInput; renew?: { id: UUID; input: RenewMembershipInput } }) =>
-      input.sale ? api.createMembershipSale(input.sale) : api.renewMembership(input.renew!.id, input.renew!.input),
+      deskAttempt.submit((idempotencyKey) => input.sale
+        ? api.createMembershipSale({ ...input.sale, idempotencyKey })
+        : api.renewMembership(input.renew!.id, { ...input.renew!.input, idempotencyKey })),
     {
       onSuccess: (result) => {
         onOpenChange(false);
@@ -218,6 +227,7 @@ export function MembershipSaleDialog({
   );
 
   const submit = form.handleSubmit((values) => {
+    if (deskAttempt.blocked || mutation.isPending) return;
     setServerError(null);
     if (priceProblem) {
       form.setError("priceOverride", { message: priceProblem });
@@ -296,7 +306,7 @@ export function MembershipSaleDialog({
   });
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={(next) => { if (!mutation.isPending) onOpenChange(next); }}>
       <DialogContent className="max-w-2xl">
         <DialogHeader>
           <DialogTitle>{isRenewal ? t("renewFlow.sale.titleRenew") : t("renewFlow.sale.titleSell")}</DialogTitle>
@@ -311,6 +321,7 @@ export function MembershipSaleDialog({
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={submit}>
+          {deskAttempt.notice}
           <DialogBody className="grid gap-5 sm:grid-cols-[1fr_240px]">
             <div className="space-y-4">
               <Field label={t("renewFlow.sale.planLabel")} required>
@@ -390,7 +401,7 @@ export function MembershipSaleDialog({
                   <Controller
                     control={form.control}
                     name="payNow"
-                    render={({ field }) => <Switch checked={field.value} onCheckedChange={field.onChange} disabled={renewalStartsInFuture} aria-label={t("renewFlow.sale.collectNow")} />}
+                    render={({ field }) => <Switch checked={field.value} onCheckedChange={field.onChange} disabled={collectionDisabled} aria-label={t("renewFlow.sale.collectNow")} />}
                   />
                 </label>
                 {watchPayNow ? (
@@ -427,7 +438,7 @@ export function MembershipSaleDialog({
                   </FieldGrid>
                 ) : renewalStartsInFuture ? (
                   <p className="mt-2 text-[12px] text-ink-3">
-                    {t("renewFlow.sale.paymentLaterFuture")}
+                    {t(prepaymentEnabled ? "settingsDetails.prepayHint" : "renewFlow.sale.paymentLaterFuture")}
                   </p>
                 ) : (
                   <p className="mt-2 text-[12px] text-ink-3">
@@ -454,6 +465,7 @@ export function MembershipSaleDialog({
                     "—"
                   )}
                 </Row>
+                {plan ? <dd className="text-[12px] text-ink-2">{t("settingsDetails.datesInclusive", { count: format.number((plan.kind === "visits" ? plan.visitValidityDays ?? 90 : plan.durationDays ?? 30) + 1) })}</dd> : null}
                 <Row label={t("renewFlow.sale.rowPrice")}>
                   <MoneyText money={basePrice} />
                 </Row>
@@ -465,21 +477,22 @@ export function MembershipSaleDialog({
                     <MoneyText money={total} />
                   </Row>
                 </li>
+                {desk && payingNow.amount > 0 ? <dd className="text-[12px] text-ink-2">{t("settingsDetails.paymentDesk", { branch: isolate(desk.name) })}</dd> : null}
                 <Row label={t("renewFlow.sale.rowPayingNow")}>
                   <MoneyText money={payingNow} />
                 </Row>
-                <Row label={t("renewFlow.sale.rowStillOwed")} tone={remaining.amount > 0 ? "warn" : undefined}>
+                <Row label={t(renewalStartsInFuture ? "settingsDetails.dueAtStart" : "renewFlow.sale.rowStillOwed")} tone={remaining.amount > 0 ? "warn" : undefined}>
                   <MoneyText money={remaining} />
                 </Row>
               </dl>
             </aside>
           </DialogBody>
           <DialogFooter>
-            {serverError ? <p role="alert" className="me-auto text-[12.5px] text-danger">{serverError}</p> : null}
-            <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>
-              {t("common.action.cancel")}
+            {serverError && !deskAttempt.blocked ? <p role="alert" className="me-auto text-[12.5px] text-danger">{serverError}</p> : null}
+            <Button type="button" variant="secondary" disabled={mutation.isPending} onClick={() => onOpenChange(false)}>
+              {t(deskAttempt.saved ? "common.action.done" : "common.action.cancel")}
             </Button>
-            <Button type="submit" loading={mutation.isPending} disabled={!plan} data-testid="confirm-sale">
+            <Button type="submit" loading={mutation.isPending} disabled={!plan || deskAttempt.blocked} data-testid="confirm-sale">
               {isRenewal
                 ? total.amount > 0 ? t("renewFlow.sale.confirmRenewalAmount", { amount: amountText(total) }) : t("renewFlow.sale.confirmRenewal")
                 : total.amount > 0 ? t("renewFlow.sale.confirmSaleAmount", { amount: amountText(total) }) : t("renewFlow.sale.confirmSale")}

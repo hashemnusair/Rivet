@@ -1,3 +1,4 @@
+import { latinDigits, searchKey } from "../utils/text";
 import { canonicalPhoneKey, DEFAULT_PHONE_COUNTRY_CALLING_CODE, phoneDigits, phoneSearchMatches } from "../utils/contact";
 
 /** The identity fields a front-desk lookup may match on. */
@@ -23,45 +24,46 @@ export interface MemberLookupResolution<T extends LookupCandidate> {
 /** How many ambiguous matches the desk is shown before being asked to narrow the search. */
 export const MAX_LOOKUP_CANDIDATES = 8;
 
-function compact(value: string | undefined): string {
-  return (value ?? "").toLowerCase().replace(/[\s-]/g, "");
+export function memberNumberKey(value: string): string {
+  return latinDigits(value.normalize("NFKC")).toLowerCase().replace(/[\s\u200e\u200f\u2066-\u2069-]/g, "");
+}
+
+export function isPhoneInput(query: string): boolean {
+  return /^\+?[\d\s().-]+$/.test(query) && phoneDigits(query).length > 0;
 }
 
 function partialMatch(candidate: LookupCandidate, query: string, callingCode: string): boolean {
-  const lowered = query.toLowerCase();
-  const squeezed = compact(query);
-  return [candidate.fullName, candidate.fullNameAr, candidate.phone, candidate.memberNumber, candidate.email].some((value) => {
-    if (!value) return false;
-    const text = value.toLowerCase();
-    return text.includes(lowered) || compact(text).includes(squeezed) || phoneSearchMatches(value, lowered, callingCode);
-  });
+  const key = searchKey(query);
+  const compact = key.replace(/[\s-]/g, "");
+  if (!compact) return false;
+  return memberNumberKey(candidate.memberNumber).includes(memberNumberKey(query))
+    || [candidate.fullName, candidate.fullNameAr, candidate.email].some(value =>
+      value && searchKey(value).replace(/[\s-]/g, "").includes(compact))
+    || (isPhoneInput(key) && phoneSearchMatches(candidate.phone, key, callingCode));
 }
 
 function rank(candidate: LookupCandidate): number {
   return candidate.status === "active" ? 0 : 1;
 }
 
-/**
- * Resolves a typed or scanned lookup to one person, or to the list of people
- * it could mean. A complete member number or a complete phone number wins
- * outright; anything shorter is a name-style search that must match exactly
- * one record before the desk sees a verdict. Both adapters use this so the
- * mock and Convex previews cannot pick different people for the same query.
- */
+/** A single partial match is still a suggestion. Only exact results authorize a verdict. */
 export function resolveMemberLookup<T extends LookupCandidate>(
   candidates: readonly T[],
   rawQuery: string,
   callingCode: string = DEFAULT_PHONE_COUNTRY_CALLING_CODE,
 ): MemberLookupResolution<T> {
-  const query = rawQuery.trim();
+  const query = latinDigits(rawQuery.trim());
   if (!query) return { candidates: [], exact: false };
-  const squeezed = compact(query);
-  const byNumber = candidates.filter((candidate) => compact(candidate.memberNumber) === squeezed);
+  const squeezed = memberNumberKey(query);
+  if (!squeezed) return { candidates: [], exact: false };
+  const byNumber = candidates.filter((candidate) => memberNumberKey(candidate.memberNumber) === squeezed);
   if (byNumber.length === 1) return { member: byNumber[0], candidates: byNumber, exact: true };
+
+  if (byNumber.length > 1) return { candidates: sortCandidates(byNumber), exact: false };
 
   // Seven digits is the shortest complete local number RIVET stores; shorter
   // digit runs are treated as partial searches rather than identities.
-  if (phoneDigits(query).length >= 7) {
+  if (isPhoneInput(query) && phoneDigits(query).length >= 7) {
     const key = canonicalPhoneKey(query, callingCode);
     const byPhone = candidates.filter((candidate) => canonicalPhoneKey(candidate.phone, callingCode) === key);
     if (byPhone.length === 1) return { member: byPhone[0], candidates: byPhone, exact: true };
@@ -69,7 +71,6 @@ export function resolveMemberLookup<T extends LookupCandidate>(
   }
 
   const partial = candidates.filter((candidate) => partialMatch(candidate, query, callingCode));
-  if (partial.length === 1) return { member: partial[0], candidates: partial, exact: false };
   return { candidates: sortCandidates(partial), exact: false };
 }
 

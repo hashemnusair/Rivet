@@ -1,6 +1,8 @@
 import { plural } from "../../dictionary";
 
 export const memberEnrollment = {
+  unpaidRenewals: "Unpaid renewals",
+  unpaidHint: "Includes future renewals. Any remaining amount is due on the start date.",
   enterFullName: "Enter the full name",
   enterPhone: "Enter a phone number",
   validPhone: "Enter a valid phone number",

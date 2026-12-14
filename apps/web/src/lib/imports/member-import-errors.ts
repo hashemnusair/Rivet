@@ -7,6 +7,11 @@ export interface MemberImportErrorMessage {
   params?: Record<string, string | number>;
 }
 const staticKeys: Record<string, ErrorLeaf> = {
+  "Check shared phone and member number": "errorSharedPhone",
+  "Member number already in use": "errorMemberNumberDuplicate",
+  "Invalid member number": "errorMemberNumber",
+  "Invalid preferred language": "errorLanguage",
+  "Invalid marketing preference": "errorMarketing",
   "Full name must be between 3 and 120 characters": "errorName",
   "Enter a valid phone number": "errorPhone",
   "Gender must be male or female": "errorGender",

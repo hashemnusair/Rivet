@@ -40,6 +40,10 @@ describe("finance overview Arabic download", () => {
     expect(exported.content).toContain("من 2 آب 2026 إلى 31 آب 2026");
     expect(exported.content).not.toContain("أيلول");
     expect(exported.content).toContain("طريقة الدفع");
+    expect(exported.content).toContain("إجمالي التحصيلات اليوم");
+    expect(exported.content).toContain("المبالغ المستردّة اليوم");
+    expect(exported.content).toContain("صافي التحصيلات هذا الشهر");
+    expect(exported.content).not.toContain("إيرادات اليوم");
     expect(exported.content).toContain("31 آب 2026 3:30:45 م,'=أحمد / ٠٠٧,ABD-007,Original branch,كاش");
     expect(exported.content).toContain("12.345,JOD");
     expect(exported.content).toContain("R-007,سارة,Original ٠٠٧ / REF,PAY-007");

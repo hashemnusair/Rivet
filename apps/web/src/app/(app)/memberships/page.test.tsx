@@ -40,6 +40,40 @@ afterEach(() => {
 });
 
 describe("memberships ledger URL state", () => {
+  it("opens only the selected future renewal for advance collection without changing current debt", async () => {
+    const user = userEvent.setup();
+    let memberId = "";
+    let before = 0;
+    let chargeId = "";
+    const { api } = await renderWithApp(<MembershipsPage />, { prepare: async (api) => {
+      const { operationalPolicies } = await api.getOrganizationSettings();
+      await api.updateOperationalPolicies({ ...operationalPolicies, membership: { ...operationalPolicies.membership, allowRenewalPrepayment: true } });
+      const item = (await api.listRenewalQueue({ bucket: "expiring", pageSize: 10 })).items[0]!;
+      memberId = item.member.id;
+      navigateTo("?q=" + encodeURIComponent(item.member.memberNumber));
+      before = item.member.outstanding.amount;
+      const result = await api.renewMembership(item.membership.id, {});
+      chargeId = result.charge.id;
+    } });
+    await user.click(await screen.findByRole("button", { name: "Unpaid renewals" }));
+    expect(window.location.search).toContain("unpaidRenewals=1");
+    // Next normally notifies search-param subscribers for history.replaceState.
+    act(() => { window.dispatchEvent(new Event("test:navigation")); });
+    expect((await api.listMemberships({ unpaidRenewals: true, memberId })).items).toHaveLength(1);
+    expect((await api.getOrganizationSettings()).operationalPolicies.membership.allowRenewalPrepayment).toBe(true);
+    const buttons = await screen.findAllByRole("button", { name: "Collect payment now" });
+    const chosen = buttons.find(button => button.closest("li")?.querySelector("a")?.getAttribute("href") === "/members/" + memberId);
+    expect(chosen).toBeDefined();
+    await user.click(chosen!);
+    const invoice = await screen.findByTestId("payment-invoice");
+    const renewal = (await api.listMemberships({ unpaidRenewals: true, memberId })).items[0]!;
+    const detail = await api.getMembership(renewal.id);
+    expect(detail.member.outstanding.amount).toBe(before);
+    expect(detail.charge?.id).toBe(chargeId);
+    expect(invoice).toHaveTextContent(detail.charge!.description);
+    expect(screen.getAllByText("Due on the start date").length).toBeGreaterThan(0);
+  });
+
   it("opens the filters named in the URL and follows an outside URL change", async () => {
     navigateTo("?status=expired&payment=unpaid&q=sara");
     await renderWithApp(<MembershipsPage />);
