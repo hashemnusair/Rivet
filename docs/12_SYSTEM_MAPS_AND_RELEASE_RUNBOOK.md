@@ -2437,7 +2437,7 @@ PT always belongs to one gym tenant. An active, unfrozen membership must cover t
 ### Secret-safe Convex command policy
 
 - Use only `pnpm convex:deploy` for deploys and dry runs. Its wrapper rejects verbose/debug output, push-request dumps, command-line admin keys, hidden `CONVEX_VERBOSE`, and secret assignments in arguments.
-- The pinned Convex CLI is patched because upstream versions 1.42.3 and 1.43.0 serialize the full `startPushResponse` under verbose deploy output; that response contains an `environmentVariables` value map. The patch replaces every value with `[REDACTED]` before serialization.
+- The pinned Convex CLI (1.48.0 since 14 December 2026, for GHSA-qw8j-4xj7-6f28) is patched. Upstream 1.42.3 and 1.43.0 serialized the full `startPushResponse`, with its `environmentVariables` value map, under verbose deploy output; from 1.48 upstream redacts it through `startPushResponseForLogging`, and the secret-output audit checks that this is still in place. The local patch (`patches/convex@1.48.0.patch`) still makes `convex env get` and `convex env list` print `[REDACTED]` instead of values. `ws` is overridden to 8.23 or later (GHSA-37g9-w4hg-h9qr) because convex 1.48 pins 8.21.0.
 - Inspect deployment configuration only with `pnpm convex:env:names -- --prod`. Raw `convex env list` prints values by default, and `convex env get` prints a selected value; neither is permitted in recorded agent or CI sessions.
 - Set secret values in provider dashboards or by piping them to `convex env set NAME` through stdin outside the agent transcript. Never put a secret in a command argument.
 - The lint gate runs a repository audit for common environment dumps and secret-bearing diagnostic patterns.

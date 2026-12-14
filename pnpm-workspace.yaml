@@ -14,5 +14,7 @@ overrides:
   "js-yaml@>=4.0.0 <4.3.2": "^4.3.2"
   "minimatch@>=7.0.0 <11.0.1": "^11.0.1"
   "vite@>=7.0.0 <7.3.7": "^7.3.7"
+  # convex 1.48 pins ws 8.21.0 (GHSA-37g9-w4hg-h9qr, fixed in 8.23.0).
+  "ws@>=8.0.0 <8.23.0": "^8.23.0"
 patchedDependencies:
-  convex@1.42.3: patches/convex@1.42.3.patch
+  convex@1.48.0: patches/convex@1.48.0.patch

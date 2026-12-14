@@ -1,0 +1,66 @@
+diff --git a/dist/cjs/cli/lib/env.js b/dist/cjs/cli/lib/env.js
+index 7a909ce..e865b89 100644
+--- a/dist/cjs/cli/lib/env.js
++++ b/dist/cjs/cli/lib/env.js
+@@ -137,7 +137,7 @@ async function envGet(ctx, backend, name) {
+     (0, import_log.logFailure)(`Environment variable "${name}" not found${backend.notice}`);
+     return;
+   }
+-  (0, import_log.logOutput)(`${envVar.value}`);
++  (0, import_log.logOutput)("[REDACTED]");
+ }
+ async function envRemove(ctx, backend, name) {
+   await backend.update([{ name, value: null }]);
+@@ -162,7 +162,7 @@ async function envList(ctx, backend, options) {
+     if (warning) {
+       (0, import_log.logMessage)(`Warning (${name}): ${warning}`);
+     }
+-    (0, import_log.logOutput)(`${name}=${formatted}`);
++    (0, import_log.logOutput)(`${name}=[REDACTED]`);
+   }
+   if (agent !== null) {
+     (0, import_log.logMessage)(
+diff --git a/dist/esm/cli/lib/env.js b/dist/esm/cli/lib/env.js
+index b03f0d1..2a46de3 100644
+--- a/dist/esm/cli/lib/env.js
++++ b/dist/esm/cli/lib/env.js
+@@ -115,7 +115,7 @@ export async function envGet(ctx, backend, name) {
+     logFailure(`Environment variable "${name}" not found${backend.notice}`);
+     return;
+   }
+-  logOutput(`${envVar.value}`);
++  logOutput("[REDACTED]");
+ }
+ export async function envRemove(ctx, backend, name) {
+   await backend.update([{ name, value: null }]);
+@@ -140,7 +140,7 @@ export async function envList(ctx, backend, options) {
+     if (warning) {
+       logMessage(`Warning (${name}): ${warning}`);
+     }
+-    logOutput(`${name}=${formatted}`);
++    logOutput(`${name}=[REDACTED]`);
+   }
+   if (agent !== null) {
+     logMessage(
+diff --git a/src/cli/lib/env.ts b/src/cli/lib/env.ts
+index af7be9e..8326989 100644
+--- a/src/cli/lib/env.ts
++++ b/src/cli/lib/env.ts
+@@ -158,7 +158,7 @@ export async function envGet(
+     logFailure(`Environment variable "${name}" not found${backend.notice}`);
+     return;
+   }
+-  logOutput(`${envVar.value}`);
++  logOutput("[REDACTED]");
+ }
+ 
+ export async function envRemove(
+@@ -196,7 +196,7 @@ export async function envList(
+     if (warning) {
+       logMessage(`Warning (${name}): ${warning}`);
+     }
+-    logOutput(`${name}=${formatted}`);
++    logOutput(`${name}=[REDACTED]`);
+   }
+   if (agent !== null) {
+     logMessage(

@@ -53,8 +53,16 @@ const patchedConvexCli = await readFile(
 if (patchedConvexCli.includes('JSON.stringify(startPushResponse, null, 2)')) {
   findings.push("installed Convex CLI: verbose deploy still serializes the unredacted response");
 }
-if (!patchedConvexCli.includes("Object.keys(startPushResponse.environmentVariables)") || !patchedConvexCli.includes('"[REDACTED]"')) {
-  findings.push("installed Convex CLI: environment-variable redaction patch is missing");
+// Convex 1.48+ redacts the verbose startPush log upstream via startPushResponseForLogging.
+const convexStartPush = await readFile(
+  path.join(workspaceRoot, "apps/web/node_modules/convex/dist/cjs/cli/lib/deployApi/startPush.js"),
+  "utf8",
+);
+if (
+  !patchedConvexCli.includes("startPushResponseForLogging)(startPushResponse)") ||
+  !/function startPushResponseForLogging[\s\S]*?Object\.keys\(response\.environmentVariables\)/.test(convexStartPush)
+) {
+  findings.push("installed Convex CLI: verbose deploy output no longer redacts environment-variable values");
 }
 const patchedConvexEnvCli = await readFile(
   path.join(workspaceRoot, "apps/web/node_modules/convex/dist/cjs/cli/lib/env.js"),
