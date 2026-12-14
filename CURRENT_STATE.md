@@ -1,9 +1,20 @@
 # GymOS / RIVET current implementation state
 
-## Public website · 14 December 2026 · release candidate
+## Public website · 14 December 2026 · Production
 
-This release replaces the October homepage.
-The earlier entries below describe their respective builds.
+Commit `52f643e9` replaced the October homepage. The guarded Convex deploy
+to `descriptive-meerkat-589` added `demoRequests.by_fingerprint` with no
+index removals. The production health check returned `ok` at 20:36 UTC.
+Vercel deployment `dpl_CvR2knje5aoN5iiyaGgRQvL51Msi` served the new page
+at `www.rivetjo.com` and `/ar`. All nine live document checks, Arabic home
+and privacy passed. On both desktop and phone, verification covered the
+menu, stack, billing toggle and opening the demo form without submitting.
+
+The first Linux browser run timed out opening the menu after a simulated
+swipe in both languages. The live site handled 24 consecutive swipe and
+tap sequences in local Chromium. The test now uses mobile emulation,
+checks the actual photograph after its transition and checks the dialog
+before following the link. This changes test timing only.
 
 - Start in `apps/web/src/app/page.tsx` and `src/components/marketing/landing.tsx`.
   The root and `/ar` share one implementation. The Arabic route selects RTL
@@ -17,9 +28,9 @@ The earlier entries below describe their respective builds.
 - Landing text uses proportional type, including the menu, forms and amounts.
   The four selector plates have no markings. The red pin follows the active
   stage. The hero leads straight into the stack. The menu uses a red index
-  and text contrast for the active link. In the sample receipt only cash changes the drawer amount. The Basic
-  and Pro illustrations are decorative. Prices and limits still come from
-  the shared plan data.
+  and text contrast for the active link. In the sample receipt only cash
+  changes the drawer amount. The Basic and Pro illustrations are decorative.
+  Prices and limits still come from the shared plan data.
 - The member QR opens discovery. It cannot admit anyone. A gym records
   payments taken elsewhere. Equipment compatibility needs confirmation.
   The beta notice remains in the footer. Public documents and sign-in keep

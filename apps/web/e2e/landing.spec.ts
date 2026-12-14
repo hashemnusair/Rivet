@@ -270,9 +270,10 @@ test("an incoming pricing link stays aligned while fonts and gym listings load",
 });
 
 test.describe("mobile gestures", () => {
-  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
   for (const path of ["/", "/ar"])
     test("touch gallery and stack " + path, async ({ page }) => {
+      await page.emulateMedia({ reducedMotion: "no-preference" });
       await ready(page, path);
       const session = await page.context().newCDPSession(page);
       const box = (await page.locator(".athlete").boundingBox())!;
@@ -283,9 +284,16 @@ test.describe("mobile gestures", () => {
           touchPoints: i === 6 ? [] : [{ x, y: box.y + box.height * 0.5 }],
         });
       }
+      await session.detach();
+      // The counter updates on pointerup, before the photograph has decoded or the swipe has settled.
       await expect(page.locator(".counter")).toHaveText("02");
+      await expect(page.locator(".photo.is-active")).toHaveAttribute("src", "/marketing/images/ropes.webp");
+      await expect(page.locator(".photo.is-previous")).toHaveCount(0);
       await page.locator(".menu-trigger").tap();
+      await expect(page.locator("#navigation")).toBeVisible();
       await page.locator('#navigation a[href="#journey"]').tap();
+      await expect(page.locator("#navigation")).toBeHidden();
+      await expect(page.locator('[data-step="2"]')).toBeInViewport();
       await page.locator('[data-step="2"]').tap();
       await expect(page.locator('[data-stage="2"]')).toBeVisible();
     });
