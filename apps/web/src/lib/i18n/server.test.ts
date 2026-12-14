@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const state = vi.hoisted(() => ({ cookies: new Map<string, string>(), userId: null as string | null, getToken: vi.fn(async () => "token"), fetchQuery: vi.fn(async () => ({ uiLocale: "ar" })) }));
-vi.mock("next/headers", () => ({ cookies: async () => ({ get: (name: string) => (state.cookies.has(name) ? { value: state.cookies.get(name) } : undefined) }) }));
+const state = vi.hoisted(() => ({ headers: new Headers(), cookies: new Map<string, string>(), userId: null as string | null, getToken: vi.fn(async () => "token"), fetchQuery: vi.fn(async () => ({ uiLocale: "ar" })) }));
+vi.mock("next/headers", () => ({ headers: async () => state.headers, cookies: async () => ({ get: (name: string) => (state.cookies.has(name) ? { value: state.cookies.get(name) } : undefined) }) }));
 vi.mock("@clerk/nextjs/server", () => ({ auth: async () => ({ userId: state.userId, getToken: state.getToken }) }));
 vi.mock("convex/nextjs", () => ({ fetchQuery: state.fetchQuery }));
 vi.mock("@/lib/auth/demo-auth", () => ({ DEMO_AUTH_BYPASS: false }));
@@ -15,6 +15,7 @@ describe("request language", () => {
     vi.stubEnv("NEXT_PUBLIC_CONVEX_URL", "https://example.convex.cloud");
     vi.stubEnv("NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY", "pk_test_example");
     state.cookies.clear();
+    state.headers = new Headers();
     state.getToken.mockClear();
     state.fetchQuery.mockClear();
   });
@@ -34,6 +35,14 @@ describe("request language", () => {
     state.cookies.set("rivet_ui_locale_v1", preference("user_2", "en"));
     await expect(getRequestUiPreference()).resolves.toMatchObject({ locale: "ar", owner: "user_1" });
     expect(state.fetchQuery).toHaveBeenCalledOnce();
+  });
+
+  it("resolves a public language link before the anonymous preference", async () => {
+    const { getRequestUiPreference } = await import("./server");
+    state.userId = null;
+    state.headers.set("x-rivet-landing-language", "ar");
+    state.cookies.set("rivet_ui_locale_v1", preference(null, "en"));
+    await expect(getRequestUiPreference()).resolves.toMatchObject({ locale: "ar", owner: null });
   });
 
   it("never asks for a signed-out visitor", async () => {

@@ -34,7 +34,18 @@ function applyHostDecision(request: NextRequest, decision: HostRoutingDecision) 
     return NextResponse.redirect(destination, decision.status);
   }
 
-  return NextResponse.next();
+  return localizedPage(request);
+}
+
+// Explicit public language links must render the correct document on first paint.
+// Keep the normal account/cookie resolution on every other route.
+function localizedPage(request: NextRequest) {
+  const headers = new Headers(request.headers);
+  headers.delete("x-rivet-landing-language");
+  const { pathname, searchParams } = request.nextUrl;
+  if (pathname === "/ar") headers.set("x-rivet-landing-language", "ar");
+  if (pathname === "/" && searchParams.get("lang") === "en") headers.set("x-rivet-landing-language", "en");
+  return NextResponse.next({ request: { headers } });
 }
 
 function routeByHost(request: NextRequest) {
@@ -64,7 +75,7 @@ const clerkProxy = clerkMiddleware(async (auth, request) => {
     }
   }
 
-  return NextResponse.next();
+  return localizedPage(request);
 });
 
 export default function proxy(request: NextRequest, event: NextFetchEvent) {

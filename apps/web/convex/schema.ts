@@ -1522,6 +1522,15 @@ export default defineSchema({
 
   // Public gym applications remain outside a tenant until RIVET approves and
   // provisions the gym. Only platform-admin workflows may read or change them.
+  demoRequests: defineTable({
+    fingerprint: v.string(),
+    name: v.string(),
+    gym: v.string(),
+    email: v.string(),
+    interest: v.union(v.literal("all"), v.literal("sales"), v.literal("payments"), v.literal("desk"), v.literal("renewals")),
+    language: v.union(v.literal("ar"), v.literal("en")),
+  }).index("by_fingerprint", ["fingerprint"]),
+
   gymApplications: defineTable({
     publicId: v.string(),
     applicationKey: v.string(),

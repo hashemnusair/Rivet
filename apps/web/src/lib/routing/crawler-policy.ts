@@ -2,7 +2,7 @@ import type { MetadataRoute } from "next";
 import { RIVET_HOSTS, normalizeHostname } from "./host-routing";
 
 /** The pages of the public website that search engines should list. */
-export const PUBLIC_SITEMAP_PATHS = ["/", "/signup", "/terms", "/privacy"] as const;
+export const PUBLIC_SITEMAP_PATHS = ["/", "/ar", "/signup", "/terms", "/privacy"] as const;
 
 /**
  * Tools and internals served on the public host that are not pages to list.

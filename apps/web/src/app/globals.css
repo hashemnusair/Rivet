@@ -211,21 +211,6 @@
   }
 }
 
-@utility marketing-grid {
-  background-image:
-    linear-gradient(to right, rgb(27 26 21 / 0.075) 1px, transparent 1px),
-    linear-gradient(to bottom, rgb(27 26 21 / 0.075) 1px, transparent 1px);
-  background-size: 112px 112px;
-}
-
-/* Same ruling, tighter pitch — for backdrops sitting behind hero content. */
-@utility marketing-grid-sm {
-  background-image:
-    linear-gradient(to right, rgb(27 26 21 / 0.06) 1px, transparent 1px),
-    linear-gradient(to bottom, rgb(27 26 21 / 0.06) 1px, transparent 1px);
-  background-size: 56px 56px;
-}
-
 @utility marketing-display {
   font-family: var(--font-marketing-display);
   font-weight: 900;
@@ -235,29 +220,6 @@
 
 @utility marketing-body {
   font-family: var(--font-marketing);
-}
-
-/* The landing's fixed bar: anchor jumps and focus scrolls stop below it. The
-   class is set by the landing's motion controller, so no other page is moved. */
-html.landing-motion-ready {
-  scroll-padding-top: calc(4.5rem + env(safe-area-inset-top, 0px));
-  /* Sections settle under the bar from landing-settle.ts, not CSS snapping. */
-}
-
-/* The stale-data notice sticks to the top of the document; on the landing
-   that is under the fixed bar, so it rests below the bar instead. */
-html.landing-motion-ready [data-experience-notice] {
-  top: calc(4.5rem + env(safe-area-inset-top, 0px));
-}
-
-@media (max-width: 720px) {
-  html.landing-motion-ready {
-    scroll-padding-top: calc(4.25rem + env(safe-area-inset-top, 0px));
-  }
-
-  html.landing-motion-ready [data-experience-notice] {
-    top: calc(4.25rem + env(safe-area-inset-top, 0px));
-  }
 }
 
 @layer base {
@@ -313,7 +275,7 @@ html.landing-motion-ready [data-experience-notice] {
     overflow-wrap: break-word;
   }
 
-  /* A night page (the landing, sign-in, the application) paints the
+  /* A night page (sign-in, the application) paints the
      browser's own edges night too: the overscroll, the safe areas and the
      bars a phone tints from the page, which were paper. */
   html:has([data-night-page]),
@@ -354,11 +316,11 @@ html.landing-motion-ready [data-experience-notice] {
   }
 
   /*
-    Public night (the landing and the sign-in pages): the design tokens are
+    Public night (the application and sign-in pages): the design tokens are
     re-pointed on the wrapper, so every utility and shared component beneath
     it (bg-paper, text-ink, border-line, inputs, buttons, radii) turns night
     without restating each class. Square corners, hairlines instead of
-    shadows, and a white primary button, as on the landing.
+    shadows, and a white primary button.
   */
   .night-tokens {
     color-scheme: dark;

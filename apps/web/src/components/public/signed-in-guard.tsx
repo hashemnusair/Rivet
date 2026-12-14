@@ -28,7 +28,7 @@ export function SignedInGuard({ demoOnly = false }: { demoOnly?: boolean }) {
     if (viewer.status !== "signed-in") return;
     // Only the landing asked for on purpose stays; the resolver at /login and
     // every other page this guard sits on still hand off as before.
-    if (window.location.pathname === "/" && landingViewRequested(window.location.search)) return;
+    if (["/", "/ar"].includes(window.location.pathname) && landingViewRequested(window.location.search)) return;
     router.replace(viewer.destination.href);
   }, [demoOnly, router, viewer]);
 

@@ -8,6 +8,7 @@
 export const RESOLVER_PATH = "/login";
 export const SIGNED_OUT_ONLY_PATHS: ReadonlySet<string> = new Set([
   "/",
+  "/ar",
   "/signup",
   "/login/member/create",
 ]);
@@ -24,6 +25,6 @@ export function landingViewRequested(search: string): boolean {
 }
 
 export function signedInRedirectTarget(input: { pathname: string; search?: string }): string | null {
-  if (input.pathname === "/" && landingViewRequested(input.search ?? "")) return null;
+  if (["/", "/ar"].includes(input.pathname) && landingViewRequested(input.search ?? "")) return null;
   return SIGNED_OUT_ONLY_PATHS.has(input.pathname) ? RESOLVER_PATH : null;
 }

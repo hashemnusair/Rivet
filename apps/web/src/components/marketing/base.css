@@ -1,0 +1,426 @@
+@font-face {
+  font-family: RivetGeist;
+  src: url("/marketing/fonts/geist-latin-wght-normal.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: fallback;
+}
+/* Keep the full Arabic family available for Arabic pages and user-entered names. */
+@font-face {
+  font-family: "RivetLocale";
+  src: url("/marketing/fonts/locale.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: fallback;
+}
+@font-face {
+  font-family: RivetNoto;
+  src: url("/marketing/fonts/noto-sans-arabic-arabic-wght-normal.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: fallback;
+  unicode-range:
+    U+0600-06FF, U+0750-077F, U+0870-089F, U+08A0-08FF, U+200C-200D, U+2010-2011, U+2066-2069, U+FB50-FDFF, U+FE70-FE74,
+    U+FE76-FEFC;
+}
+html:has(.rivet-site) {
+  scroll-behavior: auto;
+  scroll-padding-top: 0;
+  scrollbar-gutter: stable;
+  background: #f7f7f3;
+}
+html:has(.rivet-site dialog[open]) {
+  overflow: hidden;
+}
+.rivet-site {
+  & {
+    --paper: #f7f7f3;
+    --chalk: #ecece7;
+    --ink: #141513;
+    --coal: #1c1d1c;
+    --subtle: #4d4e4b;
+    --ash: #b9bab6;
+    --rule: #cbccc6;
+    --signal: #ff3432;
+    --signal-text: #d42422;
+    --line: 1px;
+    --radius: 6px;
+    --photo-radius: 10px;
+    --shade: 0 22px 76px rgba(0, 0, 0, 0.16);
+    --font: RivetGeist, RivetNoto, Arial, sans-serif;
+    --step: clamp(1rem, 1.36vw, 1.4375rem);
+    --small: clamp(0.875rem, 1.08vw, 1.125rem);
+    --label: clamp(0.8125rem, 1vw, 1rem);
+    --title: clamp(2.375rem, 5.52vw, 6.5rem);
+    --gutter: clamp(1.25rem, 5.15vw, 7rem);
+    --max: 105rem;
+    --s1: 0.5rem;
+    --s2: 1rem;
+    --s3: 1.5rem;
+    --s4: 2rem;
+    --s5: 3rem;
+    --s6: 4rem;
+    --section: clamp(6rem, 9.75vw, 11rem);
+    --head: clamp(5.25rem, 7.5vw, 8rem);
+    --quick: 190ms;
+    --move: 340ms;
+    --panel: 660ms;
+    --scene: 940ms;
+    --ease: cubic-bezier(0.22, 0.68, 0.18, 1);
+    --travel: cubic-bezier(0.76, 0, 0.16, 1);
+    --layer-content: 1;
+    --layer-header: 10;
+    --layer-skip: 20;
+    --side: 1;
+  }
+  &[dir="rtl"] {
+    --side: -1;
+    --font: RivetNoto, RivetGeist, Arial, sans-serif;
+  }
+  &[lang="en"] :is(.language, .hero .lead) {
+    font-family: RivetGeist, "RivetLocale", RivetNoto, Arial, sans-serif;
+  }
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+  & {
+    font-family: var(--font);
+    background: var(--paper);
+    color: var(--ink);
+    text-rendering: auto;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    -webkit-font-smoothing: antialiased;
+  }
+  h1,
+  h2,
+  h3,
+  p,
+  ul,
+  ol,
+  figure,
+  fieldset,
+  button,
+  input,
+  select {
+    margin: 0;
+    padding: 0;
+  }
+  & {
+    font-size: 1rem;
+    line-height: 1.5;
+    letter-spacing: -0.025em;
+  }
+  input,
+  button,
+  select,
+  textarea {
+    font: inherit;
+    letter-spacing: inherit;
+    color: inherit;
+  }
+  button,
+  fieldset {
+    border: 0;
+    background: none;
+  }
+  button,
+  summary,
+  a,
+  select {
+    -webkit-tap-highlight-color: transparent;
+    cursor: pointer;
+  }
+  button,
+  a {
+    touch-action: manipulation;
+  }
+  a {
+    color: inherit;
+    text-decoration: none;
+  }
+  svg,
+  img {
+    display: block;
+  }
+  img {
+    max-width: 100%;
+    height: auto;
+  }
+  .icon {
+    flex: none;
+    width: 1.35em;
+    height: 1.35em;
+  }
+  ul,
+  ol {
+    list-style: none;
+  }
+  ::selection {
+    color: var(--paper);
+    background: var(--ink);
+  }
+  :focus-visible {
+    outline: 3px solid var(--signal-text);
+    outline-offset: 5px;
+  }
+  [tabindex="-1"]:focus {
+    outline: none;
+  }
+  [hidden] {
+    display: none !important;
+  }
+  :lang(ar) {
+    letter-spacing: normal;
+  }
+  .wrap {
+    width: min(calc(100% - 2 * var(--gutter)), var(--max));
+    margin-inline: auto;
+  }
+  /* Use the available text measure, including a visitor's enlarged type setting. */
+  .masthead,
+  .hero,
+  .overlay,
+  .story-layout,
+  .invitation,
+  footer {
+    container-type: inline-size;
+  }
+  .sr-only,
+  .skip:not(:focus) {
+    position: absolute;
+    margin: -1px;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    border: none;
+    overflow: hidden;
+    white-space: nowrap;
+    clip-path: inset(50%);
+  }
+  .skip:focus {
+    position: fixed;
+    inset: 12px auto auto 12px;
+    z-index: var(--layer-skip);
+    background: var(--ink);
+    color: var(--paper);
+    padding: 0.8rem 1.2rem;
+  }
+  .display {
+    font-size: var(--title);
+    line-height: 0.99;
+    font-weight: 565;
+    letter-spacing: -0.049em;
+    margin-inline-start: -0.055em;
+  }
+  .display > span {
+    display: block;
+  }
+  .display:lang(ar) {
+    letter-spacing: normal;
+    line-height: 1.28;
+    margin-inline-start: 0;
+    font-weight: 680;
+  }
+  .kicker {
+    display: flex;
+    align-items: center;
+    gap: 0.92em;
+    font: 575 var(--small)/1.35 var(--font);
+    letter-spacing: -0.015em;
+  }
+  .kicker:lang(ar) {
+    letter-spacing: normal;
+    font: 600 var(--step)/1.65 var(--font);
+  }
+  .selector,
+  .art-pin {
+    color: var(--signal);
+    display: inline-flex;
+    align-items: center;
+    flex: none;
+  }
+  .selector::before,
+  .art-pin::before {
+    content: "";
+    display: block;
+    width: 1.8em;
+    height: 0.23em;
+    background: currentColor;
+  }
+  .selector::after,
+  .art-pin::after {
+    content: "";
+    width: 0.85em;
+    height: 0.85em;
+    border: 0.23em solid currentColor;
+    border-radius: 50%;
+    margin-inline-start: -0.1em;
+  }
+  .lead {
+    color: var(--subtle);
+    font-size: var(--step);
+    font-weight: 420;
+    line-height: 1.47;
+    letter-spacing: -0.024em;
+    text-wrap: pretty;
+  }
+  .lead:lang(ar) {
+    line-height: 1.85;
+    letter-spacing: normal;
+  }
+  .action {
+    display: inline-flex;
+    max-width: 100%;
+    justify-content: space-between;
+    align-items: center;
+    gap: clamp(1.6rem, 2.65vw, 3.2rem);
+    font-size: clamp(1rem, 1.22vw, 1.25rem);
+    font-weight: 575;
+    line-height: 1.45;
+    min-height: clamp(3.6rem, 4.4vw, 4.75rem);
+    padding: 0.95rem 1.38em;
+    letter-spacing: -0.024em;
+    border-radius: var(--radius);
+    transition:
+      background-color var(--move) var(--ease),
+      color var(--quick);
+  }
+  .primary {
+    background: var(--signal);
+    color: #0b0b0a;
+  }
+  .action:lang(ar) {
+    letter-spacing: normal;
+    font-weight: 650;
+  }
+  .diagonal {
+    transform: scaleX(var(--side));
+    transition: transform var(--move) var(--ease);
+  }
+  .action:is(:focus-visible, :hover) .diagonal,
+  .demo-link:is(:focus-visible, :hover) .diagonal {
+    transform: scaleX(var(--side)) translate(2px, -2px);
+  }
+  .circle {
+    display: grid;
+    place-items: center;
+    width: clamp(2.875rem, 3.6vw, 3.75rem);
+    aspect-ratio: 1;
+    border-radius: 50%;
+    border: var(--line) solid var(--rule);
+    transition:
+      background-color var(--move) var(--ease),
+      border-color var(--move),
+      color var(--quick);
+  }
+  .circle .icon {
+    width: 46%;
+    height: auto;
+  }
+  .circle.next .icon {
+    transform: scaleX(var(--side));
+  }
+  .circle.prev .icon {
+    transform: scaleX(calc(-1 * var(--side)));
+  }
+  @media (hover: hover) {
+    .primary:hover,
+    .circle:hover {
+      background: var(--ink);
+      color: var(--paper);
+      border-color: var(--ink);
+    }
+  }
+  @media (max-width: 700px) {
+    & {
+      --section: clamp(4.5rem, 18vw, 6rem);
+      --head: 4.75rem;
+      --gutter: 6vw;
+      --title: clamp(2rem, 10.5vw, 4rem);
+    }
+    .action {
+      gap: min(1.85rem, 8.2vw);
+      min-height: 3.375rem;
+      padding: 0.8rem min(1.25rem, 6.25vw);
+    }
+    .kicker {
+      font-size: 0.875rem;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      scroll-behavior: auto !important;
+      animation: none !important;
+      transition: none !important;
+    }
+  }
+  /* Forced backgrounds can erase multiply-blended artwork, focus rings and
+   state markers. Keep the controls in the visitor's chosen system palette. */
+  @media (forced-colors: active) {
+    .athlete,
+    .brand,
+    .panel-top img,
+    .invite-content > img {
+      mix-blend-mode: normal !important;
+    }
+    .brand img,
+    .panel-top img,
+    .invite-content > img {
+      filter: var(--logo-filter, none) !important;
+    }
+    .selector,
+    .art-pin,
+    .period,
+    .bars,
+    .toggle-mark,
+    .track {
+      forced-color-adjust: none;
+      color: CanvasText;
+      --signal: CanvasText;
+      --rule: GrayText;
+    }
+    .menu-trigger .bars {
+      color: ButtonText;
+    }
+    .questions details summary .toggle-mark {
+      color: LinkText;
+    }
+    .action {
+      border: 2px solid ButtonText;
+    }
+    .stage-nav button::before,
+    .stage-nav button::after {
+      forced-color-adjust: none;
+      background: GrayText;
+    }
+    .stage-nav button[aria-current]::after {
+      background: Highlight;
+      height: 4px;
+    }
+    .stage-nav [aria-current] .step-index,
+    .menu-links .is-current .menu-entry {
+      text-decoration: underline;
+      text-underline-offset: 0.18em;
+    }
+    .field input:focus,
+    .field select:focus {
+      outline: 3px solid Highlight;
+      outline-offset: 3px;
+    }
+    .field input[aria-invalid="true"] {
+      border: 2px dashed CanvasText;
+    }
+    @container (max-width: 43.75rem) {
+      .menu-photo {
+        display: none;
+      }
+    }
+  }
+  @media (forced-colors: active) and (prefers-color-scheme: dark) {
+    & {
+      --logo-filter: invert(1) hue-rotate(180deg);
+    }
+  }
+}

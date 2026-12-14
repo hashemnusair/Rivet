@@ -327,7 +327,6 @@
     {
       "id": "members",
       "keys": [
-        "marketing.footer.members",
         "members.list.title",
         "members.list.listLabel",
         "nav.item.members",
@@ -397,10 +396,6 @@
           "line": 266
         },
         {
-          "path": "apps/web/src/lib/i18n/messages/en/marketing.ts",
-          "line": 282
-        },
-        {
           "path": "apps/web/src/lib/i18n/messages/en/members.ts",
           "line": 10
         },
@@ -426,15 +421,12 @@
         }
       ],
       "status": "in progress",
-      "remaining": "Exact Arabic catalog mapping: marketing.footer.members, members.list.title, members.list.listLabel, nav.item.members, palette.groups.members, publicTerms.text013. 22 current source locations remain candidates only; verify contextual usage and missing states before completion."
+      "remaining": "Exact Arabic catalog mapping: members.list.title, members.list.listLabel, nav.item.members, palette.groups.members, publicTerms.text013. Retired landing examples removed. Verify remaining workflow contexts before completion."
     },
     {
       "id": "membership",
       "keys": [
         "crm.lead.membership.heading",
-        "marketing.vocabulary.membership",
-        "marketing.loop.stages.membership.label",
-        "marketing.member.card.membershipLabel",
         "memberProfile.followUp.membershipFallback"
       ],
       "rules": [],
@@ -492,18 +484,6 @@
           "line": 129
         },
         {
-          "path": "apps/web/src/lib/i18n/messages/en/marketing.ts",
-          "line": 113
-        },
-        {
-          "path": "apps/web/src/lib/i18n/messages/en/marketing.ts",
-          "line": 167
-        },
-        {
-          "path": "apps/web/src/lib/i18n/messages/en/marketing.ts",
-          "line": 233
-        },
-        {
           "path": "apps/web/src/lib/i18n/messages/en/memberProfile.ts",
           "line": 339
         },
@@ -533,7 +513,7 @@
         }
       ],
       "status": "in progress",
-      "remaining": "Exact Arabic catalog mapping: crm.lead.membership.heading, marketing.vocabulary.membership, marketing.loop.stages.membership.label, marketing.member.card.membershipLabel, memberProfile.followUp.membershipFallback. 23 current source locations remain candidates only; verify contextual usage and missing states before completion."
+      "remaining": "Exact Arabic catalog mapping: crm.lead.membership.heading, memberProfile.followUp.membershipFallback. Retired landing examples removed. Verify remaining workflow contexts before completion."
     },
     {
       "id": "plans",
@@ -788,8 +768,7 @@
     {
       "id": "workspace",
       "keys": [
-        "platformConsole.navigation.workspace",
-        "publicCompletion.preview.nav.workspace"
+        "platformConsole.navigation.workspace"
       ],
       "rules": [],
       "candidateOccurrences": [
@@ -815,7 +794,7 @@
         }
       ],
       "status": "in progress",
-      "remaining": "Exact Arabic catalog mapping: platformConsole.navigation.workspace, publicCompletion.preview.nav.workspace. 5 current source locations remain candidates only; verify contextual usage and missing states before completion."
+      "remaining": "Exact Arabic catalog mapping: platformConsole.navigation.workspace. Retired landing examples removed. Verify remaining workflow contexts before completion."
     },
     {
       "id": "staff",
@@ -1722,7 +1701,6 @@
       "id": "active",
       "keys": [
         "domain.membershipStatus.active",
-        "marketing.device.phone.active",
         "members.list.filters.recordActive",
         "renewFlow.adjust.membershipStatus.active",
         "settingsCore.text001"
@@ -1810,10 +1788,6 @@
           "line": 9
         },
         {
-          "path": "apps/web/src/lib/i18n/messages/en/marketing.ts",
-          "line": 93
-        },
-        {
           "path": "apps/web/src/lib/i18n/messages/en/members.ts",
           "line": 24
         },
@@ -1827,7 +1801,7 @@
         }
       ],
       "status": "in progress",
-      "remaining": "Exact Arabic catalog mapping: domain.membershipStatus.active, marketing.device.phone.active, members.list.filters.recordActive, renewFlow.adjust.membershipStatus.active, settingsCore.text001. 24 current source locations remain candidates only; verify contextual usage and missing states before completion."
+      "remaining": "Exact Arabic catalog mapping: domain.membershipStatus.active, members.list.filters.recordActive, renewFlow.adjust.membershipStatus.active, settingsCore.text001. Retired landing examples removed. Verify remaining workflow contexts before completion."
     },
     {
       "id": "expired",
@@ -2009,7 +1983,6 @@
       "id": "frozen",
       "keys": [
         "domain.membershipStatus.frozen",
-        "marketing.device.verdict.frozen",
         "members.list.filters.frozen",
         "renewFlow.adjust.membershipStatus.frozen"
       ],
@@ -2045,7 +2018,7 @@
         }
       ],
       "status": "in progress",
-      "remaining": "Exact Arabic catalog mapping: domain.membershipStatus.frozen, marketing.device.verdict.frozen, members.list.filters.frozen, renewFlow.adjust.membershipStatus.frozen. 7 current source locations remain candidates only; verify contextual usage and missing states before completion."
+      "remaining": "Exact Arabic catalog mapping: domain.membershipStatus.frozen, members.list.filters.frozen, renewFlow.adjust.membershipStatus.frozen. Retired landing examples removed. Verify remaining workflow contexts before completion."
     },
     {
       "id": "scheduled",
@@ -2593,13 +2566,12 @@
     {
       "id": "entry-history",
       "keys": [
-        "memberExperience.visitHistory",
-        "publicCompletion.story.stack.items.activity.caps.attendance"
+        "memberExperience.visitHistory"
       ],
       "rules": [],
       "candidateOccurrences": [],
       "status": "in progress",
-      "remaining": "Exact Arabic catalog mapping: memberExperience.visitHistory, publicCompletion.story.stack.items.activity.caps.attendance."
+      "remaining": "Exact Arabic catalog mapping: memberExperience.visitHistory. Retired landing examples removed. Verify remaining workflow contexts before completion."
     },
     {
       "id": "collect-payment",
@@ -2665,7 +2637,6 @@
       "id": "payment",
       "keys": [
         "domain.transactionType.payment",
-        "marketing.loop.stages.payment.label",
         "memberProfile.memberships.payment",
         "members.tabs.membershipColumns.payment",
         "renewFlow.receipt.kindPayment"
@@ -2717,10 +2688,6 @@
           "line": 32
         },
         {
-          "path": "apps/web/src/lib/i18n/messages/en/marketing.ts",
-          "line": 172
-        },
-        {
           "path": "apps/web/src/lib/i18n/messages/en/memberProfile.ts",
           "line": 162
         },
@@ -2738,7 +2705,7 @@
         }
       ],
       "status": "in progress",
-      "remaining": "Exact Arabic catalog mapping: domain.transactionType.payment, marketing.loop.stages.payment.label, memberProfile.memberships.payment, members.tabs.membershipColumns.payment, renewFlow.receipt.kindPayment. 16 current source locations remain candidates only; verify contextual usage and missing states before completion."
+      "remaining": "Exact Arabic catalog mapping: domain.transactionType.payment, memberProfile.memberships.payment, members.tabs.membershipColumns.payment, renewFlow.receipt.kindPayment. Retired landing examples removed. Verify remaining workflow contexts before completion."
     },
     {
       "id": "unpaid",
@@ -2746,8 +2713,7 @@
         "communicationCompletion.email.rows.remaining",
         "documents.balance",
         "exportDocuments.labels.outstanding_amount",
-        "memberEnrollment.stillOwes",
-        "publicCompletion.preview.queue.balance"
+        "memberEnrollment.stillOwes"
       ],
       "rules": [],
       "candidateOccurrences": [
@@ -2761,7 +2727,7 @@
         }
       ],
       "status": "in progress",
-      "remaining": "Exact Arabic catalog mapping: communicationCompletion.email.rows.remaining, documents.balance, exportDocuments.labels.outstanding_amount, memberEnrollment.stillOwes, publicCompletion.preview.queue.balance. 2 current source locations remain candidates only; verify contextual usage and missing states before completion."
+      "remaining": "Exact Arabic catalog mapping: communicationCompletion.email.rows.remaining, documents.balance, exportDocuments.labels.outstanding_amount, memberEnrollment.stillOwes. Retired landing examples removed. Verify remaining workflow contexts before completion."
     },
     {
       "id": "paid",
@@ -2974,7 +2940,6 @@
     {
       "id": "receipt",
       "keys": [
-        "marketing.vocabulary.receipt",
         "memberProfile.payments.receipt",
         "members.tabs.payments.receipt",
         "palette.kind.receipt",
@@ -3003,10 +2968,6 @@
           "line": 32
         },
         {
-          "path": "apps/web/src/lib/i18n/messages/en/marketing.ts",
-          "line": 115
-        },
-        {
           "path": "apps/web/src/lib/i18n/messages/en/memberProfile.ts",
           "line": 229
         },
@@ -3028,7 +2989,7 @@
         }
       ],
       "status": "in progress",
-      "remaining": "Exact Arabic catalog mapping: marketing.vocabulary.receipt, memberProfile.payments.receipt, members.tabs.payments.receipt, palette.kind.receipt, renewFlow.payment.receipt, renewFlow.receipt.heading, settingsDetails.text181. Referenced test rules: apps/web/src/features/checkout/sales-arabic.test.tsx; confirm they still exercise this approved context. 10 current source locations remain candidates only; verify contextual usage and missing states before completion."
+      "remaining": "Exact Arabic catalog mapping: memberProfile.payments.receipt, members.tabs.payments.receipt, palette.kind.receipt, renewFlow.payment.receipt, renewFlow.receipt.heading, settingsDetails.text181. Retired landing examples removed. Verify remaining workflow contexts before completion."
     },
     {
       "id": "invoice",
@@ -3432,8 +3393,6 @@
     {
       "id": "lead",
       "keys": [
-        "marketing.vocabulary.lead",
-        "marketing.loop.stages.lead.label",
         "nav.item.leads",
         "palette.kind.lead"
       ],
@@ -3446,14 +3405,6 @@
         {
           "path": "apps/web/src/features/branch-ops/notification-groups.tsx",
           "line": 29
-        },
-        {
-          "path": "apps/web/src/lib/i18n/messages/en/marketing.ts",
-          "line": 110
-        },
-        {
-          "path": "apps/web/src/lib/i18n/messages/en/marketing.ts",
-          "line": 147
         },
         {
           "path": "apps/web/src/lib/i18n/messages/en/palette.ts",
@@ -3469,7 +3420,7 @@
         }
       ],
       "status": "in progress",
-      "remaining": "Exact Arabic catalog mapping: marketing.vocabulary.lead, marketing.loop.stages.lead.label, nav.item.leads, palette.kind.lead. 7 current source locations remain candidates only; verify contextual usage and missing states before completion."
+      "remaining": "Exact Arabic catalog mapping: nav.item.leads, palette.kind.lead. Retired landing examples removed. Verify remaining workflow contexts before completion."
     },
     {
       "id": "pipeline",
@@ -3764,22 +3715,12 @@
     {
       "id": "offer",
       "keys": [
-        "marketing.vocabulary.offer",
-        "marketing.loop.stages.offer.label"
+        "customerPortal.membershipOffer"
       ],
       "rules": [],
-      "candidateOccurrences": [
-        {
-          "path": "apps/web/src/lib/i18n/messages/en/marketing.ts",
-          "line": 112
-        },
-        {
-          "path": "apps/web/src/lib/i18n/messages/en/marketing.ts",
-          "line": 162
-        }
-      ],
+      "candidateOccurrences": [],
       "status": "in progress",
-      "remaining": "Exact Arabic catalog mapping: marketing.vocabulary.offer, marketing.loop.stages.offer.label. 2 current source locations remain candidates only; verify contextual usage and missing states before completion."
+      "remaining": "Exact Arabic catalog mapping: customerPortal.membershipOffer. Retired landing examples removed. Verify remaining workflow contexts before completion."
     },
     {
       "id": "class",
@@ -5970,9 +5911,7 @@
       "keys": [
         "auth.pageTitle.signIn",
         "auth.invitation.signIn",
-        "common.action.signIn",
-        "marketing.actions.signIn",
-        "marketing.footer.signIn"
+        "common.action.signIn"
       ],
       "rules": [],
       "candidateOccurrences": [
@@ -6019,18 +5958,10 @@
         {
           "path": "apps/web/src/lib/i18n/messages/en/common.ts",
           "line": 39
-        },
-        {
-          "path": "apps/web/src/lib/i18n/messages/en/marketing.ts",
-          "line": 20
-        },
-        {
-          "path": "apps/web/src/lib/i18n/messages/en/marketing.ts",
-          "line": 283
         }
       ],
       "status": "in progress",
-      "remaining": "Exact Arabic catalog mapping: auth.pageTitle.signIn, auth.invitation.signIn, common.action.signIn, marketing.actions.signIn, marketing.footer.signIn. 13 current source locations remain candidates only; verify contextual usage and missing states before completion.",
+      "remaining": "Exact Arabic catalog mapping: auth.pageTitle.signIn, auth.invitation.signIn, common.action.signIn. Retired landing examples removed. Verify remaining workflow contexts before completion.",
       "composedKeys": [
         {
           "key": "auth.signIn.reset.submit",
@@ -6210,23 +6141,12 @@
     {
       "id": "trial-plan",
       "keys": [
-        "marketing.vocabulary.freeTrial",
-        "marketing.loop.stages.trial.label",
         "settingsDetails.text124"
       ],
       "rules": [],
-      "candidateOccurrences": [
-        {
-          "path": "apps/web/src/lib/i18n/messages/en/marketing.ts",
-          "line": 111
-        },
-        {
-          "path": "apps/web/src/lib/i18n/messages/en/marketing.ts",
-          "line": 157
-        }
-      ],
+      "candidateOccurrences": [],
       "status": "in progress",
-      "remaining": "Exact Arabic catalog mapping: marketing.vocabulary.freeTrial, marketing.loop.stages.trial.label, settingsDetails.text124. 2 current source locations remain candidates only; verify contextual usage and missing states before completion."
+      "remaining": "Exact Arabic catalog mapping: settingsDetails.text124. Retired landing examples removed. Verify remaining workflow contexts before completion."
     },
     {
       "id": "privacy",

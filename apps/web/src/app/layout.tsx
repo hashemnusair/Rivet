@@ -39,6 +39,8 @@ const manrope = Manrope({
 });
 
 const plexMono = IBM_Plex_Mono({
+  // Only fetch this face where an application record actually uses it.
+  preload: false,
   subsets: ["latin"],
   weight: ["400", "500", "600"],
   variable: "--font-plex-mono",
@@ -47,7 +49,6 @@ const plexMono = IBM_Plex_Mono({
 
 const plexArabic = IBM_Plex_Sans_Arabic({
   subsets: ["arabic"],
-  // 700 carries the landing's display headings; without it they are synthesised.
   weight: ["400", "500", "600", "700"],
   variable: "--font-plex-arabic",
   display: "swap",

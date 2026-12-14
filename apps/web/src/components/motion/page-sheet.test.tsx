@@ -71,7 +71,7 @@ describe("page sheet", () => {
     expect(sheetTarget("javascript:alert(1)", "https://www.rivetjo.com/login")).toBeNull();
   });
 
-  it.each(["https://www.rivetjo.com/", "https://dashboard.rivetjo.com/login/gym", "https://app.rivetjo.com/login/member?art=account"])("opens a fresh document on the drawn sheet and lifts it once painted: %s", (href) => {
+  it.each(["https://dashboard.rivetjo.com/login/gym", "https://app.rivetjo.com/login/member?art=account"])("opens a fresh document on the drawn sheet and lifts it once painted: %s", (href) => {
     runEntry(href);
     // The sheet as the page before was left on: its night, its grid and its drawing.
     expect(entryCss()).toContain("background:#0b0a08");
@@ -145,7 +145,7 @@ describe("page sheet", () => {
   });
 
   it("leaves a document's own cover to lift itself, without starting another sheet or navigation", () => {
-    runEntry("https://www.rivetjo.com/");
+    runEntry("https://www.rivetjo.com/login");
     render(<PageSheet />);
     expect(sheetStore.get().phase).toBe("idle");
     act(() => vi.advanceTimersByTime(700));
@@ -157,7 +157,7 @@ describe("page sheet", () => {
   it("holds a prerendered page's cover until the visitor activates it", () => {
     Object.defineProperty(document, "prerendering", { configurable: true, value: true });
     try {
-      runEntry("https://www.rivetjo.com/");
+      runEntry("https://www.rivetjo.com/login");
       act(() => vi.advanceTimersByTime(20_000));
       expect(entryCss()).not.toContain("rivet-sheet-entry .46s");
       Object.defineProperty(document, "prerendering", { configurable: true, value: false });
@@ -171,14 +171,14 @@ describe("page sheet", () => {
     }
   });
 
-  it("animates a plain router or history arrival home without pushing another entry", () => {
+  it("leaves the homepage entrance to the portrait without pushing another entry", () => {
     window.history.replaceState(null, "", "/login/gym");
     nav.pathname = "/login/gym";
     const { rerender } = render(<PageSheet />);
     window.history.replaceState(null, "", "/");
     nav.pathname = "/";
     rerender(<PageSheet />);
-    expect(sheetStore.get()).toMatchObject({ phase: "hold", target: "/" });
+    expect(sheetStore.get().phase).toBe("idle");
     expect(nav.push).not.toHaveBeenCalled();
   });
 
@@ -330,7 +330,7 @@ describe("page sheet", () => {
     expect(sheetStore.get()).toMatchObject({ phase: "rack", target: "/privacy" });
   });
 
-  it("replaces a stale departure with an arrival when home comes back from the back-forward cache", () => {
+  it("clears a stale departure when home comes back from the back-forward cache", () => {
     render(<PageSheet />);
     act(() => {
       startSheet("/privacy");
@@ -341,7 +341,7 @@ describe("page sheet", () => {
       Object.defineProperty(event, "persisted", { value: true });
       window.dispatchEvent(event);
     });
-    expect(sheetStore.get()).toMatchObject({ phase: "hold", target: "/", from: "" });
+    expect(sheetStore.get().phase).toBe("idle");
     act(() => vi.advanceTimersByTime(1_200));
     act(() => vi.advanceTimersByTime(500));
     expect(sheetStore.get().phase).toBe("idle");
@@ -357,7 +357,7 @@ describe("page sheet", () => {
     const pushes = nav.push.mock.calls.length;
     window.history.replaceState(null, "", "/");
     act(() => window.dispatchEvent(new PopStateEvent("popstate")));
-    expect(sheetStore.get()).toMatchObject({ phase: "hold", target: "/", from: "" });
+    expect(sheetStore.get().phase).toBe("idle");
     act(() => vi.advanceTimersByTime(2_000));
     act(() => vi.advanceTimersByTime(500));
     expect(nav.push).toHaveBeenCalledTimes(pushes);

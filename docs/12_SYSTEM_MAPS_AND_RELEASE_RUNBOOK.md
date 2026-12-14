@@ -1,5 +1,35 @@
 # 12 — System Maps and Release Runbook
 
+## Public site · 14 December 2026 · release procedure
+
+The public host serves the root, `/ar`, signup and legal pages. The home
+routes share signed-in routing, locale handling and a single Next.js page.
+The existing account hosts and registration flows are unchanged. Preserve
+`NEXT_PUBLIC_RIVET_ARABIC=1` for bilingual production builds. Keep the
+per-request locale and authentication checks when configuring caches.
+
+After explicit release authorization, release the additive Convex schema
+and functions with the guarded `pnpm convex:deploy` workflow before
+publishing the web build. No backfill or new provider settings are needed.
+The existing signup mutation, invoicing and operational mail remain separate.
+A web rollback can leave the new table in place.
+
+1. On an isolated fixture, request a demo, retry once and check the single
+   `demoRequests` row and admin notification. Identical requests within
+   24 hours reuse the confirmation. No gym application or account is created.
+   Only platform admins can read the inbox at `/platform/applications?demos=1`.
+   Treat the names, emails and gym details as private contact information.
+2. In mock mode, check the explicit unsent message. Never use a production
+   contact or submit a live enquiry for smoke testing.
+3. Check both languages, the photo controls and stack with reduced motion,
+   the member directory, the annual plan link into signup and the existing
+   signed-in handoff. Preserve inbound fragments including `#product`, `#day`,
+   `#accountability`, `#region`, `#member`, `#pricing` and `#contact`.
+4. From `apps/web` run `pnpm typecheck`, `pnpm convex:typecheck`, `pnpm lint`,
+   `pnpm test` and `pnpm build`. Against an isolated mock build, run
+   `PLAYWRIGHT_SERVER_MODE=start pnpm exec playwright test e2e/landing*.spec.ts e2e/two-plan-pricing.spec.ts e2e/page-motion.spec.ts e2e/public-experience.spec.ts e2e/arabic-browser-verification.spec.ts`.
+   Set `PLAYWRIGHT_PORT` to reuse an already running local mock server.
+
 ## Pilot operating day · 13 December 2026
 
 **Local candidate only.** This rehearsal uses generated records, simulated
@@ -929,15 +959,10 @@ change again after a rollback, rename both state keys in
 the check-ins taken while the old code was live; summaries only move forward,
 so existing rows stay correct.
 
-## PR #9 — approved Satoshi landing, 11 October 2026
+## PR #9 · 11 October 2026 · previous homepage
 
-Released as `60b1bdb` after all 13 PR CI checks passed on the identical source
-tree at `03b9af1`. Production `dpl_HyeZpijYcZysSRqaz57ZmRbSUe7r` is READY and
-assigned to the RIVET domains. Live desktop/phone typography, the font checksum,
-annual-plan signup navigation and sign-in were verified. See CURRENT_STATE.md.
-The font picker and tunnel config are excluded. This is frontend-only; no Convex
-deployment or migration is owed. Fresh installs and dev/build commands prepare
-the ignored Fontshare font; direct Next commands require `pnpm --filter web fonts:prepare` first.
+The previous homepage shipped at `60b1bdb`. Its font installer and film
+pipeline have been retired in the December candidate.
 
 ## PR #8 — frontend motion release, 10 October 2026
 
@@ -1354,7 +1379,7 @@ All four hosts serve the same `rivet-web` Next.js deployment. Route ownership is
 | Host | Entry and owned routes |
 | --- | --- |
 | `rivetjo.com` | Permanent redirect to `www`, or directly to the owner of an old app URL |
-| `www.rivetjo.com` | Landing, gym application `/signup`, terms and privacy. The landing is never shown to a signed-in account: it hands off to `/login`, which opens `dashboard`, `app` or `platform` by role. Terms and privacy stay readable when signed in. |
+| `www.rivetjo.com` | Landing `/` and `/ar`, gym application `/signup`, terms and privacy. The landing is never shown to a signed-in account: it hands off to `/login`, which opens `dashboard`, `app` or `platform` by role. Terms and privacy stay readable when signed in. |
 | `dashboard.rivetjo.com` | Root opens `/dashboard`; all gym workspace routes, `/login/gym` and invitation acceptance. Includes employed trainers. |
 | `app.rivetjo.com` | Root opens `/customer/discover`; `/customer/*`, member login/signup and public offers. `/signup` redirects to `/login/member/create`. Includes member PT booking. |
 | `platform.rivetjo.com` | Root opens `/platform`; `/platform/*` and `/login/admin`. Convex platform-admin authorization remains required. |

@@ -1,0 +1,346 @@
+.rivet-site {
+  .ops-content .display {
+    margin-top: 0.48em;
+  }
+  .sequence {
+    background-color: #141514;
+    color: var(--paper);
+    --lift: -5.4%;
+  }
+  .story {
+    position: relative;
+    background: linear-gradient(110deg, #242524, #141514 59%);
+  }
+  .story:dir(rtl) {
+    background: linear-gradient(250deg, #242524, #141514 59%);
+  }
+  .story-layout {
+    display: grid;
+    grid-template-columns: 53% 43%;
+    column-gap: 4%;
+    place-items: center stretch;
+    padding-block: var(--s6);
+  }
+  .mechanism {
+    position: relative;
+    aspect-ratio: 1;
+    width: 110%;
+    justify-self: center;
+    pointer-events: none;
+    user-select: none;
+    mask-image: linear-gradient(to bottom, transparent, black 13%, black 82%, transparent 94%);
+  }
+  .layer {
+    position: absolute;
+    inset: 0;
+    direction: ltr;
+    transform: translate3d(0, 0, 0);
+  }
+  .layer img {
+    position: absolute;
+  }
+  .plate.lifted,
+  .pin {
+    transform: translate3d(0, var(--lift), 0);
+  }
+  .pin img {
+    filter: drop-shadow(-0.13em 0.24em 0.3em #0007);
+  }
+  .stage-copy {
+    display: grid;
+    gap: var(--s5);
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .stage .kicker {
+    color: var(--ash);
+  }
+  .stage .display {
+    font-size: clamp(2.6rem, 4.45vw, 5.25rem);
+    letter-spacing: -0.052em;
+    margin-block: 0.46em 0.43em;
+    line-height: 1.06;
+    text-wrap: balance;
+    font-weight: 520;
+  }
+  .stage .display:lang(ar) {
+    letter-spacing: normal;
+    line-height: 1.4;
+    font-weight: 630;
+  }
+  .stage .lead {
+    max-width: 22em;
+    color: #c5c6c3;
+    line-height: 1.6;
+  }
+  .stage .lead:lang(ar) {
+    line-height: 1.95;
+  }
+  .stage-nav {
+    display: none;
+  }
+
+  /* Default to a readable, unpinned sequence. JS also checks the content fits before sticking. */
+  .sequence.enhanced .story-layout {
+    min-height: clamp(38rem, 89svh, 62rem);
+    grid-template-rows: 1fr auto;
+    padding-block: 0 clamp(2.5rem, 6.5svh, 5.5rem);
+  }
+  .sequence.enhanced .mechanism {
+    width: min(116%, 81svh);
+  }
+  .enhanced .stage-copy {
+    gap: 0;
+    position: relative;
+  }
+  .enhanced .stage {
+    grid-area: 1 / 1;
+    align-self: center;
+  }
+  .enhanced .stage[aria-hidden="true"] {
+    visibility: hidden;
+    pointer-events: none;
+  }
+  .enhanced .stage-nav {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: var(--s2);
+  }
+  .stage-nav button {
+    min-height: 48px;
+    padding-block: var(--s3) var(--s1);
+    display: flex;
+    align-items: baseline;
+    gap: 0.94em;
+    text-align: start;
+    position: relative;
+    color: var(--ash);
+    font-size: clamp(1rem, 1.28vw, 1.5rem);
+    font-weight: 525;
+    transition: color var(--quick);
+  }
+  .stage-nav button::before,
+  .stage-nav button::after {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto;
+    height: 2px;
+    background: #464743;
+  }
+  .stage-nav button::after {
+    background: var(--signal);
+    transform-origin: left;
+    transform: scaleX(0);
+    transition: transform var(--move) var(--ease);
+  }
+  .stage-nav:dir(rtl) button::after {
+    transform-origin: right;
+  }
+  .step-index {
+    font: 555 var(--label)/1 var(--font);
+    letter-spacing: 0;
+  }
+  .stage-nav button[aria-current],
+  .stage-nav button:hover {
+    color: var(--paper);
+  }
+  .stage-nav button[aria-current]::after {
+    transform: scaleX(1);
+  }
+  .stage-nav button:focus-visible {
+    outline-color: var(--paper);
+  }
+  .stage-nav button[aria-current] .step-index {
+    color: var(--signal);
+  }
+  .sequence.pinned {
+    height: calc(100svh + 132svh);
+  }
+  .pinned .story {
+    position: sticky;
+    top: 0;
+  }
+  .sequence.pinned .story-layout {
+    height: 100svh;
+    min-height: 0;
+  }
+
+  @media (min-width: 701px) and (max-width: 1090px) {
+    .story-layout {
+      grid-template-columns: 50% 46%;
+      column-gap: 4%;
+    }
+    .stage .display {
+      font-size: 4.45vw;
+    }
+    .stage-nav button {
+      gap: 0.7em;
+      font-size: 1rem;
+    }
+    .stage-nav {
+      gap: 0.72rem;
+    }
+  }
+  /* Portrait tablets have room for the whole mechanism above a two-part caption. */
+  @media (min-width: 701px) and (max-aspect-ratio: 19/20) {
+    .sequence.enhanced .story-layout {
+      grid-template-columns: 100%;
+      grid-template-rows: 1fr auto auto;
+      padding-block-end: 5svh;
+    }
+    .sequence.enhanced .mechanism {
+      width: min(94%, 59svh, 54rem);
+    }
+    .enhanced .stage {
+      display: grid;
+      grid-template-columns: 46% 50%;
+      column-gap: 4%;
+      grid-template-rows: auto auto;
+      align-content: center;
+    }
+    .enhanced .stage .display {
+      font-size: min(4.45vw, 4.5rem);
+      margin-block: 0.42em 0;
+    }
+    .enhanced .stage .lead {
+      font-size: clamp(1rem, 1.9vw, 1.375rem);
+      grid-area: 1 / 2 / 3 / 3;
+      align-self: center;
+    }
+    .enhanced .stage-nav {
+      margin-block-start: min(7svh, 6.5rem);
+    }
+  }
+  @media (max-width: 700px) {
+    .ops-content .display {
+      margin-top: 0.6em;
+    }
+    .story,
+    .story:dir(rtl) {
+      background: linear-gradient(165deg, #282927, #141514 58%);
+    }
+    .story-layout {
+      grid-template-columns: 100%;
+      padding-block: 0 var(--s6);
+    }
+    .sequence.enhanced .story-layout {
+      min-height: auto;
+      grid-template-rows: 1fr auto auto;
+      padding-block: 0 clamp(2rem, 6svh, 3.5rem);
+      row-gap: 0;
+    }
+    .mechanism,
+    .sequence.enhanced .mechanism {
+      width: min(110%, 53svh, 30rem);
+    }
+    .stage-copy {
+      margin-top: -0.5rem;
+    }
+    .stage .display {
+      font-size: clamp(min(2rem, 12.5vw), 8.75vw, 3.5rem);
+      margin-block: 0.45em 0.46em;
+    }
+    .stage .lead {
+      max-width: 26em;
+      line-height: 1.5;
+    }
+    .stage .lead:lang(ar) {
+      line-height: 1.8;
+    }
+    .enhanced .stage {
+      align-self: start;
+    }
+    .enhanced .stage-nav {
+      margin-block-start: clamp(1.75rem, 5svh, 4rem);
+      gap: 0.625rem;
+    }
+    .stage-nav button {
+      padding-block: 1rem 0.5rem;
+    }
+    .step-index {
+      font-size: 0.875rem;
+    }
+  }
+  @container (max-width: 39rem) {
+    .stage-nav button > span:last-child {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+  }
+  @media (max-width: 700px) and (max-height: 710px) {
+    .sequence.enhanced .mechanism {
+      width: min(110%, 45svh);
+    }
+    .enhanced .stage-nav {
+      margin-block-start: max(1.5rem, 4svh);
+    }
+  }
+  /* A short landscape viewport gets manual controls beside the same illustration. */
+  @media (min-width: 600px) and (max-height: 540px) {
+    .sequence.enhanced .story-layout {
+      grid-template-columns: 48% 48%;
+      grid-template-rows: 1fr auto;
+      min-height: 100svh;
+      padding-block: 0.75rem max(1rem, 5svh);
+    }
+    .sequence.enhanced .mechanism {
+      width: min(112%, 70svh);
+    }
+    .enhanced .stage-copy,
+    .enhanced .stage-nav {
+      margin-block-start: 0;
+    }
+    .stage .display {
+      font-size: min(4.45vw, 10svh);
+    }
+    .stage .lead {
+      font-size: 1rem;
+    }
+    .stage-nav button {
+      min-height: 44px;
+      padding-block: 0.875rem 0.375rem;
+    }
+  }
+
+  /* Project the same selectable regions as the four buttons onto the rendered plate faces. */
+  .mechanism {
+    --pitch: 11.9436%;
+  }
+  .enhanced .plate-face {
+    position: absolute;
+    inset: 0;
+    transform: translateY(calc(var(--slot) * var(--pitch)));
+    clip-path: polygon(10.2% 31%, 22% 38%, 89.8% 28.7%, 89.8% 40%, 22% 49%, 10.2% 42%);
+    pointer-events: auto;
+    cursor: pointer;
+  }
+  .plate img {
+    transition: filter var(--quick);
+  }
+  .plate.targeted img {
+    filter: brightness(1.2);
+  }
+  .stage-nav button.targeted {
+    color: var(--paper);
+  }
+  @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+    .enhanced .handle {
+      position: absolute;
+      left: 62.6%;
+      top: 42%;
+      translate: -50% -50%;
+      width: max(11%, 44px);
+      aspect-ratio: 1;
+      border-radius: 50%;
+      pointer-events: auto;
+      cursor: grab;
+    }
+    .enhanced .handle:active {
+      cursor: grabbing;
+    }
+  }
+}

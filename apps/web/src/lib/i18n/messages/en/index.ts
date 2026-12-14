@@ -1,3 +1,4 @@
+import { landing } from "./landing";
 import { activityLog } from "./activityLog";
 import { exportDocuments } from "./exportDocuments";
 import { navigationCatalogue } from "./navigationCatalogue";
@@ -105,6 +106,7 @@ export const en = {
   common,
   reception,
   marketing,
+  landing,
   crm,
   dashboard,
   domain,

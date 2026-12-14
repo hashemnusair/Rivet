@@ -3579,6 +3579,9 @@ export class MockGymOSApi implements GymOSApi {
     return this.respond(() => this.platformPlans.filter((plan) => isCurrentPlan(plan.name)));
   }
 
+  async requestDemo(): Promise<"preview"> { return "preview"; }
+  async listDemoRequests(): Promise<[]> { return []; }
+
   submitGymApplication(input: SubmitGymApplicationInput): Promise<SubmitGymApplicationResult> {
     return this.respond(() => {
       if (input.website?.trim()) {

@@ -161,14 +161,12 @@ describe("Arabic stays out of the startup code", () => {
   });
 
   it("reaches the Arabic catalogue only through the root-layout loader, loadCatalogue and the reviewed exceptions", () => {
-    // Bilingual navigation search keeps the Arabic page names; the landing
-    // page shows one Arabic heading to English readers.
+    // Bilingual navigation search keeps the Arabic page names.
     const allowed = new Set([
       "src/lib/i18n/arabic-catalogue.ts",
       "src/lib/i18n/arabic-catalogue-loader.tsx",
       "src/lib/i18n/core.ts",
       "src/lib/i18n/navigation.ts",
-      "src/components/marketing/landing-story.tsx",
     ]);
     const files: string[] = [];
     const walk = (dir: string) => {

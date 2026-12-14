@@ -4,9 +4,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 import type { PlatformSaasPlan, WebsiteOffer } from "@/lib/api/GymOSApi";
 import { LocaleProvider, useLocale } from "@/lib/i18n/provider";
-import LandingPage from "./page";
+import { Landing as LandingPage } from "@/components/marketing/landing";
+vi.mock("@/components/marketing/site", () => ({ startMotion: vi.fn() }));
 
 const state = vi.hoisted(() => ({
+  requestDemo: vi.fn(),
   saasPlans: [] as PlatformSaasPlan[],
   experienceStatus: "ready" as "loading" | "ready" | "error",
   experienceError: undefined as string | undefined,
@@ -24,6 +26,7 @@ vi.mock("@/lib/providers/experience-provider", () => ({
 
 vi.mock("@/lib/api/client", () => ({
   getApi: () => ({
+    requestDemo: state.requestDemo,
     subscribeWebsiteOffer: async (onValue: (offer: WebsiteOffer) => void) => {
       onValue(state.websiteOffer);
       return () => {};
@@ -31,18 +34,16 @@ vi.mock("@/lib/api/client", () => ({
   }),
 }));
 
-vi.mock("@/components/public/public-footer", () => ({ PublicFooter: () => <footer aria-label="Public footer" /> }));
-
-vi.mock("@/components/marketing/reveal", () => ({ Reveal: ({ children }: { children: ReactNode }) => <div>{children}</div> }));
-vi.mock("@/components/marketing/scroll-progress", () => ({ ScrollProgress: () => <div aria-hidden /> }));
-vi.mock("@/components/public/experience-data-state", () => ({ ExperienceDataState: () => <div role="status" /> }));
-
 function PublicDirectionBoundary({ children }: { children: ReactNode }) {
   const { dir } = useLocale();
-  return <div data-testid="public-direction" dir={dir}>{children}</div>;
+  return (
+    <div data-testid="public-direction" dir={dir}>
+      {children}
+    </div>
+  );
 }
 
-describe("landing-page pricing", () => {
+describe("public landing", () => {
   beforeEach(() => {
     state.saasPlans = [];
     state.experienceStatus = "ready";
@@ -51,64 +52,68 @@ describe("landing-page pricing", () => {
     state.websiteOffer = { places: 3, claimed: 2, enabled: true, priceMinor: 150_000 };
   });
 
-  it("offers both doors and the application to a signed-out visitor", async () => {
-    const user = userEvent.setup();
+  it("connects the hero, registration and member doors", () => {
     render(<LandingPage />);
-
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Your gym, connected");
     expect(within(screen.getByRole("banner")).getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/login");
-    // The member section's own "Sign in" leads straight to the member door.
-    expect(screen.getAllByRole("link", { name: "Sign in" }).map((link) => link.getAttribute("href"))).toEqual(["/login", "/login/member"]);
-    for (const link of screen.getAllByRole("link", { name: "Apply for access" })) expect(link).toHaveAttribute("href", "/signup");
-    // The opening film carries no buttons; the bar and the pricing cards hold the application.
-    expect(screen.queryByRole("link", { name: /Send a gym application/ })).not.toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /Create a free account/ })).toHaveAttribute("href", "/login/member/create");
-    await user.click(screen.getByRole("button", { name: "Menu" }));
-
-    // The bar already offers sign-in; the menu carries only the application.
-    const navigation = screen.getByRole("dialog", { name: "RIVET navigation" });
-    expect(within(navigation).queryByRole("link", { name: /sign in/i })).not.toBeInTheDocument();
-    expect(within(navigation).getByRole("link", { name: "Send gym application" })).toHaveAttribute("href", "/signup");
+    expect(screen.getByRole("link", { name: "Member sign-in" })).toHaveAttribute("href", "/login/member");
+    expect(screen.getByRole("link", { name: "Apply for access" })).toHaveAttribute("href", "/signup");
+    expect(screen.getByRole("link", { name: "Create a free account" })).toHaveAttribute("href", "/login/member/create");
   });
 
-  it("offers a signed-in owner nothing but their dashboard", async () => {
+  it("retains the draft on failure and confirms only a completed request", async () => {
     const user = userEvent.setup();
-    const signOut = vi.fn().mockResolvedValue(undefined);
-    state.viewer = { status: "signed-in", destination: { area: "gym", href: "/dashboard", label: "Dashboard", verb: "Open your dashboard" }, signOut };
+    let confirm!: () => void;
+    state.requestDemo.mockRejectedValueOnce(new Error("offline")).mockReturnValueOnce(
+      new Promise((resolve) => {
+        confirm = () => resolve("received");
+      }),
+    );
     render(<LandingPage />);
+    const dialog = document.querySelector("dialog#enquiry")!;
+    dialog.setAttribute("open", "");
+    const form = within(screen.getByRole("dialog"));
+    await user.type(form.getByLabelText("Your name"), "Taylor");
+    await user.type(form.getByLabelText("Gym name"), "Fixture gym");
+    await user.type(form.getByLabelText("Work email"), "qa@example.test");
+    await user.selectOptions(form.getByRole("combobox"), "sales");
+    const send = form.getByRole("button", { name: "Send request" });
+    await user.click(send);
+    expect(await form.findByRole("alert")).toHaveTextContent("couldn’t confirm");
+    expect(form.getByLabelText("Work email")).toHaveValue("qa@example.test");
+    expect(state.requestDemo).toHaveBeenCalledWith({
+      name: "Taylor",
+      gym: "Fixture gym",
+      email: "qa@example.test",
+      interest: "sales",
+      website: "",
+      language: "en",
+    });
+    await user.click(send);
+    expect(send).toBeDisabled();
+    expect(form.queryByText("Request received.")).toBeNull();
+    confirm();
+    expect(await form.findByRole("heading", { name: "Request received." })).toBeVisible();
+    expect(form.queryByRole("textbox")).toBeNull();
+  });
 
-    expect(screen.getByRole("link", { name: "Dashboard" })).toHaveAttribute("href", "/dashboard");
-    expect(screen.getAllByRole("link", { name: /Open your dashboard/ }).length).toBeGreaterThanOrEqual(2);
-    expect(screen.queryByRole("link", { name: /sign in/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: "Apply for access" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: /Send (a )?gym application/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: /Create a free account/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: "Find a gym" })).not.toBeInTheDocument();
-    expect(screen.queryByText(/Already a member\?/)).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Menu" }));
-
-    const navigation = screen.getByRole("dialog", { name: "RIVET navigation" });
-    expect(within(navigation).queryByRole("link", { name: /sign in/i })).not.toBeInTheDocument();
-    await user.click(within(navigation).getByRole("button", { name: "Sign out" }));
+  it("offers an owner their dashboard and sign-out, without registration", async () => {
+    const signOut = vi.fn().mockResolvedValue(undefined);
+    state.viewer = { status: "signed-in", destination: { area: "gym", href: "/dashboard" }, signOut };
+    render(<LandingPage />);
+    expect(screen.getAllByRole("link", { name: "Open your dashboard" }).length).toBeGreaterThan(1);
+    expect(document.querySelector('a[href^="/signup"],a[href^="/login"],[data-demo]')).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
     expect(signOut).toHaveBeenCalledTimes(1);
   });
-
-  it("keeps the marketplace link for a signed-in member", () => {
-    state.viewer = { status: "signed-in", destination: { area: "member", href: "/customer/my-gyms", label: "My gyms", verb: "Open your gyms" }, signOut: vi.fn() };
+  it("retains discovery for members", () => {
+    state.viewer = {
+      status: "signed-in",
+      destination: { area: "member", href: "/customer/my-gyms" },
+      signOut: vi.fn(),
+    };
     render(<LandingPage />);
-
-    expect(screen.getByRole("link", { name: "My gyms" })).toHaveAttribute("href", "/customer/my-gyms");
     expect(screen.getByRole("link", { name: "Find a gym" })).toHaveAttribute("href", "/customer/discover");
-  });
-
-  it("opens on the film with the name and the promise, and lets the visitor stop it", async () => {
-    const user = userEvent.setup();
-    render(<LandingPage />);
-
-    expect(screen.getByRole("heading", { level: 1, name: "RIVET Jordan’s first operating system for gyms" })).toBeInTheDocument();
-    expect(screen.getByText(/A short film of RIVET at work/)).toBeInTheDocument();
-    const toggle = screen.getByRole("button", { name: "Pause the film" });
-    await user.click(toggle);
-    expect(toggle).toHaveAccessibleName("Play the film");
   });
 
   it("shows only Basic and Pro and defaults to monthly billing", () => {
@@ -125,23 +130,40 @@ describe("landing-page pricing", () => {
     expect(screen.getByRole("heading", { name: "Free website for the first 3 gyms" })).toBeInTheDocument();
     expect(screen.getByText("Unlimited branches")).toBeInTheDocument();
     expect(screen.queryByText("JD 500.000")).not.toBeInTheDocument();
-    const starterCard = screen.getByText("Basic").closest("div.rounded-lg");
+    const starterCard = screen.getByText("Basic").closest("article");
     expect(starterCard).not.toBeNull();
     if (!(starterCard instanceof HTMLElement)) throw new Error("Basic pricing card was not rendered as an element.");
     expect(within(starterCard).getByText(/One-time onboarding fee:/)).toBeInTheDocument();
-    expect(within(starterCard).getByText((_content, element) => element?.tagName === "P" && element.textContent?.includes("75.000") === true)).toBeInTheDocument();
-    expect(within(starterCard).getByText(/First payment subtotal before applicable tax, including onboarding:/)).toBeInTheDocument();
-    expect(within(starterCard).getByText((_content, element) => element?.tagName === "P" && element.textContent?.includes("124.000") === true)).toBeInTheDocument();
+    expect(
+      within(starterCard).getByText(
+        (_content, element) => element?.tagName === "P" && element.textContent?.includes("75.000") === true,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(starterCard).getByText(/First payment subtotal before applicable tax, including onboarding:/),
+    ).toBeInTheDocument();
+    expect(
+      within(starterCard).getByText(
+        (_content, element) => element?.tagName === "P" && element.textContent?.includes("124.000") === true,
+      ),
+    ).toBeInTheDocument();
   });
 
   it("charges each plan its correct onboarding fee", () => {
     render(<LandingPage />);
 
-    for (const [name, firstPayment, setup] of [["Basic", "124.000", "75.000"], ["Pro", "349.000", "150.000"]] as const) {
-      const card = screen.getByText(name).closest("div.rounded-lg");
+    for (const [name, firstPayment, setup] of [
+      ["Basic", "124.000", "75.000"],
+      ["Pro", "349.000", "150.000"],
+    ] as const) {
+      const card = screen.getByText(name).closest("article");
       if (!(card instanceof HTMLElement)) throw new Error(`${name} pricing card was not rendered as an element.`);
       expect(within(card).getByText(`One-time onboarding fee: JD ${setup}`)).toBeInTheDocument();
-      expect(within(card).getByText(`First payment subtotal before applicable tax, including onboarding: JD ${firstPayment}`)).toBeInTheDocument();
+      expect(
+        within(card).getByText(
+          `First payment subtotal before applicable tax, including onboarding: JD ${firstPayment}`,
+        ),
+      ).toBeInTheDocument();
     }
   });
 
@@ -170,20 +192,22 @@ describe("landing-page pricing", () => {
   });
 
   it("renders the public landing in Arabic with RTL navigation and JOD prices", async () => {
-    const user = userEvent.setup();
-    render(<LocaleProvider initialLocale="ar"><PublicDirectionBoundary><LandingPage /></PublicDirectionBoundary></LocaleProvider>);
+    render(
+      <LocaleProvider initialLocale="ar">
+        <PublicDirectionBoundary>
+          <LandingPage />
+        </PublicDirectionBoundary>
+      </LocaleProvider>,
+    );
 
-    expect(await screen.findByRole("heading", { level: 1, name: "RIVET أول نظام تشغيل للأندية الرياضية في الأردن" })).toBeInTheDocument();
-    const starterPrice = screen.getByText((_content, element) => element?.tagName === "BDI" && element.textContent?.includes("49.000 د.أ") === true);
+    expect(await screen.findByRole("heading", { level: 1, name: /ناديك كلّه/ })).toBeInTheDocument();
+    const starterPrice = screen.getByText(
+      (_content, element) => element?.tagName === "BDI" && element.textContent?.includes("49.000 د.أ") === true,
+    );
     expect(starterPrice).toBeInTheDocument();
     expect(screen.getByTestId("public-direction")).toHaveAttribute("dir", "rtl");
 
-    const menuButton = screen.getByRole("button", { name: "القائمة" });
-    await user.click(menuButton);
-    const menu = screen.getByRole("dialog", { name: "التنقل في RIVET" });
-    expect(within(menu).getByRole("link", { name: /الأسعار/ })).toHaveAttribute("href", "#pricing");
-    await user.keyboard("{Escape}");
-    expect(menuButton).toHaveFocus();
+    expect(screen.getByRole("button", { name: "القائمة" })).toBeInTheDocument();
   });
 
   it("updates every card accessibly for annual savings and carries the choice into signup", async () => {
@@ -195,14 +219,26 @@ describe("landing-page pricing", () => {
     expect(screen.getByRole("tab", { name: /Annual/ })).toHaveAttribute("aria-selected", "true");
     expect(screen.getAllByText("Save 5%")).toHaveLength(2);
     expect(screen.getByText("JD 46.550")).toBeInTheDocument();
-    expect(screen.getByText((_content, element) => element?.tagName === "BDI" && element.textContent?.includes("558.600") === true)).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        (_content, element) => element?.tagName === "BDI" && element.textContent?.includes("558.600") === true,
+      ),
+    ).toBeInTheDocument();
     expect(screen.getAllByText(/billed annually/)).toHaveLength(2);
-    expect(screen.getByText("First payment subtotal before applicable tax, including onboarding: JD 633.600")).toBeInTheDocument();
-    expect(screen.getAllByRole("link", { name: "Send gym application" })[0]).toHaveAttribute("href", "/signup?plan=Basic&interval=annual");
+    expect(
+      screen.getByText("First payment subtotal before applicable tax, including onboarding: JD 633.600"),
+    ).toBeInTheDocument();
+    expect(screen.getAllByRole("link", { name: "Send gym application" })[0]).toHaveAttribute(
+      "href",
+      "/signup?plan=Basic&interval=annual",
+    );
   });
 
   it("does not revive retired plans or old Pro limits from a stale catalog", () => {
-    state.saasPlans = [{ name: "Growth", priceMinor: 89_000, branches: 2, staff: 8, members: 300, tone: "signal" }, { name: "Pro", priceMinor: 249_000, branches: 5, staff: 20, members: 1000, tone: "night" }];
+    state.saasPlans = [
+      { name: "Growth", priceMinor: 89_000, branches: 2, staff: 8, members: 300, tone: "signal" },
+      { name: "Pro", priceMinor: 249_000, branches: 5, staff: 20, members: 1000, tone: "night" },
+    ];
     render(<LandingPage />);
     expect(screen.queryByText("Growth")).not.toBeInTheDocument();
     expect(screen.getByText("JD 199.000")).toBeInTheDocument();

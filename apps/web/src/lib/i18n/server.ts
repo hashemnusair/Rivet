@@ -1,5 +1,5 @@
 import { cache } from "react";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { auth } from "@clerk/nextjs/server";
 import { fetchQuery } from "convex/nextjs";
 import { api } from "../../../convex/_generated/api";
@@ -32,6 +32,8 @@ export const getRequestUiPreference = cache(async (): Promise<UiLocalePreference
       // provider responses must never be logged or written to preference storage.
     }
   }
+  const choice = (await headers()).get("x-rivet-landing-language");
+  if (!owner && (choice === "ar" || choice === "en")) return { version: 1, locale: choice, owner };
   return resolveUiPreference({ owner, savedLocale, cookie, legacyLocale: store.get(LOCALE_COOKIE)?.value });
 });
 

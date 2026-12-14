@@ -206,6 +206,7 @@ export const communicationCompletion = {
     aiRunCounts: "Created: {created} · Already open: {linked} · Skipped: {skipped}",
     aiProposalWaiting: "A prepared change is waiting for approval",
     aiProposalFor: "Prepared by RIVET for {name}",
+    "demoAlert": "New demo request",
     applicationAwaitingReview: "Gym application awaiting review",
     paymentToConfirm: "Gym payment to confirm",
     cancelRequested: "A gym asked to cancel",

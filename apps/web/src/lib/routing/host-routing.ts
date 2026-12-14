@@ -39,7 +39,7 @@ export function hostnameForPath(pathname: string): string | null {
   if (under(pathname, "/customer") || under(pathname, "/login/member")) return RIVET_HOSTS.member;
   if (under(pathname, "/platform") || under(pathname, "/login/admin")) return RIVET_HOSTS.platform;
   if (under(pathname, "/login/gym") || under(pathname, "/login/accept-invitation") || GYM_ROOTS.some((root) => under(pathname, `/${root}`))) return RIVET_HOSTS.gym;
-  if (["/signup", "/terms", "/privacy"].includes(pathname)) return RIVET_HOSTS.public;
+  if (["/ar", "/signup", "/terms", "/privacy"].includes(pathname)) return RIVET_HOSTS.public;
   if (under(pathname, "/offers")) return RIVET_HOSTS.member;
   return null;
 }

@@ -24,6 +24,8 @@ import type {
   MemberImportSummary,
   MemberImportUndoInput,
   MemberImportUndoResult,
+  DemoRequest,
+  DemoEnquiry,
   SubmitGymApplicationInput,
   SubmitGymApplicationResult,
   PlatformGymApplication,
@@ -84,6 +86,8 @@ type InvitationActionArgs = {
 };
 
 export interface ConvexTransport {
+  mutation(reference: typeof api.gymApplications.requestDemo, args: DemoRequest & { website: string }): Promise<unknown>;
+  query(reference: typeof api.gymApplications.demos, args: Record<string, never>): Promise<unknown>;
   query(reference: typeof api.domain.query, args: ConvexOperationArgs): Promise<unknown>;
   mutation(reference: typeof api.domain.mutate, args: ConvexOperationArgs): Promise<unknown>;
   mutation(reference: typeof api.media.generateUploadUrl, args: { organizationId: string; activeBranchId?: string; correlationId: string; ownerType: T.MediaAssetOwnerType; ownerPublicId: string }): Promise<unknown>;
@@ -563,6 +567,21 @@ export class ConvexGymOSApi implements GymOSApi {
   cancelPlanChange(input: { invoiceId: string }): Promise<BillingPlans> { return this.mutate("billing.plan_change.cancel", input); }
   requestSubscriptionCancel(input: { reason: string }): Promise<BillingPlans> { return this.mutate("billing.cancel_request.create", input); }
   withdrawSubscriptionCancel(): Promise<BillingPlans> { return this.mutate("billing.cancel_request.withdraw", {}); }
+  async requestDemo(input: DemoRequest & { website: string }): Promise<"received"> {
+    if (!this.transport) throw ApiError.of(ERR.CONFIGURATION, "Convex is not configured for this deployment.");
+    try {
+      await this.transport.mutation(api.gymApplications.requestDemo, input);
+      return "received";
+    } catch (error) { throw errorFromConvex(error); }
+  }
+
+  async listDemoRequests(): Promise<DemoEnquiry[]> {
+    if (!this.transport) throw ApiError.of(ERR.CONFIGURATION, "Convex is not configured for this deployment.");
+    try {
+      return await this.transport.query(api.gymApplications.demos, {}) as DemoEnquiry[];
+    } catch (error) { throw errorFromConvex(error); }
+  }
+
   async submitGymApplication(input: SubmitGymApplicationInput): Promise<SubmitGymApplicationResult> {
     try {
       if (!this.transport) throw ApiError.of(ERR.CONFIGURATION, "Convex is not configured for this deployment.");

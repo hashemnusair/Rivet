@@ -7,7 +7,7 @@ import Link from "next/link";
 import { useEffect, type ComponentProps, type ReactNode } from "react";
 import { RivetMarkLoader } from "@/components/motion/rivet-mark-loader";
 import { BetaBadge, BetaNotice } from "@/components/shared/beta-badge";
-import { monaSansText } from "@/components/marketing/mona-sans";
+import { monaSansText } from "./mona-sans";
 import { LOCALE_LABELS } from "@/lib/i18n/config";
 import { useLocale, useT } from "@/lib/i18n/provider";
 import { SheetLink } from "@/components/motion/page-sheet";

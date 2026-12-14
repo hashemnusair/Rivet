@@ -1,5 +1,5 @@
 import { v } from "convex/values";
-import { action, internalMutation } from "./_generated/server";
+import { action, internalMutation, mutation, query } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { domainError, publicUserId, requirePlatformAdmin } from "./security";
@@ -103,6 +103,50 @@ function throttleInbox(email: string): string {
   const local = email.slice(0, at).split("+")[0] ?? "";
   return `${domain === "gmail.com" ? local.replaceAll(".", "") : local}@${domain}`;
 }
+
+// A walkthrough never creates an application, account, trial or email subscription.
+export const requestDemo = mutation({
+  args: {
+    name: v.string(), gym: v.string(), email: v.string(), website: v.string(),
+    language: v.union(v.literal("en"), v.literal("ar")),
+    interest: v.union(v.literal("all"), v.literal("sales"), v.literal("payments"), v.literal("desk"), v.literal("renewals")),
+  },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    if (args.website || ![args.name, args.gym].every(value => value.trim() && value.length <= 100)
+      || args.email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(args.email.trim())) {
+      domainError("VALIDATION_ERROR", "Check the demo request fields.");
+    }
+    const email = cleanEmail(args.email);
+    const details = {
+      name: clean(args.name, "name", 100, 1),
+      gym: clean(args.gym, "gym", 100, 1),
+      email, interest: args.interest, language: args.language,
+    };
+    const fingerprint = await privacyFingerprint(details);
+    const previous = await ctx.db.query("demoRequests").withIndex("by_fingerprint", q => q.eq("fingerprint", fingerprint)).order("desc").first();
+    if (previous && Date.now() - previous._creationTime < 86400000) return null;
+    await enforcePublicRateLimit(ctx, { scope: "demo", fingerprint: await privacyFingerprint(throttleInbox(email)), maxRequests: 3, windowMs: 3600000 });
+    await enforcePublicRateLimit(ctx, { scope: "demo_total", fingerprint: "platform", maxRequests: 60, windowMs: 3600000 });
+    const id = await ctx.db.insert("demoRequests", { ...details, fingerprint });
+    await notifyPlatformAdmins(ctx, {
+      kind: "demo_request", title: "New demo request", body: details.gym,
+      titleMessage: systemMessage("communicationCompletion.notifications.demoAlert"),
+      href: "/platform/applications?demos=1", dedupeKey: `demo:${id}`,
+    });
+    return null;
+  },
+});
+
+export const demos = query({
+  args: {},
+  handler: async (ctx) => {
+    await requirePlatformAdmin(ctx);
+    const rows = await ctx.db.query("demoRequests").order("desc").take(50);
+    return rows.map(({ name, gym, email, interest, language, _creationTime }) =>
+      ({ name, gym, email, interest, language, submittedAt: new Date(_creationTime).toISOString() }));
+  },
+});
 
 function cleanPhone(value: string): string {
   const phone = value.trim().replace(/\s+/g, " ");

@@ -224,3 +224,30 @@ describe("gym application durable email migration", () => {
     expect(review?.text).not.toContain("Outside the launch area");
   });
 });
+
+describe("public walkthrough requests", () => {
+  const input = { name: "ليلى", gym: "Fixture Gym", email: "owner@example.test", interest: "desk", language: "ar", website: "" } as const;
+  it("persists once, notifies platform admins and never creates an application", async () => {
+    const t = await seedAdmin();
+    await t.mutation(api.gymApplications.requestDemo,input);
+    await t.mutation(api.gymApplications.requestDemo,input);
+    await expect(t.query(api.gymApplications.demos,{})).rejects.toThrow();
+    await t.run(ctx => ctx.db.insert("users", { publicId:"visitor",authSubject:"visitor", email:"visitor@example.test", fullName:"Test User", platformAdmin:false, status:"active", createdAt:Date.now(),updatedAt:Date.now()}));
+    await expect(t.withIdentity({subject:"visitor"}).query(api.gymApplications.demos, {})).rejects.toThrow();
+    const admin=t.withIdentity({subject:"clerk-application-admin"});
+    expect(await admin.query(api.gymApplications.demos,{})).toEqual([expect.objectContaining({gym:input.gym,language:"ar",interest:"desk"})]);
+    await t.run(async ctx=>{
+      expect(await ctx.db.query("gymApplications").collect()).toHaveLength(0);
+      expect(await ctx.db.query("operationalNotifications").collect()).toEqual([expect.objectContaining({kind:"demo_request",href:"/platform/applications?demos=1"})]);
+    });
+  });
+  it("rejects invalid input and throttles repeated requests to the same inbox",async()=>{
+    const t=await seedAdmin();
+    for(const invalid of [{email:"invalid"},{name:"  "},{website:"bot"},{gym:"x".repeat(101)}]){
+      await expect(t.mutation(api.gymApplications.requestDemo,{...input,...invalid})).rejects.toThrow();
+    }
+    for(let i=0;i<3;i++)await t.mutation(api.gymApplications.requestDemo,{...input,gym:"Gym "+i});
+    await expect(t.mutation(api.gymApplications.requestDemo,{...input,gym:"Fourth"})).rejects.toThrow();
+    expect(await t.run(ctx=>ctx.db.query("demoRequests").collect())).toHaveLength(3);
+  });
+});

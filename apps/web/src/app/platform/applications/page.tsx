@@ -1,4 +1,5 @@
 "use client";
+import { DemoRequests } from "@/components/platform/demo-requests";
 import { useLocale, useT, type TKey } from "@/lib/i18n/provider";
 import { useFormat } from "@/lib/i18n/format";
 
@@ -344,6 +345,7 @@ export default function PlatformApplicationsPage() {
       {error ? <div className="flex items-start gap-2 rounded-md border border-danger/30 bg-danger-bg px-4 py-3 text-[12.5px] text-danger" role="alert"><CircleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />{error}</div> : null}
       {feedback ? <div className="flex items-start gap-2 rounded-md border border-success/30 bg-success-bg px-4 py-3 text-[12.5px] text-success-deep" role="status"><CheckCircle2 className="mt-0.5 size-4 shrink-0" aria-hidden />{feedback}</div> : null}
 
+      <DemoRequests key={searchParams.get("demos")} expanded={searchParams.get("demos") === "1"} />
       <div ref={panelRef} className="scroll-mt-20 lg:min-h-0 lg:flex-1">
         <PlatformPanel className="overflow-hidden lg:h-full">
           <div className="grid lg:h-full lg:grid-cols-[340px_minmax(0,1fr)] xl:grid-cols-[360px_minmax(0,1fr)]">

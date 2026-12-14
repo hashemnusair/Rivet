@@ -1,6 +1,7 @@
 /**
  * RIVET speaks English and Arabic. The language is a presentation choice kept
- * in a cookie, not in the URL, so a receptionist can flip it mid-task without
+ * in a cookie. Only the public homepage also has shareable language URLs.
+ * A receptionist can flip it mid-task without
  * losing the page they are on. The cookie is read on the server so the root
  * layout paints `<html lang dir>` correctly before anything hydrates.
  *

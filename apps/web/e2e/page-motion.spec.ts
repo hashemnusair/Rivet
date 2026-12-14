@@ -68,7 +68,8 @@ for (const width of [1440, 390]) {
     page.on("pageerror", error => errors.push(error.message));
     await page.goto("/", { waitUntil: "domcontentloaded" });
     await settled(page);
-    await page.locator("[data-landing-header]").getByRole("link", { name: "Sign in", exact: true }).press("Enter");
+    if (width < 700) await page.locator(".menu-trigger").click();
+    await page.locator(width < 700 ? "#navigation" : "[data-landing-header]").getByRole("link", { name: "Sign in", exact: true }).press("Enter");
     await expect(page.locator("[data-page-sheet]")).toBeVisible();
     await expect(page).toHaveURL(/\/login$/);
     await settled(page);
@@ -155,28 +156,32 @@ for (const width of [390, 1440]) {
       await expect(page).toHaveURL("https://www.rivetjo.com/");
       await expect.poll(() => left.length).toBe(1);
       expect(left.pop()).toMatch(/^sheet-left svg=1 drawing=0 after=(1[0-9]{3}|2[0-4][0-9]{2})$/);
-      await expect.poll(() => sheetTrace(page)).toEqual({ entryAdded: expect.any(Number), entryRemoved: expect.any(Number) });
+      await expect(page.locator(".photo.is-active")).toBeVisible();
+      expect((await sheetTrace(page)).entryAdded).toBeUndefined();
       await settled(page);
       await expect(page.locator("[data-landing-header]")).toBeVisible();
       await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
     }
+    // Finish local prefetches before the test releases its host interceptors.
+    await page.close();
+    await context.unrouteAll({ behavior: "wait" });
     expect(errors).toEqual([]);
   });
 }
 
-test("landing arrival plays on a full load and browser Back", async ({ page }) => {
+test("the athlete opens directly on a full load and browser Back", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await traceSheets(page);
   await page.goto("/", { waitUntil: "domcontentloaded" });
-  // A full load opens on the drawn sheet, which lifts by itself once the page has painted.
-  await expect.poll(() => sheetTrace(page)).toEqual({ entryAdded: expect.any(Number), entryRemoved: expect.any(Number) });
+  await expect(page.locator(".photo.is-active")).toBeVisible();
+  expect((await sheetTrace(page)).entryAdded).toBeUndefined();
   await settled(page);
   await page.getByRole("link", { name: "Privacy policy", exact: true }).click();
   await expect(page).toHaveURL(/\/privacy$/);
   await settled(page);
   await page.goBack();
   await expect(page).toHaveURL(/\/$/);
-  await expect(page.locator("[data-page-sheet]")).toBeVisible();
+  await expect(page.locator(".photo.is-active")).toBeVisible();
   await settled(page);
 });
 
@@ -205,7 +210,7 @@ test("the pricing link keeps the chosen plan and cadence on the night applicatio
   await page.locator('a[href="/signup?plan=Pro&interval=annual"]').click();
   await expect(page).toHaveURL(/\/signup\?plan=Pro&interval=annual$/);
   await settled(page);
-  await expect(page.locator('[data-landing-header] img')).toHaveAttribute("src", /rivet-lockup-rev/);
+  await expect(page.locator('[data-document-header] img')).toHaveAttribute("src", /rivet-lockup-rev/);
   await expect(page.getByRole("button", { name: /Send gym application/ })).toBeVisible();
   await page.goBack();
   await expect(page).toHaveURL(/\/$/);
@@ -249,7 +254,7 @@ test("Back cancels a sheet before it can overwrite the history destination", asy
   await page.getByRole("link", { name: "Privacy policy", exact: true }).click();
   await expect(page).toHaveURL(/\/privacy$/);
   await settled(page);
-  await page.locator("[data-landing-header]").getByRole("link", { name: "Sign in", exact: true }).click();
+  await page.locator("[data-document-header]").getByRole("link", { name: "Sign in", exact: true }).click();
   await expect(page.locator('[data-page-sheet="rack"]')).toBeVisible();
   await page.goBack();
   await expect(page).toHaveURL(/\/$/);

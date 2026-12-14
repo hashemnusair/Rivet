@@ -1,5 +1,52 @@
 # GymOS / RIVET current implementation state
 
+## Public website · 14 December 2026 · release candidate
+
+This release replaces the October homepage.
+The earlier entries below describe their respective builds.
+
+- Start in `apps/web/src/app/page.tsx` and `src/components/marketing/landing.tsx`.
+  The root and `/ar` share one implementation. The Arabic route selects RTL
+  before first paint. The root respects the visitor’s preference and
+  `/?lang=en` switches back to English. The existing rollout gate still applies.
+- Local photography, masks, variable fonts and motion are scoped to the landing.
+  `story.tsx` covers the hero, four stages and front desk. `sections.tsx`
+  adds a worked partial payment, owner controls, member directory, live plan
+  comparison and onboarding answers. Lina and the amounts are examples.
+  Only published gym data and the configured website offer are shown.
+- Landing text uses proportional type, including the menu, forms and amounts.
+  The four selector plates have no markings. The red pin follows the active
+  stage. The hero leads straight into the stack. The menu uses a red index
+  and text contrast for the active link. In the sample receipt only cash changes the drawer amount. The Basic
+  and Pro illustrations are decorative. Prices and limits still come from
+  the shared plan data.
+- The member QR opens discovery. It cannot admit anyone. A gym records
+  payments taken elsewhere. Equipment compatibility needs confirmation.
+  The beta notice remains in the footer. Public documents and sign-in keep
+  their own headers, fonts and transitions.
+- A demo request is separate from an application. The platform team follows
+  up manually. `convex/gymApplications.ts` stores the request and notifies
+  platform admins atomically. Their applications screen shows the latest
+  50 under Demo requests. Mock mode explicitly reports that nothing was sent.
+  No auto-booking, automatic email, new tracking service or third-party lead
+  processor was added.
+- The Arabic implementation map now references current labels, including the
+  public membership offer. The approved revision 607 export is unchanged.
+  See `docs/12_SYSTEM_MAPS_AND_RELEASE_RUNBOOK.md` for the release order and
+  verification. Use `pnpm --filter web dev` for the configured development
+  environment. The landing no longer needs a font preparation step.
+
+Local verification used a production Next.js build in mock mode. Web and
+Convex type checks, lint, the server bundle check, the Arabic lock and 24
+script tests passed. Vitest passed 2,941 tests with three skipped. All 54
+selected Playwright cases passed, including cross-host navigation served
+locally. Chromium accessibility scans found no violations in the tested
+page and dialog states. Mobile WebKit and Firefox also exercised the gallery,
+stack, form validation, direct pricing links and language switch. Firefox
+reported script policy and cookie warnings on both the homepage and privacy
+page in the local preview. Hosted authentication, production writes and
+external communications were not exercised.
+
 ## Pilot handoff for Elias · 14 December 2026
 
 All three pilot passes are together on
@@ -4507,18 +4554,14 @@ little beta text next to the logo and add disclaimers".
 - **Beta mark.** `BetaBadge` (`components/shared/beta-badge.tsx`) is a small
   sentence-case "Beta" / "تجريبي" label with a 4px radius, drawn in the
   surrounding text colour (no mono, no capitals, no red). It sits beside the
-  RIVET lockup on the landing and document header (`cinematic-header.tsx`),
+  RIVET lockup on the document header (`document-header.tsx`),
   the public footer, the sign-in bar and art panel (`login-chrome.tsx`), the
   member app header (`public-shell.tsx`), and the gym sidebar and phone
   drawer. When a gym shows its own logo, the mark goes on the "Operated by
   RIVET" line instead of beside the gym's logo. The collapsed sidebar shows
   only the glyph. The platform console is unchanged, because only the
   founders use it.
-- **Phones.** The landing header has no width to spare: it was tuned to fit
-  down to 320px, and an inline mark pushed the Arabic Menu off-screen at
-  375px. At 720px and below the mark hangs under the end of the wordmark
-  (`.brandBeta` in `landing-cinematic.module.css`). Checked at 320px in
-  English and 375px in Arabic: no sideways scroll, and Menu stays in place.
+- **Phones.**
   The sign-in bar is a fixed 40px, so a mark hung there overlapped "Back to
   sign in" on short screens. That mark therefore stays inline (`.barBrand`,
   which also hides that lockup from 1024px up). The one long bar link,
@@ -4701,8 +4744,6 @@ opened on the machine, morphing to the door's drawing only as it lifted.
 - Checked on the mock production build (each door's arrival sheet shows its own
   drawing; the in-page Gym team click loads on the desk; chooser links are bare
   paths), 2,080 unit tests and 80 browser cases including PR #10's motion tests.
-- Local builds now need `node scripts/prepare-marketing-font.mjs` first (PR #9's
-  Satoshi font is downloaded and checksum-verified, not committed).
 
 ## 11 October 2026 — cross-host sheets no longer freeze half drawn
 
@@ -4782,57 +4823,10 @@ No backend deployment, data migration, font-picker or tunnel files are involved.
 Read first: `apps/web/src/components/motion/page-sheet.tsx`, `sheet-store.ts`,
 `sheet-entry.ts`, and `apps/web/e2e/page-motion.spec.ts`.
 
-## 11 October 2026 — approved landing typography released (PR #9)
+## 11 October 2026 — previous homepage release
 
-Synced with main `015b9ad`, preserving the newer sign-in layout, night chrome,
-page transitions, stack animation and full-screen phone film. The English landing now uses Satoshi /
-Original (adjusted): name size **115%**, letter gap **0.2em**, weight **625**,
-tagline **1.8rem**, space below the name **2.3rem**. Fluid sizes and the phone
-wordmark cap match the approved picker. Arabic and auth typography are unchanged.
-
-The temporary picker and tunnel configuration are absent from the release.
-Satoshi is self-hosted through `next/font/local`; installation downloads the
-unmodified official Fontshare WOFF2 and verifies its SHA-256. The binary is ignored
-because the repository is public and the supplied license restricts redistribution.
-Fresh installs and the development/build commands prepare it (pnpm can skip
-install hooks with cached dependencies). `pnpm --filter web fonts:prepare`
-can restore it before direct Next.js commands. No runtime Fontshare request is needed.
-
-Merged as `60b1bdb35edddc084095bbb15c9ef50602547c38`, with exactly the source tree
-tested at `03b9af1`. All 13 jobs passed in
-[PR CI 38092168377](https://github.com/hashemnusair/Rivet/actions/runs/38092168377):
-2,068 unit/component tests and 217 browser cases, with 14 credential-gated cases
-skipped as designed. Type/lint/secret audit, production build and dependency audit
-also passed. The Arabic revision-607 decision lock is unchanged and verifies.
-The automatic [main CI 38092461224](https://github.com/hashemnusair/Rivet/actions/runs/38092461224)
-also passed all 13 jobs for the merge commit.
-
-Vercel Production `dpl_HyeZpijYcZysSRqaz57ZmRbSUe7r` is READY for the merge,
-assigned to all production domains. The live English hero matches the approved
-face/weight/spacing at desktop and phone widths; the phone film fills its viewport
-without horizontal overflow. The served 42,588-byte WOFF2 matches the approved
-SHA-256. Home → annual Growth signup preserves both choices; Back/Forward,
-the sign-in chooser and the gym sign-in form work. No application was submitted.
-The local Arabic check retains Mona/Plex/Manrope rather than Satoshi.
-
-No Convex deployment or data migration is required. Historical audit/import
-outputs stay local. `FRONTEND_HANDOFF.md` remains frozen.
-
-Read first: this entry, `apps/web/src/components/marketing/satoshi.ts`,
-`apps/web/src/components/marketing/landing-cinematic.module.css`, and
-`apps/web/scripts/prepare-marketing-font.mjs`.
-
-## 11 October 2026 — The landing film fills a phone's screen
-
-Elias saw the next section below the film on his phone before scrolling. The
-film was `100svh` (the small viewport), which stops above a phone browser's
-floating bottom bar; it is now `100lvh` (svh fallback) so it runs under the
-bars, and its footer (chapter caption, pause) is lifted by `100lvh - 100svh`
-so it stays above the bottom bar while it shows. Chromium has no toolbar to
-emulate this (svh = lvh there): verified only that the film still spans exactly
-one viewport at 375–430px and 1440px; the iPhone check is Elias's. The page
-motion pricing test now retries its Annual click until the tab is selected (it
-flaked twice when the click landed before hydration).
+PR #9 released the film homepage at `60b1bdb`. Its implementation and build
+instructions were superseded by the December public-site replacement.
 
 ## 11 October 2026 — Drawings centred, no words on the page sheet
 
@@ -4873,51 +4867,6 @@ the member sign-up's bench drawing to match the member sign-in's size.
 - Measured on a local real-Clerk production build (`web-real-auth-start`,
   :3630): no scrolling on any sign-in/sign-up page at 1440×900, 1440×760,
   1920×1080, 430×932, 390×844, 375×667 and 360×740; door headings level.
-
-## 11 October 2026 — The stack's pin moves on by itself when the page is still
-
-Elias asked for the pin to move every 5 seconds when not scrolling. While the
-stage is pinned the pin follows the scroll as before, and once the scroll has
-been still for `STACK_DWELL_MS` (now 5 s, also used by the static machine) it
-moves to the next plate (6 → 1 wraps), without moving the page. The scroll then
-continues from the plate the pin is in (`leadRef` in `StackStory`), so it never
-jumps back; leaving the machine resets that. Clicking a plate moves the pin
-there without scrolling the page. Checked on the production build: Sales →
-Memberships → Payments at 5 s intervals with the page still, a wheel then moves
-on from Payments, and the timer waits 5 s after the last scroll.
-
-## 10 October 2026 — Stack snapping removed (same evening)
-
-After trying it live, Elias asked to remove "the whole snapping thing" and chose
-the stack's snapping only: the film → machine glide, the glide back up and the
-between-plate settle are gone, and the stack section no longer carries a settle
-edge. The pinned stage, the pin following the scroll, plate clicks scrolling to
-their plate, the line drawing and the landing's other section settles stay.
-
-## 10 October 2026 — The stack pinned to the scroll, as a line drawing
-
-Elias asked for the landing's stack machine in the sign-in drawings' line style
-("holographic svg"), and for that section only: the first scroll down from the
-film snaps onto the machine, and the pin goes down the plates as the page
-scrolls. This reverses the 9 Sep "no scrollytelling" stack on his request.
-
-- `StackStory` (landing-story.tsx) draws the rig in outline on the sign-in grid:
-  the frame as one mark-shaped outline, plates and the pin in outline (plates
-  filled with the section's night so the rod still hides inside one), dashed
-  lanes and centre line; it draws itself in the first time it comes into view.
-- `stack-scroll.ts`: from the film, the first wheel/swipe/key down glides onto
-  the machine (held glide, trailing momentum absorbed so it lands on plate 1);
-  up from plate 1 glides back to the film. The stage is sticky; the run is
-  `STACK_SCROLL_STEPS` × 40svh and `stackPoseAt` maps it to the pin (rests
-  seated around each plate, moves between); a scroll that stops mid-move
-  settles into the nearer seat (`stackRestAt`). Plate clicks glide to the
-  plate. `landing-motion.tsx` leaves the film-to-stack stretch to it.
-- Reduced motion and screens under 560px tall keep the tappable machine with
-  no pinning or gliding.
-- Checked on the mock production build with scripted wheel, trackpad-style
-  momentum and CDP touch swipes at 1440×900 and 390×844 (lands exactly on the
-  stack start, plate by plate, back to the film), screencasts of the glide and
-  draw-in, 64 landing/Arabic/RTL browser cases, 2,069 unit tests, lint.
 
 ## 10 October 2026 — Smooth landing → sign-in transition and steady doors (deployed)
 
@@ -5149,53 +5098,8 @@ against the reference.
 - **Not done:** cross-document arrivals (a sheet that survives a full page load to
   another RIVET host); a sheet for browser back/forward; Palantir comparison.
 
-## 10 October 2026 — landing opens on a product film (local, not deployed)
+## 10 October 2026 — Sign-in design history
 
-**Scope:** at Elias's request the landing's first section is now a Palantir-style
-film of the product: a full-bleed dark loop with **RIVET** centred and
-"Jordan’s first operating system for gyms" under it, both white. Nothing else on
-the page moved; nothing is committed, pushed or deployed yet.
-
-- `apps/web/scripts/hero-film/` holds the film: `film.html`/`film.js` draw six
-  scenes from a clock (QR check-in at reception → classes timetable → collect
-  payment by CliQ with a receipt → a lead carried to "Membership sold" → one
-  member timeline → the owner's dashboard over a map of both Amman branches),
-  and `render.mjs` photographs it frame by frame into
-  `apps/web/public/marketing/rivet-film{,-portrait}.mp4` plus posters (H.264 only;
-  grain is a page overlay, since per-frame noise nearly doubled the file).
-  The shot list and render commands are in that folder's `README.md`. Screens are
-  traced from the real routes with the mock tenant's demo names, in night tokens.
-- `HeroFilm` (`components/marketing/hero-film.tsx`) plays the portrait cut on
-  square/portrait screens, only while on screen, and not at all until pressed for
-  reduced-motion visitors. Captions under the film follow its chapters
-  (`hero-film-chapters.ts`, unit tested); a pause/play button is always present.
-  The title and captions are page text in English and Arabic, not burned in.
-- The bar is clear with light type while the film is under it, then returns to the
-  persistent paper bar. The wordmark keeps Archivo and letter gaps in Arabic.
-- Removed with the old hero: the "Every member. Every dinar. Every shift." headline
-  (and its approved Arabic promise) from the landing, the hero's apply/see-how
-  buttons, the fact rail, and the laptop/phone mockups (`hero-devices`,
-  `device-frames`, `scaled-screen`, the unused owner-dashboard/member-home
-  replicas). The bar's "Apply for access" remains; on phones it is in the menu.
-- New Arabic copy follows `docs/arabic/STANDARD.md` (النادي الرياضي, سجل المشترك,
-  تسجيل الدخول للنادي, مسار المبيعات, وصل دفع, كاش, CliQ in Latin).
-- **Whole landing in the same Palantir-style night look** (Elias, same day): one
-  dark surface from the film down. `.nightPage` in `landing-cinematic.module.css`
-  re-points the design tokens for the landing only (paper/surface/ink/line,
-  radii, tenant-brand primary), so utilities and buttons turn night: primary is
-  square white with dark text, secondary a thin outline. Sheets are square with a
-  hairline top edge; headlines dropped from 650–900 to regular weight (the 06:00
-  clock to 300); pricing tiers are dark panels with Growth's red border; the bar
-  stays dark after the film (`headerNight`). Every section's layout, copy and
-  motion is unchanged. The Entry QR card keeps the member app's light tokens
-  (`.lightTokens`). Terms/privacy keep the paper bar. Sentence-case labels stay
-  (no Palantir-style uppercase/mono eyebrows, per the September feedback).
-- **Hero type:** "RIVET" and the tagline are set in Mona Sans (OFL; GitHub with
-  Degarism, the studio behind Palantir's Alliance), loaded only by `hero-film.tsx`:
-  the name at width 125 / weight 500, the tagline at normal width / 450. The
-  Arabic tagline stays IBM Plex Sans Arabic (Mona has no Arabic and its Arial
-  fallback would steal the glyphs). `vitest.setup.ts` now stubs `next/font/google`
-  so components can scope their own fonts under test.
 - **Sign-in pages in the same night look** (Elias: "ugly and sloppy"). `LoginLayout`
   (`login-chrome.tsx`, `login.module.css`) frames `/login`, the gym/member/admin
   doors, member sign-up, invitations and profile steps: on ≥1024px the left half
@@ -5539,18 +5443,6 @@ for deployment testing. Automated WhatsApp/Meta approval is not a launch gate.
 
 
 See [the Arabic execution record](docs/arabic/EXECUTION.md) for current implementation progress, validation and unresolved package gates.
-
-## 3 October 2026 — Arabic landing page parity
-
-The live Arabic landing page diverged from the English one. Fixed on `fix/arabic-landing` without changing approved wording:
-
-- Hero laptop and phone screens rendered blank in RTL (the scaled product surface hung off the right edge). The headline now uses the English three-line rhythm; its lines join to the exact approved promise.
-- Stack plate labels drew off the plates; Archivo-only headings fell back to a system Arabic face and now use the marketing display stack (Plex Arabic 700 added for display weight). The big day clock keeps ص/م beside the digits instead of wrapping.
-- The "Built in Amman" echo showed the page's own language; each page now echoes the other language's approved title. The menu panel, sheet push, marker draws and underline origins mirror in Arabic.
-
-Verified with desktop and 390px captures of every section in both languages and no horizontal overflow; 102 landing and i18n tests pass. The Arabic browser spec could not run locally because the shared `node_modules` predates `@pdf-lib/fontkit`; CI is the gate.
-
-Follow-up: CSS `scroll-snap-type: y proximity` is replaced by a JS settle (`components/marketing/landing-settle.ts`, wired in `landing-motion.tsx`; sections opt in with `data-landing-snap`). After a scroll fully stops, a section top within ~12% of the viewport (40–110px) in the direction of travel, or 28px against it, eases under the bar over 280–560ms; wheel, touch, pointer or key input cancels it, and reduced motion or the open menu skips it. Mobile Arabic footer contact links now align to the reading edge.
 
 ## 3 October 2026 — Arabic audit and founder-testing release
 
@@ -6265,22 +6157,9 @@ Read this section, docs/12, and the current docs/13 backlog first.
 - **CI's two landing failures.** The stale-data notice sticks below the landing's fixed bar (`[data-experience-notice]` in globals.css), so its Retry is clickable again; the recovery test asks for the site explicitly (`/?site`) because the signed-in owner would otherwise be sent to the dashboard. `role-routing.spec.ts` expects a signed-in persona sent away from the console to land in its own area rather than on `/login`, and each entry in its matrix starts signed out.
 - **Verification.** `pnpm typecheck`, `pnpm lint` (secret audit, zero-warning ESLint), the new `signed-in-routing` and `public-viewer` unit suites, the landing, header, signup and customer-shell suites (all green); headless Chromium against the mock server: the signed-out landing and menu, a member on `/?site` (bar, hero, member, next step, footer and menu all lead to My gyms, sign-out from the menu returns to the signed-out site), direct arrivals on `/`, `/signup`, `/login/gym`, `/login` and `/login/member/create` sent to My gyms, an owner reaching the site from the dashboard's "Public site" and being sent to the dashboard on a direct arrival, and the signed-out application, marketplace and gym pages in the site's chrome; `public-experience`, `role-routing` and `legal-agreement` (22 tests) and the pass-7 sign-in, public-route and application sweeps at 390 and 1440 against the mock server. Not covered here: a real Clerk session through the middleware (CI has no Clerk), so the production redirect path is verified by its unit test only.
 
-## Landing notes pass — 9 September 2026 (`main`)
+## Public documents — 8 September 2026 (`3b4bf0c`, on `main`)
 
-- **The stack is a machine you tap, not a scroll timeline.** `StackStory` (was `ScrollStackStory`) sits in the flow with no sticky stage, no 600svh track and no progress bar; the page lost about 4,500px of scroll height at 1440. Every plate is a `role="tab"` group in the SVG (the whole pitch answers a tap, arrow keys move and select, Home/End, Enter/Space) and the description column is the `tabpanel`, every state in one grid cell so the column never changes height. `createStackEngine` in `landing-story.tsx` runs one move at a time from a pure path planner: `pinPath(from, target)` withdraws until the rod is clear of every plate whose row it will cross, travels along that lane, inserts; choosing a plate mid-move re-plans from the pin's current position, so there are never two animations. After the pin seats, `STACK_DWELL_MS` (4 s) moves it on, 6 → 1 included (the return runs up the wide lane and inserts into Sales); a click or tap resets the dwell, keyboard focus in the section holds it, so does a hidden tab or an off-screen rig (IntersectionObserver), and `prefers-reduced-motion` makes every move instant with no auto-advance. Moves are paced by length (`STACK_PACE`: 0.42 units/ms, 380–1250 ms) with one eased sweep over the whole path.
-- **One screen, and the page snaps section by section.** The stack section is `min-height: calc(100svh − bar)` and centres its composition; the rig's width is capped by `calc((100svh − 19rem) × 0.946)` (36svh on phones, where the caps are hidden), so the machine, its title and the description always fit the screen it snaps into. The standing line about the six modules moved from the header to a small note under the description. `html.landing-motion-ready` carries `scroll-snap-type: y mandatory` (globals.css); every landing section, the cover pair wrapper (not the sticky accountability sheet itself) and the hero carry `.snapStart` with `scroll-snap-stop: always`, the footer `.snapEnd`, so a flick moves to the next section under the bar, a section taller than the screen can still be read through, and the footer is the last resting place. Measured at 1440×900, 1440×700, 1024×768 and 390×844.
-- **Retraction is measured from each plate's opening.** `clearTip(index) = plateRight(index) + clearance`: the withdrawn tip sits 14 units from the edge of a narrow plate and 14 units from the edge of a wide one, so the visible retraction is the same 70 units for both; a move that crosses between the groups (Payments ↔ Reception, or the loop's return) withdraws to the wide lane. The pin is one piece — the rod runs into the ring's stroke, the collar is gone — and both carry one vertical shade. Plates gained a hairline of light along the top edge, a soft blurred contact shadow on the plate beneath, and a rim gradient that makes the hole read as cut in; colours are unchanged and the depth is deliberately faint. `landing-story.test.ts` covers the seated poses, equal retraction, the wider lane across the groups, clear passage past every plate on six routes, mid-move re-planning, pacing and continuity.
-- **Pricing tiers bloom from the pointer.** `anchorBloom` in `page.tsx` records where the pointer entered (clamped to the card) and sizes two uneven blobs (`.tierBloom`, `.tierBloomEcho`) to reach the farthest corner; CSS transitions grow them with a slight overshoot and drain them back to the same point, so hover-out and rapid re-entry are interruption-safe, and the origin is only re-anchored once the last bloom has drained. Keyboard focus blooms from the centre. The bottom-up wave and its keyframes are gone.
-- **Lower-page transitions.** The one paper-to-paper boundary (Built for here → For members) is marked by `StoryMarker drawn`: on reveal the red rule draws across the full width, gathers into the marker's dash and drops beside the label (`markerDraw`, clip-path + transform; static under reduced motion). Gyms on RIVET sit on a stone panel (`.gymsPanel`, `#edece5`) framed by four corner marks that fade in one after another, a nod to the QR's finders; the panel still renders only when live gyms exist. `Reveal` gained a `still` prop for wrappers that only need the in-view state.
-- **Member sign-in.** The bar has a quieter "Member sign in" link to `/login/member` before "Apply for access" ("Sign in" on phones, aria-label unchanged); the member section adds "Already a member? Sign in" under its actions; the menu's general "Sign in" → `/login` stays for staff.
-- **Verification.** `pnpm typecheck`, zero-warning ESLint on every changed file, Vitest for `landing-story.test.ts` (7), `cinematic-header.test.tsx` (4) and `page.test.tsx` (4); headless Chromium on the mock server at 1440×900 and 390×844: the seated start pose, a 0 → 3 click (withdraw to the wide lane, travel, insert, description switch at the edge), auto-advance after the dwell, re-planning mid-move, keyboard arrows, the 6 → 1 return, reduced motion, phone taps and tap targets (41px per plate), the hero CTA landing `#product` under the bar, the menu's active mark, bloom frames on the paper and night tiers plus drain and re-entry, the marker draw, the gyms panel, the header at 1440/390/320. No page errors. Not covered: Safari, and real touch hardware beyond Chromium's emulation.
-
-## Public site continuity — 8 September 2026 (`3b4bf0c`, on `main`)
-
-- **The break before For members is one budget.** At 1440×900 the last "Branches" row was followed by 276px of bare paper before the "For members" label, with the Entry QR card starting 72px above it: the region sheet's `clamp(6rem, 12vh, 10rem)` bottom padding (108px), the member section's `py-24` (96px), and `lg:items-center` centring the shorter text column against the taller card (72px), on one paper surface with no sheet edge between them. The region now ends with `clamp(2.5rem, 5vh, 3.5rem)`, the member section opens with `clamp(3.5rem, 8vh, 5.5rem)` (`.memberSection`, 3rem on phones) and closes with `clamp(4rem, 9vh, 6rem)`, and the grid is top-aligned so the card's top edge sits on the marker's rule. Measured from the last row to the label: 117px at 1440×900 (was 276), 96px at 1440×700, 133px at 768×1024, 90px at 390×844. Accountability → region, members → pricing and pricing → next step were measured and left as they are: each has a sheet edge with 80–96px inside it.
-- **One public header.** `CinematicHeader` takes `page="document"` and `currentPath`: section links become `/#product`…`/#pricing` (Overview → `/`), the brand goes home, neither section tracking nor the landing's hash correction runs, the menu's Interface note gives way to a Legal group that marks the open document with `aria-current="page"`, and menu links close the menu so a link to the page already open does not leave it standing. The bar and menu carry `marketing-body` themselves. `PublicDocumentPage` (`components/public/public-document-page.tsx`) wraps `/terms` and `/privacy` with the page shell, the bar, the `[data-landing-sheet]` wrapper (dimmed, scaled and inert while the menu is open; released on close, Escape or route change) around a `main` that reserves the bar's height once (`.documentMain`), and the site footer. `PublicFooter` moved to `components/public/public-footer.tsx` (no hooks) so neither the landing nor a document imports the member shell for a footer; `PublicHeader` in `public-shell.tsx` still serves `/signup`.
 - **Documents unchanged, sheet a little narrower.** `LegalDocument` passes `max-w-[46rem]` to the shared `DocumentSheet` (its defaults are untouched) so a line of running text holds about 88 characters instead of 97; bodies, section IDs, versions, contents list, related links, the download button and `data-document-body` are as they were. `/terms#data-processing` and the contents links land 108px below the bar (the global `scroll-padding-top` plus the section's `scroll-mt-24`); no target or title sits under it.
-- **Verification.** `pnpm typecheck`, `pnpm lint` (secret audit, zero-warning ESLint), `git diff --check`; Vitest for the new `cinematic-header.test.tsx` (landing and document hrefs, current document, lock and release on Escape) plus `page.test.tsx`, `legal-pages.test.tsx`, `public-shell.test.tsx` and `landing-story.test.ts` (18 tests). Headless Chromium against the mock server: the region → member gap before and after at 1440×900, 1440×700, 1024×768, 768×1024 and 390×844 with a reduced-motion pass; the journey home footer → Terms → related link → Privacy → menu → `/#pricing` (lands 72px below the bar, locks released) → Back → Forward; direct `/terms#data-processing`, a contents link, a retired `/#modules` link from a document page; the phone menu (no sideways scroll, dismissal restores the page); the open menu at 1440, 1024, 768, 390 and 360; no page errors. Not covered: Safari, and printing, where the global print stylesheet still shows only receipts and schedules as before.
 ## Repository workflow completion, 8 September 2026
 
 This entry is the current code-status handoff and supersedes earlier open-item descriptions for the eight tasks below. Work started from synchronized `main` at `555f114`; the existing frontend and partner changes are preserved. `FRONTEND_HANDOFF.md` remains frozen.
@@ -6293,7 +6172,7 @@ This entry is the current code-status handoff and supersedes earlier open-item d
 | Dated class cancellation | Authorized, atomic booking/waitlist cancellation with reason, audit and timelines; staff/member UI | `apps/web/convex/classes.ts`, `src/features/classes/cancel-occurrence-dialog.tsx` |
 | Purchasing dates | Optional gym-local expected delivery date, audited updates, overdue approved/partially received orders | `apps/web/convex/operations.ts`, `src/lib/domain/purchase-orders.ts` |
 | Checklist ownership | Eligible active branch staff, template defaults, dated overrides, handover at daily checklist and shift close | `apps/web/convex/branchChecklists.ts`, `src/features/checklists/` |
-| Marketing | Removed family-account and installment-schedule claims; qualified Arabic support | `apps/web/src/components/marketing/landing-story.tsx` |
+| Marketing | Removed family-account and installment-schedule claims; qualified Arabic support | `apps/web/src/components/marketing/story.tsx` |
 | Backlog | Reconciled current code completion with historical UI-pass records | `docs/13_PRODUCT_AND_OPERATIONS_TODO.md`, `docs/20_PRODUCT_UI_WORKFLOW_PASS_PLAN.md` |
 
 Verification: both TypeScript checks, canonical lint/secret audit, Convex code generation, all 242 Vitest files / 1,463 tests, the canonical production build, and the production dependency audit passed (no known vulnerabilities). Six targeted browser journeys passed across the initial run and selector-corrected rerun, including dated cancellation, delivery-date updates and individual assignment. Visual-baseline verification is recorded below. Stale ignored Next route-type caches referencing the deleted customer-signup layout were moved outside the repo; no source route was restored.
@@ -6323,15 +6202,6 @@ Decisions and limits:
 - Review covered dispatcher/authentication/permission boundaries and sampled source paths for collections/refunds/shifts, inventory/purchasing/payables, accounting/reversals, memberships/check-in/PT/classes, CRM/offers, checklists, reports/exports/import recovery, media, platform provisioning, subscription reconciliation, and cron workers. Existing recent financial, cancellation, weekday, PT-total, and import fixes were preserved. This is source-level coverage, not exhaustive verification of every operation. No Next API route handler was found; the Convex Resend endpoint retains Svix verification and internal webhook recording.
 - Limits: full historical scans in other workers and the legacy customer-identity backfill remain outside this bounded fix set. In particular, profile-only/unresolvable rows can keep that backfill's missing-user prefix occupied. No historical tenant data was inspected or repaired. Entitlement mapping, inbound messaging and commercial-policy decisions remain unchanged. There are no required frontend/mock/shared-file changes.
 - Release requirements: see the new entry in `docs/12_SYSTEM_MAPS_AND_RELEASE_RUNBOOK.md`. Git publication is not a Convex release. The additive optional `renewalDeliveries.leaseToken` requires schema/functions to deploy together; no new index, generated API artifact, migration or backfill is required. Begin review with this entry, `messagingWorker.ts`, its tests, and the runbook.
-
-## Landing editorial and motion polish — 8 September 2026 (`main`)
-
-- **Less page, one story.** The landing now runs hero → the stack → a day on RIVET → accountability → built for here → members → pricing → next step. The vocabulary marquee, the "Live / One / Audited / Scoped" strip, the Modules accordion (which repeated the stack's six plates), the accountability chain graphic and the standalone network section were cut; live gyms appear inside the members section only when there are any. Copy was rewritten in plain desk language, the day lost its module tags and its weakest moment, and the header link now reads "Apply for access" and goes to `/signup`, because no walkthrough booking exists. Retired anchors `#modules` and `#network` are redirected by `resolveLandingHash` in `cinematic-header.tsx`.
-- **The pin machine moves like a pin.** `stackPoseAt` in `landing-story.tsx` is a pure function of scroll progress: withdraw until the rod clears the widest plate, travel down that clear lane, insert, with time spread by distance so the three legs join without a jump. The description and the plate switch at the moment the rod tip meets the plate edge, in both directions. The lagging animation loop is gone (a 140 ms compositor transition rounds off wheel steps), only one description is on screen at a time, a reload mid-section lands on the exact pose without replaying, and `(prefers-reduced-motion: reduce), (max-height: 600px)` releases the stage into an in-flow list in both the stylesheet and the component.
-- **The machine is drawn as the mark.** The rig is one SVG in the glyph's proportions — upright, crossbar and return stub, a narrow group of plates over a wide group, every plate a solid slab with a lower face and a pin hole — and the pin's rod visibly disappears into the hole, which shows its red end only while the pin is home. Geometry is fixed viewBox units, so the pose function, the drawing and `landing-story.test.ts` share the same numbers and nothing is measured at runtime.
-- **The hero shows the product, not a sketch of it.** `product-screens.tsx` mirrors the owner dashboard (sidebar sections from `nav-config`, topbar, greeting, the six-cell KPI strip, the Today queue and Needs attention) and the member home with its Entry QR dialog open, using the real components' classes; `scaled-screen.tsx` renders each at native size (1440 × 900 and 390 × 787) and scales it into the device frame. The members section now shows the Entry QR dialog itself at reading size. Figures are demonstration values from the preview tenant, controls are drawn rather than wired, and the QR encodes a fixed sample string, never a signed pass.
-- **Phone menu, header and fit.** Menu type is sized to the longest label, so the plate no longer scrolls sideways at 320–390px (its scrollWidth now equals its clientWidth). The top bar is a persistent translucent paper surface with a dark wordmark that turns ink only while the menu is open, with a safe-area allowance, `scroll-padding-top` for anchors in `globals.css`, and the reading hairline on its bottom edge. Deep links are re-aimed once fonts settle; menu navigation cancels stale timers, leaves modified clicks to the browser, restores the body's own overflow and returns focus; header links are inert while the menu is open. The tablet day clock no longer clips, the Arabic headline has room for its diacritics, the accountability title keeps two lines, and the footer uses two columns on tablets.
-- **Verification.** Zero-warning lint with the secret audit, the web typecheck, Vitest for the landing plus the new `landing-story.test.ts` pose and anchor tests (24 tests across the touched suites), the landing pricing Playwright journey, and a headless Chromium pass at 320, 360, 390, 768 and 1440px plus 844×390 and 1440×700: menu overflow measurements, stack fit, deep links, reduced motion, the keyboard trap, rapid toggling, scrim dismissal, a touch tap on a pricing CTA, a mid-stack reload and a reverse day scroll, all without page errors. WebKit is not installed on this machine, so Safari behaviour was not checked.
 
 ## Access safety, reliability, performance, accessibility and integration review — 7 September 2026 (working-tree update)
 

@@ -4,7 +4,6 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useSyncExternalStore, type ComponentProps } from "react";
 import { cn } from "@/lib/utils/cn";
-import { decideHostRouting } from "@/lib/routing/host-routing";
 import { ART_VIEWBOX, IDLE_SHEET, OPENING_DRAWING, sheetRoute, sheetStore, sheetTarget, type SheetDock } from "./sheet-store";
 import styles from "./page-sheet.module.css";
 
@@ -153,17 +152,6 @@ export function startSheet(href: string): boolean {
   return true;
 }
 
-/** An arrival never pushes history: the document or Back/Forward already did. */
-function arrive(pathname: string) {
-  const route = sheetRoute(pathname);
-  if (!route || reducedMotion()) return;
-  if (pathname === "/" && decideHostRouting(window.location.hostname, pathname).kind === "rewrite") return;
-  void loadDrawing();
-  document.documentElement.setAttribute("data-page-covered", "");
-  if (route.dock) document.documentElement.setAttribute("data-sheet-docking", "");
-  sheetStore.set({ phase: "hold", target: pathname, from: "", dock: route.dock ?? null, landing: false, startedAt: performance.now() });
-}
-
 /**
  * A link that goes by sheet when it can and is an ordinary `Link` otherwise.
  * Its own `onClick` runs first and may cancel the navigation; new-tab and
@@ -200,7 +188,6 @@ export function PageSheet() {
   const sheet = useSyncExternalStore(sheetStore.subscribe, sheetStore.get, () => IDLE_SHEET);
   const router = useRouter();
   const pathname = usePathname();
-  const previousPath = useRef(pathname);
   const drawingRef = useRef<HTMLDivElement>(null);
   // Landing needs both: the drawing over the panel, and back on the machine if a long wait moved it on.
   const landed = useRef({ placed: false, rested: false });
@@ -219,34 +206,12 @@ export function PageSheet() {
 
   useEffect(() => sheetStore.addPlayer(), []);
 
-  // A plain Next link or browser Back to the landing also gets an arrival,
-  // without requiring every caller to use SheetLink. An existing in-app sheet
-  // already owns the arrival and is kept. A full document lifts its own
-  // pre-paint cover once painted (`sheet-entry`), without waiting for this.
-  useLayoutEffect(() => {
-    const returningHome = pathname === "/" && previousPath.current !== pathname;
-    previousPath.current = pathname;
-    if (returningHome && sheetStore.get().phase === "idle") arrive(pathname);
-  }, [pathname]);
-
-  // Back/forward supersedes an in-flight sheet, including its delayed push.
-  // A page brought back from the back-forward cache must also clear the cover.
+  // Browser history cancels a departure. The homepage has its own entrance.
   useEffect(() => {
     const restored = (event: PageTransitionEvent) => {
-      if (event.persisted) {
-        settle();
-        if (window.location.pathname === "/") arrive("/");
-      }
+      if (event.persisted) settle();
     };
-    const historyChanged = () => {
-      const current = sheetStore.get();
-      const home = window.location.pathname === "/";
-      // pageshow precedes popstate on a cached document; keep its fresh arrival.
-      if (home && current.phase !== "idle" && current.target === "/" && current.from === "") return;
-      settle();
-      // Moving between anchors on the landing is scrolling, not a page arrival.
-      if (home && previousPath.current !== "/") arrive("/");
-    };
+    const historyChanged = () => settle();
     window.addEventListener("pageshow", restored);
     window.addEventListener("popstate", historyChanged);
     return () => {

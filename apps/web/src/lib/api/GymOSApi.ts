@@ -1130,7 +1130,18 @@ export type DeskWrite = "payment" | "sale" | "renewal";
 export type DeskLookup = { kind: DeskWrite; memberId: string; idempotencyKey: string };
 export type DeskOutcome = { receiptId?: string; membershipId?: string };
 
+export interface DemoRequest {
+  name: string;
+  gym: string;
+  email: string;
+  interest: "all" | "sales" | "payments" | "desk" | "renewals";
+  language: "en" | "ar";
+}
+export type DemoEnquiry = DemoRequest & { submittedAt: string };
+
 export interface GymOSApi {
+  requestDemo(input: DemoRequest & { website: string }): Promise<"received" | "preview">;
+  listDemoRequests(): Promise<DemoEnquiry[]>;
   // Session
   getSession(): Promise<Session>;
   selectOrganization(organizationId: UUID): Promise<Session>;

@@ -200,6 +200,7 @@ export const communicationCompletion: typeof EnCommunicationCompletion = {
     aiRunCounts: "تم إنشاؤها: {created} · مفتوحة مسبقًا: {linked} · تم تخطّيها: {skipped}",
     aiProposalWaiting: "تغيير مُعدّ بانتظار الاعتماد",
     aiProposalFor: "أعدّه RIVET لـ {name}",
+    "demoAlert": "طلب عرض توضيحي جديد",
     applicationAwaitingReview: "طلب تسجيل نادٍ بانتظار المراجعة",
     paymentToConfirm: "دفعة نادٍ بانتظار التأكيد",
     cancelRequested: "نادٍ طلب إلغاء اشتراكه",
