@@ -187,7 +187,7 @@ describe("CRM lead workflow language and transitions", () => {
 
     await screen.findByRole("heading", { name: "CRM Regression Lead" });
     const user = userEvent.setup();
-    await user.click(screen.getByTestId("sell-membership"));
+    await user.click(await screen.findByTestId("sell-membership"));
     await screen.findByRole("dialog", { name: "Complete membership sale" });
 
     await user.selectOptions(screen.getByRole("combobox", { name: "Gender" }), "female");

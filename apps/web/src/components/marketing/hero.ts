@@ -30,26 +30,30 @@ export function setupHero(site: HTMLElement, signal: AbortSignal, reduced: Media
   );
   let desired = active;
   let delta = 1;
-  let busy = false;
+  let request = 0;
   let motion: Animation | undefined;
 
   async function display() {
-    if (busy || desired === active) return;
-    busy = true;
+    const id = ++request;
+    if (desired === active) return;
     const before = photos[active]!;
     const arriving = photos[desired]!;
     const target = desired;
     const side = delta;
+    // Only the latest selection may change the photo or roll the counter back.
+    // A slow decode must never hold up a newer request.
+    arriving.loading = "eager";
     try {
       await arriving.decode();
-      if (signal.aborted) return;
     } catch {
       // If an image failed to load, preserve the current composition.
-      busy = false;
+      if (signal.aborted || id !== request) return;
       desired = active;
       updateCounter();
       return;
     }
+    if (motion?.playState === "running") await motion.finished.catch(() => {});
+    if (signal.aborted || id !== request) return;
     before.classList.replace("is-active", "is-previous");
     arriving.classList.add("is-active");
     active = target;
@@ -57,7 +61,7 @@ export function setupHero(site: HTMLElement, signal: AbortSignal, reduced: Media
     if (!reduced.matches) {
       // Reuse the two entrance animations on the line and the eyelet.
       for (const pin of period.getAnimations({ subtree: true })) {
-        pin.effect?.updateTiming({ duration: 380, direction: "alternate-reverse", iterations: 2 });
+        pin.effect?.updateTiming({ duration: 220, direction: "alternate-reverse", iterations: 2 });
         pin.currentTime = 0;
         pin.play();
       }
@@ -66,15 +70,12 @@ export function setupHero(site: HTMLElement, signal: AbortSignal, reduced: Media
           clipPath: shutter(p, side),
           transform: `translateX(${(1 - p) * 6 * side}%) scale(${1 + (1 - p) * 0.12})`,
         })),
-        { duration: 735, easing: "cubic-bezier(.65,0,.14,1)" },
+        { duration: 420, easing: "cubic-bezier(.65,0,.14,1)" },
       );
-      if (desired !== active) motion.playbackRate = 2.4;
       await motion.finished.catch(() => {});
     }
     if (signal.aborted) return;
     before.classList.remove("is-previous");
-    busy = false;
-    if (desired !== active) void display();
   }
 
   function updateCounter() {
@@ -91,7 +92,13 @@ export function setupHero(site: HTMLElement, signal: AbortSignal, reduced: Media
   }
 
   buttons.querySelectorAll<HTMLButtonElement>("button").forEach((btn) => {
-    btn.addEventListener("click", () => change(Number(btn.dataset.delta)), { signal });
+    const amount = Number(btn.dataset.delta);
+    const prepare = () => {
+      photos[(desired + amount + photos.length) % photos.length]!.loading = "eager";
+    };
+    btn.addEventListener("pointerenter", prepare, { signal });
+    btn.addEventListener("focus", prepare, { signal });
+    btn.addEventListener("click", () => change(amount), { signal });
   });
   buttons.addEventListener(
     "keydown",
@@ -133,6 +140,8 @@ export function setupHero(site: HTMLElement, signal: AbortSignal, reduced: Media
   reduced.addEventListener("change", () => motion?.finish(), { signal });
   signal.addEventListener("abort", () => {
     motion?.cancel();
+    desired = active;
+    updateCounter();
     photos.forEach((p) => p.classList.remove("is-previous"));
   });
 }

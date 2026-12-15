@@ -54,7 +54,7 @@
     overflow: auto;
     width: 100%;
     clip-path: inset(0 0 0 100%);
-    transition: clip-path 485ms 100ms var(--travel);
+    transition: clip-path 320ms 40ms var(--travel);
   }
   &[dir="rtl"] .menu-scene {
     clip-path: inset(0 100% 0 0);
@@ -81,7 +81,7 @@
   }
   .open .menu-photo img {
     transform: scale(1.001);
-    transition: transform 1150ms var(--ease);
+    transition: transform 650ms var(--ease);
   }
   .menu-photo::after {
     content: "";
@@ -143,15 +143,15 @@
     transform: translateY(-105%);
     opacity: 0;
     transition:
-      transform 300ms calc((3 - var(--row)) * 25ms) var(--ease),
+      transform 210ms calc((3 - var(--row)) * 16ms) var(--ease),
       opacity var(--quick);
   }
   .open .menu-entry {
     transform: translateY(0);
     opacity: 1;
     transition:
-      transform 505ms calc(175ms + var(--row) * 47ms) var(--ease),
-      opacity 380ms calc(175ms + var(--row) * 47ms);
+      transform 335ms calc(90ms + var(--row) * 25ms) var(--ease),
+      opacity 250ms calc(90ms + var(--row) * 25ms);
   }
   .menu-entry .diagonal {
     width: 0.8em;
@@ -187,7 +187,7 @@
   }
   .open .menu-bottom {
     opacity: 1;
-    transition: opacity var(--move) 350ms;
+    transition: opacity var(--move) 175ms;
   }
   .menu-bottom a {
     color: var(--paper);
@@ -208,14 +208,14 @@
     overflow: auto;
     overscroll-behavior: contain;
     transform: translateX(calc(100% * var(--side)));
-    transition: transform 450ms var(--travel);
+    transition: transform 310ms var(--travel);
     padding-inline: var(--pad);
     display: flex;
     flex-direction: column;
   }
   .open .enquiry-panel {
     transform: translateX(0);
-    transition: transform 555ms var(--travel);
+    transition: transform 375ms var(--travel);
   }
   .panel-top {
     flex-shrink: 0;
@@ -243,8 +243,8 @@
   .open .request {
     opacity: 1;
     transform: none;
-    transition-delay: 165ms;
-    transition-duration: 450ms;
+    transition-delay: 85ms;
+    transition-duration: 310ms;
   }
   .request h2 {
     font-size: clamp(2rem, 3.58vw, 3.3rem);

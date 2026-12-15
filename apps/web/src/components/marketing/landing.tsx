@@ -1,11 +1,12 @@
 "use client";
 /* eslint-disable @next/next/no-img-element -- These are the final local, responsive artwork files. */
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { toast } from "sonner";
 import { publicDestinationCopy } from "@/components/public/public-plan-copy";
 import { SheetLink } from "@/components/motion/page-sheet";
 import { SignedInGuard } from "@/components/public/signed-in-guard";
 import { BetaBadge, BetaNotice } from "@/components/shared/beta-badge";
+import { LandingViewer, useLandingViewer } from "./landing-viewer";
 import { usePublicViewer } from "@/lib/auth/public-viewer";
 import { useLocale } from "@/lib/i18n/provider";
 import { LEGAL_LINKS, RIVET_CONTACT } from "@/lib/rivet-contact";
@@ -58,7 +59,7 @@ function Language() {
 
 function Account() {
   const { t } = useLocale();
-  const viewer = usePublicViewer();
+  const viewer = useLandingViewer();
   const [busy, setBusy] = useState(false);
   if (viewer.status === "loading") return null;
   if (viewer.status === "signed-out")
@@ -90,7 +91,7 @@ function Account() {
 
 function Header() {
   const { t } = useLocale();
-  const viewer = usePublicViewer();
+  const viewer = useLandingViewer();
   return (
     <header className="masthead" data-landing-header>
       <div className="wrap masthead-content">
@@ -122,12 +123,12 @@ function Header() {
 function Menu() {
   const { t } = useLocale();
   const c = useCopy();
-  const viewer = usePublicViewer();
+  const viewer = useLandingViewer();
   return (
     <dialog id="navigation" aria-label={c.nav} className="overlay">
       <div className="menu-scene">
         <div className="menu-photo" aria-hidden="true">
-          <img src="/marketing/images/lift.webp" alt="" width="980" height="1470" fetchPriority="low" />
+          <img src="/marketing/images/lift.webp" alt="" width="980" height="1470" loading="lazy" />
         </div>
         <div className="wrap menu-top">
           <Logo />
@@ -250,8 +251,9 @@ function Closing() {
   );
 }
 
-export function Landing() {
-  const { dir, locale, t } = useLocale();
+// Keep the page tree stable while the session and live experience data settle.
+function LandingFrame({ children }: { children: ReactNode }) {
+  const { dir, locale } = useLocale();
   const site = useRef<HTMLDivElement>(null);
   const viewer = usePublicViewer();
   const signedIn = viewer.status === "signed-in";
@@ -260,6 +262,15 @@ export function Landing() {
   }, [locale, signedIn]);
   return (
     <div ref={site} className="rivet-site" id="top" lang={locale} dir={dir}>
+      <LandingViewer.Provider value={viewer}>{children}</LandingViewer.Provider>
+    </div>
+  );
+}
+
+export function Landing() {
+  const { t } = useLocale();
+  return (
+    <LandingFrame>
       <SignedInGuard />
       <noscript>
         <style>{".rivet-site :is(.menu-trigger,[data-demo],.gallery,.intervals,.tenders){display:none}"}</style>
@@ -290,6 +301,6 @@ export function Landing() {
       </div>
       <Menu />
       <Enquiry />
-    </div>
+    </LandingFrame>
   );
 }

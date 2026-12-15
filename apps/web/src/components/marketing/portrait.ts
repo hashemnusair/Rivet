@@ -1,6 +1,7 @@
 export const portraitSizes = "(max-width: 535px) 84vw, (max-width: 700px) 448px, (max-width: 1850px) 48.5vw, 896px";
-export function photoSources(name: string, width = 1254) {
-  return `/marketing/images/small/${name}.webp 768w, /marketing/images/${name}.webp ${width}w`;
+export const receptionSizes = "(max-width: 700px) 88vw, (max-width: 1850px) 38vw, 706px";
+export function photoSources(name: string, width = 1254, format: "webp" | "avif" = "webp") {
+  return `/marketing/images/small/${name}.${format} 768w, /marketing/images/${name}.${format} ${width}w`;
 }
 
 // All shutters and the SVG crop use the same 1000-unit plate stack.

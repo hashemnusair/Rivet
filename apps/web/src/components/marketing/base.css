@@ -61,8 +61,8 @@ html:has(.rivet-site dialog[open]) {
     --head: clamp(5.25rem, 7.5vw, 8rem);
     --quick: 190ms;
     --move: 340ms;
-    --panel: 660ms;
-    --scene: 940ms;
+    --panel: 420ms;
+    --scene: 640ms;
     --ease: cubic-bezier(0.22, 0.68, 0.18, 1);
     --travel: cubic-bezier(0.76, 0, 0.16, 1);
     --layer-content: 1;

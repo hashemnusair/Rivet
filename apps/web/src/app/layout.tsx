@@ -11,6 +11,7 @@ import { ExperienceProvider } from "@/lib/providers/experience-provider";
 import { DEMO_AUTH_BYPASS } from "@/lib/auth/demo-auth";
 import { clerkFrontendApiOrigin, prePaintSignedInGuardScript } from "@/lib/auth/pre-paint-signed-in-guard";
 import { LocaleProvider } from "@/lib/i18n/provider";
+import { EnglishCatalogue } from "@/lib/i18n/english-catalogue-loader";
 import { ArabicCatalogue } from "@/lib/i18n/arabic-catalogue-loader";
 import { dirFor } from "@/lib/i18n/config";
 import { getRequestLocale, getRequestUiPreference } from "@/lib/i18n/server";
@@ -47,7 +48,9 @@ const plexMono = IBM_Plex_Mono({
   display: "swap",
 });
 
+// The public home has its own typefaces. Fetch these page-specific faces only when used.
 const plexArabic = IBM_Plex_Sans_Arabic({
+  preload: false,
   subsets: ["arabic"],
   weight: ["400", "500", "600", "700"],
   variable: "--font-plex-arabic",
@@ -55,12 +58,14 @@ const plexArabic = IBM_Plex_Sans_Arabic({
 });
 
 const archivo = Archivo({
+  preload: false,
   subsets: ["latin"],
   variable: "--font-archivo",
   display: "swap",
 });
 
 const instrumentSans = Instrument_Sans({
+  preload: false,
   subsets: ["latin"],
   variable: "--font-instrument-sans",
   display: "swap",
@@ -131,6 +136,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         <script dangerouslySetInnerHTML={{ __html: SIGNING_IN_PRE_PAINT }} />
         {/* Arabic readers get the Arabic catalogue with the page; English readers never download it. */}
         {locale === "ar" ? <ArabicCatalogue /> : null}
+        <EnglishCatalogue>
         <LocaleProvider initialLocale={locale} initialOwner={preference.owner} initialPending={preference.pending}>
         <ClerkProvider allowedRedirectOrigins={RIVET_ORIGINS} signInUrl="/login" signUpUrl="/login/member/create" signInFallbackRedirectUrl="/login" signUpFallbackRedirectUrl="/login">
           <HostRouteGuard />
@@ -156,6 +162,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             from the sign-in page to the page that account lands on. */}
         <SigningInCover />
         </LocaleProvider>
+        </EnglishCatalogue>
       </body>
     </html>
   );

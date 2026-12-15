@@ -1,12 +1,9 @@
-/* eslint-disable @next/next/no-img-element -- Art-directed, pre-sized WebP sources share exact SVG and stack geometry. */
-import type { CSSProperties } from "react";
-import { pieces, viewSize } from "./artwork";
-import { portraitOutline, portraitSizes, photoSources } from "./portrait";
+import { portraitOutline, portraitSizes, photoSources, receptionSizes } from "./portrait";
 import { useLocale } from "@/lib/i18n/provider";
 import { arabicMessages } from "@/lib/i18n/core";
 import { landing } from "@/lib/i18n/messages/en/landing";
 import { publicDestinationCopy } from "@/components/public/public-plan-copy";
-import { usePublicViewer } from "@/lib/auth/public-viewer";
+import { useLandingViewer } from "./landing-viewer";
 import Link from "next/link";
 
 export function useCopy() {
@@ -43,7 +40,7 @@ export function Icon({ name, className = "" }: { name: keyof typeof paths; class
 }
 export function DemoAction({ compact = false }: { compact?: boolean }) {
   const { t } = useLocale();
-  const viewer = usePublicViewer();
+  const viewer = useLandingViewer();
   const cls = compact ? "demo-link" : "action primary";
   if (viewer.status === "signed-in")
     return (
@@ -100,19 +97,22 @@ export function Hero() {
             </svg>
             <div className="photo-frame">
               {photos.map((photo, i) => (
-                <img
-                  key={photo}
-                  className={i ? "photo" : "photo is-active"}
-                  src={"/marketing/images/" + photo + ".webp"}
-                  srcSet={photoSources(photo)}
-                  sizes={portraitSizes}
-                  width="1254"
-                  height="1254"
-                  alt=""
-                  data-alt={Object.values(t.photoAlts)[i]}
-                  fetchPriority={i === 0 ? "high" : "low"}
-                  draggable="false"
-                />
+                <picture key={photo}>
+                  <source type="image/avif" srcSet={photoSources(photo, 1254, "avif")} sizes={portraitSizes} />
+                  <img
+                    className={i ? "photo" : "photo is-active"}
+                    src={"/marketing/images/" + photo + ".webp"}
+                    srcSet={photoSources(photo)}
+                    sizes={portraitSizes}
+                    width="1254"
+                    height="1254"
+                    alt=""
+                    data-alt={Object.values(t.photoAlts)[i]}
+                    loading={i ? "lazy" : "eager"}
+                    fetchPriority={i ? "auto" : "high"}
+                    draggable="false"
+                  />
+                </picture>
               ))}
             </div>
             <div className="art-pin"></div>
@@ -144,7 +144,6 @@ export function Hero() {
     </section>
   );
 }
-const pct = (value: number) => (value / viewSize) * 100 + "%";
 export function Journey() {
   const t = useCopy();
   return (
@@ -158,30 +157,6 @@ export function Journey() {
             {t.journeySkip}
           </a>
           <div className="story-layout wrap">
-            <div className="mechanism" aria-hidden="true">
-              {pieces.map(({ name, x, y, width, height }, i) => (
-                <div
-                  key={name}
-                  className={"layer " + (name === "pin" ? "pin" : i ? "plate" : "plate lifted")}
-                  style={{ zIndex: name === "pin" ? 5 : 4 - i }}
-                >
-                  <img
-                    src={"/marketing/images/stack/" + name + ".webp"}
-                    loading="lazy"
-                    alt=""
-                    width={width}
-                    height={height}
-                    draggable="false"
-                    style={{ left: pct(x), top: pct(y), width: pct(width) }}
-                  />
-                  {name === "pin" ? (
-                    <span className="handle"></span>
-                  ) : (
-                    <span className="plate-face" style={{ "--slot": i } as CSSProperties}></span>
-                  )}
-                </div>
-              ))}
-            </div>
             <div className="stage-copy">
               {Object.values(t.stages).map(({ name, title, body }, i) => (
                 <article key={i} className="stage" data-stage={i} id={"stage-" + i}>
@@ -247,7 +222,8 @@ export function Operations() {
           ))}
         </div>
       </div>
-      <figure className="reception">
+      <picture className="reception">
+        <source type="image/avif" srcSet={photoSources("reception", 1122, "avif")} sizes={receptionSizes} />
         <img
           src="/marketing/images/reception.webp"
           width="1122"
@@ -255,9 +231,9 @@ export function Operations() {
           loading="lazy"
           alt=""
           srcSet={photoSources("reception", 1122)}
-          sizes="(max-width: 700px) 88vw, (max-width: 1850px) 38vw, 706px"
+          sizes={receptionSizes}
         />
-      </figure>
+      </picture>
     </section>
   );
 }

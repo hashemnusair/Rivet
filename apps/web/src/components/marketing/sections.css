@@ -505,27 +505,6 @@
     display: flex;
     flex-direction: column;
     padding: var(--plan-gutter);
-    padding-inline-end: 41%;
-    min-height: 46cqi;
-  }
-  .rate-art {
-    position: absolute;
-    z-index: -1;
-    width: 42%;
-    inset-inline-end: 0;
-    top: 50%;
-    transform: translateY(-50%) scaleX(var(--side));
-    pointer-events: none;
-  }
-  .rate-art img {
-    width: 100%;
-    transition: transform var(--panel) var(--ease);
-    filter: drop-shadow(0 1.2rem 1rem #0002);
-  }
-  @media (hover: hover) {
-    .rate:hover .rate-art img {
-      transform: translateX(-2%) rotate(-7deg);
-    }
   }
   .rate h3 {
     font-size: clamp(2.5rem, 10cqi, 5.6rem);
@@ -538,7 +517,7 @@
     color: var(--plan-muted);
     margin: 1em 0 auto;
     padding-bottom: 1.55em;
-    max-width: 32ch;
+    max-width: 45ch;
     text-wrap: pretty;
   }
   .cost {
@@ -645,33 +624,9 @@
     gap: 1.25rem;
     border-top: 1px solid var(--rule);
   }
-  @container (max-width: 27rem) {
-    .rate-copy {
-      padding-inline-end: var(--plan-gutter);
-    }
-    .rate-art {
-      width: 36%;
-      top: 4cqi;
-      inset-inline-end: 2%;
-      transform: scaleX(var(--side));
-    }
-    .rate h3,
-    .plan-use {
-      max-width: 63%;
-    }
-  }
   @container (max-width:19rem) {
-    .rate-art {
-      width: 26%;
-      top: 4cqi;
-      inset-inline-end: 4%;
-    }
-    .plan-use {
-      max-width: none;
-    }
     .rate h3 {
       font-size: 2rem;
-      min-height: 20cqi;
     }
     .rate .cost {
       font-size: 1.38rem;

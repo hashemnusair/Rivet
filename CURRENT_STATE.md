@@ -1,5 +1,59 @@
 # GymOS / RIVET current implementation state
 
+## Landing JavaScript · 15 December 2026 · main release candidate
+
+The browser loads public English on the two home routes. On other routes
+Next preloads the complete English catalogue. Client navigation waits for
+that catalogue before rendering the destination. The server and Convex
+retain all messages. No language copy or authentication rules changed.
+Start with `apps/web/src/lib/i18n/english-catalogue.browser.ts`,
+`english-catalogue-loader.tsx` and the [local measurements](docs/ui-evidence/landing-performance/README.md).
+Keep new home and shared layout strings in the initial set. Check the
+browser console for missing keys when changing those components.
+
+The split saved about 107 kB per cold visit. The two sets of five-run
+medians put journey readiness at 1.29–1.33 s desktop and 1.36–1.39 s
+mobile. Blocking was higher, so no CPU improvement is claimed. The local
+mock production build passed the server bundle check, 56 browser cases,
+24 script checks, both type checks, lint and the language lock. Vitest had
+2,946 passes, three skips and one CRM timing failure. The test now awaits
+the permission-dependent sale button. All 28 targeted tests passed on
+rerun, including the synthetic branch-day matrix. The full suite has not
+been rerun after the test-only fix.
+
+The currently deployed website passed production health and all nine
+public document checks plus Arabic home and privacy. These read-only
+checks do not cover this local candidate. Before live gym operations,
+follow the [first shift checklist](docs/12_SYSTEM_MAPS_AND_RELEASE_RUNBOOK.md#before-the-first-live-shift),
+including the supervised two-device day, inbox checks, reconciliation,
+a restore rehearsal and support cover. Keep AI assistance disabled.
+
+## Landing performance · 15 December 2026 · local preview
+
+The landing page serves responsive AVIF with WebP fallbacks, defers hidden
+images, shares account state and ignores stale gallery decodes. The journey
+uses transform and opacity and only listens for wheel input nearby. The
+root layout keeps Manrope preloaded and lets the browser request the other
+font families on use. This preload change applies across routes.
+
+See [the performance report](docs/ui-evidence/landing-performance/README.md)
+and `apps/web/scripts/benchmark-landing.mjs` for reproduction and raw data.
+Median LCP fell from 696 to 320 ms on desktop and 1,392 to 612 ms on
+mobile in the local mock production build. These are lab measurements.
+No production deployment or backend changes.
+
+## Landing journey · 15 December 2026 · local preview
+
+The journey now centers one stage at a time. The machine and the pricing
+plate illustrations are removed. In the pinned section, each wheel or
+trackpad gesture and each vertical swipe advances one stage. The next
+outward gesture at either end resumes page scrolling. The wheel handler
+in `journey-wheel.ts` separates momentum from repeated wheel ticks and
+sustained scrolling so users need not pause between steps. The four buttons
+and keyboard controls remain available, including when reduced motion
+or limited space disables pinning. See `apps/web/src/components/marketing/journey.ts`
+and `apps/web/e2e/landing.spec.ts`. No changes to login, plan data or production.
+
 ## Public website · 14 December 2026 · Production
 
 Commit `52f643e9` replaced the October homepage. The guarded Convex deploy
@@ -57,6 +111,51 @@ stack, form validation, direct pricing links and language switch. Firefox
 reported script policy and cookie warnings on both the homepage and privacy
 page in the local preview. Hosted authentication, production writes and
 external communications were not exercised.
+
+## Pilot correctness released to Production (14 December 2026)
+
+Elias asked to check for conflicts and merge Hashem's
+`codex/pilot-correctness` (PR #35, the three pilot passes below). It was
+one commit on top of `a4325339`, so it fast-forwarded with no conflicts.
+The first PR CI run failed in two places, and both were fixed on the branch
+before merging:
+
+- **Screenshot `pass-6-roles-390-linux.png`.** This was an intended
+  change: the new "Reception responsibilities" card sits above Access by
+  role. The reference was replaced with the CI artifact (`8d107564`).
+- **`pnpm audit --prod`.** It reported two new high advisories that were
+  unrelated to the pilot work, so `main` would have failed too:
+  GHSA-qw8j-4xj7-6f28 (`convex` <1.48.0) and GHSA-37g9-w4hg-h9qr (`ws`
+  <8.23.0, pinned by convex). Fixed by moving to `convex` 1.48.0, the
+  smallest fixed release, about two months old, and overriding `ws` to
+  `^8.23.0` (8.23.2 resolved) (`de266c40`). Convex 1.48 now redacts the
+  verbose `startPush` log upstream (`startPushResponseForLogging`), so
+  `patches/convex@1.48.0.patch` only keeps `convex env get` and
+  `convex env list` from printing values. `scripts/audit-secret-output.mjs`
+  checks the upstream redaction instead of the old patch text. Codegen
+  adds the typed `env` export that 1.48 generates. The runbook's
+  secret-safe Convex section in `docs/12` is updated.
+
+**Checks.** Locally: typecheck, Convex typecheck, lint with the
+secret-output audit, `pnpm audit --prod` (clean), and 2,961 tests in 448
+files passed (3 skipped). PR CI passed 11 of 11 on `de266c40`.
+
+**Release.** Convex Production (`descriptive-meerkat-589`) was deployed
+first with `pnpm convex:deploy -- --yes`: no indexes deleted, and
+`domainRecords.by_org_type_member_occurred` was added. Then `main` was
+fast-forwarded to `de266c40` and pushed, which closed PR #35 as merged.
+Vercel Production succeeded and `pnpm --filter web check:live` passed for 9
+of 9 pages. On `main` CI, two jobs first failed in `pnpm install`, because
+the marketing font download timed out on the runner. They passed when
+re-run.
+
+**Still open, per Hashem's handoff below.** The branch's
+`vercel.json` deployment switch only turns deployments off for
+`codex/pilot-correctness`, so `main` deploys as before. The three new
+gym-rule switches start off until an owner turns them on. AI assistance
+stays off for a pilot until AI-5.6, AI-6.5, AI-6.6 and AI-7.7 have live
+evidence. The supervised operating day on two devices has not happened. Nothing was clicked through on Production with a real
+sign-in.
 
 ## Pilot handoff for Elias · 14 December 2026
 

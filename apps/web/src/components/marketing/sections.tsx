@@ -6,7 +6,7 @@ import { QRCodeSVG } from "qrcode.react";
 import { SheetLink } from "@/components/motion/page-sheet";
 import { formatPublicJod, publicPlanDetails, publicDestinationCopy } from "@/components/public/public-plan-copy";
 import { useOfferCopy } from "@/components/public/website-offer";
-import { usePublicViewer } from "@/lib/auth/public-viewer";
+import { useLandingViewer } from "./landing-viewer";
 import { useExperience, useMarketplaceGyms } from "@/lib/providers/experience-provider";
 import { useFormat } from "@/lib/i18n/format";
 import { useLocale } from "@/lib/i18n/provider";
@@ -178,7 +178,7 @@ export function Members() {
   const c = useCopy();
   const { t, locale } = useLocale();
   const f = useFormat();
-  const viewer = usePublicViewer();
+  const viewer = useLandingViewer();
   const { experienceStatus } = useExperience();
   const gyms = useMarketplaceGyms();
   const member = viewer.status !== "signed-in" || viewer.destination.area === "member";
@@ -294,7 +294,7 @@ export function Pricing() {
   const c = useCopy();
   const { t, locale, isolateLtr } = useLocale();
   const f = useFormat();
-  const viewer = usePublicViewer();
+  const viewer = useLandingViewer();
   const { saasPlans, experienceStatus, retryExperience } = useExperience();
   const plans = resolvePublicPricingPlans(saasPlans);
   const [interval, setIntervalChoice] = useState<BillingInterval>("monthly");
@@ -360,15 +360,6 @@ export function Pricing() {
             return (
               <article className="rate" key={plan.name} data-plan={plan.name}>
                 <div className="rate-intro">
-                  <div className="rate-art" aria-hidden="true">
-                    <Image
-                      unoptimized
-                      width={920}
-                      height={920}
-                      src={plan.name === "Pro" ? "/marketing/images/pro.webp" : "/marketing/images/basic.webp"}
-                      alt=""
-                    />
-                  </div>
                   <div className="rate-copy">
                     <h3>
                       <bdi dir="ltr">{plan.name}</bdi>

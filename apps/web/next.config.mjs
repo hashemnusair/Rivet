@@ -53,11 +53,16 @@ const nextConfig = {
         join(__dirname, "src/lib/mock/MockGymOSApi.unavailable.ts"),
       ));
     }
+    // The browser starts with public English and loads workspace copy outside the home routes.
     // Browser bundles (dev and production) leave Arabic out of the startup
     // code. Arabic readers get it from the root layout's <ArabicCatalogue />,
     // and the language switch loads it on demand (src/lib/i18n/core.ts).
     // Server, Convex and Vitest keep both catalogues for emails and PDFs.
     if (!isServer) {
+      config.plugins.push(new webpack.NormalModuleReplacementPlugin(
+        /[\\/]src[\\/]lib[\\/]i18n[\\/]english-catalogue\.ts$/,
+        join(__dirname, "src/lib/i18n/english-catalogue.browser.ts"),
+      ));
       config.plugins.push(new webpack.NormalModuleReplacementPlugin(
         /[\\/]src[\\/]lib[\\/]i18n[\\/]arabic-catalogue\.ts$/,
         join(__dirname, "src/lib/i18n/arabic-catalogue.browser.ts"),

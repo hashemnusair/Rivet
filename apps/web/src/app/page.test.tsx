@@ -5,6 +5,8 @@ import type { ReactNode } from "react";
 import type { PlatformSaasPlan, WebsiteOffer } from "@/lib/api/GymOSApi";
 import { LocaleProvider, useLocale } from "@/lib/i18n/provider";
 import { Landing as LandingPage } from "@/components/marketing/landing";
+// Exercise the same initial English namespaces as the browser, before navigation.
+vi.mock("@/lib/i18n/english-catalogue", () => import("@/lib/i18n/english-catalogue.browser"));
 vi.mock("@/components/marketing/site", () => ({ startMotion: vi.fn() }));
 
 const state = vi.hoisted(() => ({

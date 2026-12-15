@@ -1,6 +1,7 @@
 import type { Locale } from "./locale";
 import { translate, type MessagePath, type MessageTree, type MessageVars } from "./dictionary";
-import { en, type Messages } from "./messages/en";
+import type { Messages } from "./messages/en";
+import { english } from "./english-catalogue";
 import { bundledArabic } from "./arabic-catalogue";
 
 export type TKey = MessagePath<Messages>;
@@ -8,7 +9,8 @@ export type TFunction = (key: TKey, vars?: MessageVars) => string;
 export interface MessageDescriptor { key: TKey; params?: MessageVars }
 
 /**
- * English is always here. Server code, Convex and tests get Arabic with it
+ * The browser starts with public English and adds the rest before other routes.
+ * Server code, Convex and tests get both complete catalogues
  * (`arabic-catalogue.ts`). Browser bundles get an empty stand-in instead
  * (`next.config.mjs`), so English readers never download the Arabic
  * catalogue. For Arabic readers the root layout preloads it with the page
@@ -16,7 +18,7 @@ export interface MessageDescriptor { key: TKey; params?: MessageVars }
  * hydrating; everything else waits for `loadCatalogue`. A missing catalogue
  * is an error, never a quiet switch to English.
  */
-const CATALOGUES: Partial<Record<Locale, MessageTree>> = { en: en as unknown as MessageTree };
+const CATALOGUES: Partial<Record<Locale, MessageTree>> = { en: english as unknown as MessageTree };
 if (bundledArabic) CATALOGUES.ar = bundledArabic;
 
 export function hasCatalogue(locale: Locale): boolean {

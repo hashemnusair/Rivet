@@ -2,6 +2,9 @@
 node_modules/
 .pnpm-store/
 
+# Legacy local font left by the old installer. Fontshare prohibits redistribution.
+apps/web/src/components/marketing/fonts/Satoshi-Variable.woff2
+
 # Next.js build output
 .next/
 # Isolated verification output (custom Next distDir).
