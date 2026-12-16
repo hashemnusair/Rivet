@@ -10,8 +10,15 @@ or `?view=landing`), and once started it stays for the visit. The check uses
 the rendered segment, so the app hosts' rewritten `/` always runs with Clerk.
 The inline pre-paint guard still sends signed-in visitors on. Components on
 the home path read Clerk through `src/lib/auth/clerk-hooks.ts`, which answers
-"signed out" under the gate. `experimental.inlineCss` puts the styles in the
-HTML. Next sends the same CSS again in the page payload on a first load.
+"signed out" under the gate.
+
+`experimental.inlineCss` was tried on 16 December 2026 and reverted. It is
+global, so it inlined the whole app stylesheet on every page: the home HTML
+went from 20 KB to 102 KB compressed (217 KB of CSS in the head, then the
+same CSS again in the page payload). It also delayed discovery of the hero
+image and removed CSS caching for daily gym users. The real fix for the
+render-blocking CSS is a smaller stylesheet on the home: about 127 KB raw of
+it is the app-wide Tailwind sheet.
 
 ## Landing demo and footer · 15 December 2026
 
