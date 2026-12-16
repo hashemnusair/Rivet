@@ -1,3 +1,4 @@
+import { BetaBadge } from "@/components/shared/beta-badge";
 import { createTranslator } from "@/lib/i18n/core";
 import type { ReactNode } from "react";
 import { cn } from "@/lib/utils/cn";
@@ -68,9 +69,12 @@ export function DocumentSheet({
       data-testid={testId}
       className={cn("document-sheet mx-auto w-full max-w-[794px] bg-surface text-ink", frame && "border border-line", className)}
     >
-      <header className="flex items-end justify-between gap-6 border-b border-line px-6 pb-4 pt-6 sm:px-14 sm:pt-12">
-        {/* eslint-disable-next-line @next/next/no-img-element -- the brand file as supplied, never redrawn */}
-        <img src="/brand/rivet-lockup.png" alt="RIVET" className="h-auto w-[112px] sm:w-[128px]" />
+      <header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2 border-b border-line px-6 pb-4 pt-6 sm:px-14 sm:pt-12">
+        <span className="inline-flex items-center gap-2">
+          {/* eslint-disable-next-line @next/next/no-img-element -- the brand file as supplied, never redrawn */}
+          <img src="/brand/rivet-lockup.png" alt="RIVET" className="h-auto w-[112px] sm:w-[128px]" />
+          <BetaBadge />
+        </span>
         <span className="font-mono text-[11px] font-medium uppercase tracking-[0.06em] text-ink-3">{label}</span>
       </header>
 

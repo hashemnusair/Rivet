@@ -5,8 +5,6 @@
     min-height: 44px;
   }
   .desktop-login:hover,
-  .contact-row a:hover,
-  .legal :is(a, button):hover,
   .text-link:hover {
     color: var(--signal-text);
   }
@@ -15,18 +13,14 @@
     --nav-size: min(5vw, 7.3dvh, 6rem);
   }
   .menu-extras,
-  .member-actions,
-  .legal,
-  .contact-row {
+  .member-actions {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
     gap: 0.5rem clamp(1rem, 2.1vw, 2.5rem);
   }
   .menu-extras :is(a, button),
-  .text-link,
-  .contact-row a,
-  .legal :is(button, a) {
+  .text-link {
     display: inline-flex;
     align-items: center;
     min-height: 44px;
@@ -247,8 +241,8 @@
   }
   .tally-head img {
     mix-blend-mode: multiply;
-    width: 32%;
-    min-width: min(100%, 6rem);
+    width: clamp(6rem, 9vw, 9rem);
+    min-width: 0;
   }
   .payment-line {
     padding-block-start: 1.5em;
@@ -658,23 +652,7 @@
   .faq .questions p {
     max-width: 36em;
   }
-  .contact-row {
-    border-top: 1px solid var(--rule);
-    padding-block: var(--s3) var(--s1);
-    justify-content: space-between;
-    font-size: var(--small);
-  }
-  .contact-row > div {
-    display: flex;
-    gap: 0.75rem;
-    align-items: center;
-  }
-  .beta-line {
-    padding-bottom: var(--s3);
-    color: var(--subtle);
-    font-size: var(--small);
-  }
-  :is(.owner-notes, .tally, .site-offer, .pricing-notes, .beta-line):lang(ar) :is(p, h3, li, dt),
+  :is(.owner-notes, .tally, .site-offer, .pricing-notes):lang(ar) :is(p, h3, li, dt),
   .rate:lang(ar) :is(p:not(.cost), li) {
     line-height: 1.8;
   }
@@ -710,16 +688,6 @@
     .terms-head {
       grid-template-columns: minmax(0, 1fr);
       gap: var(--s3);
-    }
-    .footer-links {
-      column-gap: 1.25rem;
-    }
-    .legal {
-      gap: 0.25rem 1rem;
-    }
-    .colophon {
-      flex-wrap: wrap;
-      gap: 1rem;
     }
     .menu-bottom {
       padding-block: 1rem;
@@ -778,13 +746,6 @@
     }
   }
   @media (max-width: 820px) {
-    .footer-links {
-      flex-wrap: wrap;
-      row-gap: 0;
-    }
-    .footer-content .back {
-      flex: none;
-    }
     .listings > a {
       grid-template-columns: 1fr 1fr auto;
       gap: 1rem;
@@ -836,30 +797,6 @@
     .directory-code {
       display: none;
     }
-    .contact-row {
-      display: grid;
-      grid-template-columns: auto 1fr;
-      gap: 0.125rem 1rem;
-    }
-    .contact-row > div {
-      grid-column: 1/-1;
-      margin-bottom: 0.8rem;
-    }
-    .contact-row a {
-      justify-self: start;
-    }
-    .colophon .legal {
-      order: -1;
-      flex-basis: 100%;
-      flex-wrap: wrap;
-      gap: 0 1rem;
-    }
-    .colophon {
-      align-items: start;
-    }
-    .footer-links {
-      column-gap: 1rem;
-    }
     .listings > a {
       grid-template-columns: minmax(0, 1fr) auto auto;
       gap: 0.6rem;
@@ -879,14 +816,6 @@
       gap: 0.5rem 1.45rem;
     }
   }
-  @container (max-width:23rem) {
-    .contact-row {
-      display: flex;
-      flex-direction: column;
-      align-items: start;
-    }
-  }
-
   @media (forced-colors: active) {
     .rate,
     .tenders button,

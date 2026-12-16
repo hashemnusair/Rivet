@@ -1,0 +1,185 @@
+.rivet-site {
+  .invitation {
+    position: relative;
+    isolation: isolate;
+    background: var(--ink);
+    color: var(--paper);
+    overflow-wrap: anywhere;
+  }
+  .invite-photo {
+    position: absolute;
+    z-index: -1;
+    inset-block: 0;
+    inset-inline-end: 0;
+    width: 55%;
+    height: 100%;
+    object-fit: cover;
+    object-position: center 29%;
+    transform: scaleX(var(--side));
+    mask-image: linear-gradient(to right, transparent, black 42%);
+  }
+  .invite-content {
+    padding-block: clamp(5rem, 8.5vw, 10rem);
+  }
+  .invite-content h2 {
+    max-width: 54%;
+    font-size: clamp(2.75rem, 5.5vw, 6.75rem);
+    text-wrap: balance;
+  }
+  .invite-content .lead {
+    color: var(--chalk);
+    max-width: min(46%, 27em);
+    margin-block: 1.2em 1.6em;
+    text-wrap: pretty;
+  }
+  .invite-content .action:is(:hover, :focus-visible) {
+    color: var(--ink);
+    background: var(--paper);
+  }
+  .invitation :focus-visible {
+    outline-color: var(--paper);
+  }
+
+  footer {
+    overflow-wrap: anywhere;
+    font-size: clamp(0.9375rem, 1.12vw, 1.125rem);
+    color: var(--subtle);
+  }
+  .footer-content {
+    display: grid;
+    grid-template-columns: 2fr 1fr 1fr 1.15fr;
+    gap: 2.5rem 4%;
+    padding-block: clamp(3rem, 5vw, 6rem);
+  }
+  .footer-brand,
+  .colophon,
+  .copyright,
+  .legal {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 1.5rem;
+  }
+  .footer-brand {
+    color: var(--ink);
+    column-gap: 0.75rem;
+  }
+  .footer-brand .brand {
+    width: clamp(7.5rem, 9vw, 10rem);
+  }
+  .footer-identity p {
+    margin-top: 1rem;
+    line-height: 1.55;
+  }
+  .footer-identity .beta-line {
+    max-width: 34ch;
+    font-size: 0.875rem;
+  }
+  .footer-group {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .footer-group h3 {
+    color: var(--ink);
+    font-weight: 620;
+    margin-block-end: 0.65rem;
+    font-size: 1em;
+  }
+  footer :is(a:not(.brand), button) {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45em;
+    text-align: start;
+    max-width: 100%;
+    min-height: 2.375rem;
+    transition: color var(--quick);
+  }
+  footer :is(a, button):hover {
+    color: var(--signal-text);
+  }
+  footer .icon {
+    width: 1em;
+    height: 1em;
+  }
+  .colophon {
+    justify-content: space-between;
+    border-top: 1px solid var(--rule);
+    padding-block: 1.25rem;
+    font-size: 0.875rem;
+  }
+  .copyright {
+    column-gap: 0.9em;
+  }
+  .back .icon {
+    transform: rotate(180deg);
+  }
+  @container (max-width: 60rem) {
+    .footer-content {
+      grid-template-columns: 1fr 1fr 1.1fr;
+    }
+    .footer-identity {
+      grid-column: 1 / -1;
+    }
+    .footer-identity .beta-line {
+      max-width: none;
+      margin-top: 0.5rem;
+    }
+  }
+  @container (max-width: 43.75rem) {
+    .invite-photo {
+      width: 100%;
+      height: clamp(15rem, 70vw, 24rem);
+      object-position: center 20%;
+      mask-image: linear-gradient(black 30%, transparent);
+    }
+    .invite-content {
+      padding-block: clamp(12rem, 52vw, 18rem) 3.5rem;
+    }
+    .invite-content h2 {
+      max-width: none;
+      font-size: clamp(2.5rem, 10.5vw, 4.5rem);
+    }
+    .invite-content .lead {
+      max-width: 30em;
+    }
+    .footer-content {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 2rem 1rem;
+    }
+    .contact-row {
+      grid-column: 1 / -1;
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      column-gap: 1rem;
+      justify-items: start;
+    }
+    .contact-row h3 {
+      grid-column: 1 / -1;
+    }
+    footer :is(a:not(.brand), button) {
+      min-height: 44px;
+    }
+    .copyright {
+      flex-basis: 100%;
+    }
+    .colophon,
+    .legal {
+      gap: 0 1rem;
+    }
+  }
+  @container (max-width: 19rem) {
+    .footer-content,
+    .contact-row {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  @media (forced-colors: active) {
+    .invite-photo {
+      display: none;
+    }
+    .invite-content {
+      padding-block: 3rem;
+    }
+  }
+}

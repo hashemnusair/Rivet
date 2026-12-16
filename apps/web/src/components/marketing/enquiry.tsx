@@ -1,3 +1,4 @@
+import { BetaBadge } from "@/components/shared/beta-badge";
 import { useRef, useState, type FormEvent } from "react";
 import { getApi } from "@/lib/api/client";
 import type { DemoRequest } from "@/lib/api/GymOSApi";
@@ -78,8 +79,11 @@ export function Enquiry() {
     >
       <div className="enquiry-panel" ref={panel}>
         <div className="panel-top">
-          {/* eslint-disable-next-line @next/next/no-img-element -- Same local brand file as the masthead. */}
-          <img src="/marketing/images/rivet-lockup.png" alt="RIVET" width="684" height="174" />
+          <span className="brand-pair">
+            {/* eslint-disable-next-line @next/next/no-img-element -- Same local brand file as the masthead. */}
+            <img src="/marketing/images/rivet-lockup.png" alt="RIVET" width="684" height="174" />
+            <BetaBadge />
+          </span>
           <button className="dismiss" data-close>
             {c.close}
             <Icon name="close" />

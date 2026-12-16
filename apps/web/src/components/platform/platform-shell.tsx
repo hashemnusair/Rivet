@@ -1,4 +1,5 @@
 "use client";
+import { BetaBadge } from "@/components/shared/beta-badge";
 import { useLocale, useT, type TKey } from "@/lib/i18n/provider";
 
 import { LanguageButton } from "@/components/shared/language-switch";
@@ -191,8 +192,9 @@ function PlatformSidebar({ pathname, onNavigate }: { pathname: string; onNavigat
   return (
     <>
       <div className="px-5 pb-6 pt-5">
-        <IntentPrefetchLink href="/platform" onClick={onNavigate} className="flex items-center gap-3" aria-label={t("platformConsole.navigation.overview")}>
-          <Image src="/brand/rivet-lockup-rev-488.png" width={122} height={31} alt={t("common.brand.name")} />
+        <IntentPrefetchLink href="/platform" onClick={onNavigate} className="flex flex-wrap items-center gap-2" aria-label={t("platformConsole.navigation.overview")}>
+          <Image src="/brand/rivet-lockup-rev-488.png" width={88} height={22} alt={t("common.brand.name")} />
+          <BetaBadge />
           <span className="border-s border-night-line ps-3 text-[12px] font-medium text-night-ink-3">{t("platformConsole.navigation.platformName")}</span>
         </IntentPrefetchLink>
       </div>

@@ -102,10 +102,12 @@
   .menu-top .brand {
     mix-blend-mode: screen;
   }
-  .menu-top .brand,
+  .menu-top .brand-pair,
+  .panel-top .brand-pair {
+    max-width: 60%;
+  }
   .panel-top img {
     min-width: 0;
-    max-width: 38%;
   }
   .menu-top img {
     filter: invert(1) hue-rotate(180deg);

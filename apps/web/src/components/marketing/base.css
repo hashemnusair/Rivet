@@ -361,13 +361,11 @@ html:has(.rivet-site dialog[open]) {
   @media (forced-colors: active) {
     .athlete,
     .brand,
-    .panel-top img,
-    .invite-content > img {
+    .panel-top img {
       mix-blend-mode: normal !important;
     }
     .brand img,
-    .panel-top img,
-    .invite-content > img {
+    .panel-top img {
       filter: var(--logo-filter, none) !important;
     }
     .selector,

@@ -20,13 +20,17 @@ import "./journey.css";
 import "./operations.css";
 import "./overlays.css";
 import "./sections.css";
+import "./closing.css";
 
 function Logo() {
   const c = useCopy();
   return (
-    <a href="#overview" className="brand" aria-label={c.home}>
-      <img src="/marketing/images/rivet-lockup.png" width="684" height="174" alt="RIVET" />
-    </a>
+    <span className="brand-pair">
+      <a href="#overview" className="brand" aria-label={c.home}>
+        <img src="/marketing/images/rivet-lockup.png" width="684" height="174" alt="RIVET" />
+      </a>
+      <BetaBadge />
+    </span>
   );
 }
 function Language() {
@@ -191,60 +195,64 @@ function Closing() {
   return (
     <>
       <section id="demo" tabIndex={-1} className="invitation" aria-labelledby="invitation-title">
+        <img className="invite-photo" src="/marketing/images/lift.webp" alt="" width="980" height="1470" loading="lazy" />
         <div className="wrap invite-content">
-          <img src="/marketing/images/rivet-glyph.png" alt="" width="180" height="283" loading="lazy" />
-          <div className="invite-text">
-            <h2 id="invitation-title" className="display">
-              {c.endTitle}
-            </h2>
-            <p className="lead">{c.endIntro}</p>
-          </div>
+          <h2 id="invitation-title" className="display">{c.endTitle}</h2>
+          <p className="lead">{c.endIntro}</p>
           <DemoAction />
         </div>
       </section>
       <footer className="wrap">
         <div className="footer-content">
-          <Logo />
-          <div className="footer-links">
+          <div className="footer-identity">
+            <div className="footer-brand">
+              <Logo />
+            </div>
+            <p>{t("common.brand.tagline")}</p>
+            <BetaNotice className="beta-line" />
+          </div>
+          <nav className="footer-group" aria-labelledby="footer-overview">
+            <h3 id="footer-overview">{c.navigation.overview}</h3>
             <a href="#journey">{c.navigation.journey}</a>
             <a href="#operations">{c.ops}</a>
-            <a href="#member">{c.navigation.member}</a>
             <a href="#pricing">{c.navigation.pricing}</a>
-          </div>
-          <a className="back" href="#overview">
-            {c.top}
-            <Icon name="down" />
-          </a>
-        </div>
-        <div className="contact-row">
-          <div>
-            <span>{t("publicCompletion.footer.madeIn")}</span> <BetaBadge />
-          </div>
-          <a href={RIVET_CONTACT.phoneHref} dir="ltr">
-            {RIVET_CONTACT.phoneDisplay}
-          </a>
-          <a href={RIVET_CONTACT.emailHref} dir="ltr">
-            {RIVET_CONTACT.email}
-          </a>
-          <a href={RIVET_CONTACT.whatsappHref} rel="noreferrer" target="_blank">
-            {t("publicCompletion.footer.whatsappLink")}
-          </a>
-          <a href={RIVET_CONTACT.instagramHref} rel="noreferrer" target="_blank" dir="ltr">
-            {RIVET_CONTACT.instagramHandle}
-          </a>
-        </div>
-        <BetaNotice className="beta-line" />
-        <div className="colophon">
-          <span dir="ltr">© {new Date().getUTCFullYear()} RIVET</span>
-          <div className="legal">
+            <a href="#faq">{c.faq}</a>
+          </nav>
+          <div className="footer-group">
+            <h3>{t("publicCompletion.footer.account")}</h3>
             <Account />
+            <a href="#member">{c.navigation.member}</a>
+          </div>
+          <div className="footer-group contact-row">
+            <h3>{t("publicCompletion.footer.contact")}</h3>
+            <a href={RIVET_CONTACT.emailHref}><bdi dir="ltr">{RIVET_CONTACT.email}</bdi></a>
+            <a href={RIVET_CONTACT.phoneHref}><bdi dir="ltr">{RIVET_CONTACT.phoneDisplay}</bdi></a>
+            <a href={RIVET_CONTACT.whatsappHref} rel="noreferrer" target="_blank">
+              {t("publicCompletion.footer.whatsappLink")}
+              <Icon name="upRight" className="diagonal" />
+            </a>
+            <a href={RIVET_CONTACT.instagramHref} rel="noreferrer" target="_blank">
+              <bdi dir="ltr">{RIVET_CONTACT.instagramHandle}</bdi>
+              <Icon name="upRight" className="diagonal" />
+            </a>
+          </div>
+        </div>
+        <div className="colophon">
+          <div className="copyright">
+            <span dir="ltr">© {new Date().getUTCFullYear()} RIVET</span>
+            <span>{t("publicCompletion.footer.madeIn")}</span>
+          </div>
+          <div className="legal">
             {LEGAL_LINKS.map((link) => (
               <SheetLink key={link.href} href={link.href}>
                 {t(link.href === "/terms" ? "auth.chrome.terms" : "auth.chrome.privacy")}
               </SheetLink>
             ))}
           </div>
-          <span>{t("common.brand.tagline")}</span>
+          <a className="back" href="#overview">
+            {c.top}
+            <Icon name="down" />
+          </a>
         </div>
       </footer>
     </>

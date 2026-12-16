@@ -1,5 +1,6 @@
 "use client";
 
+import { BetaBadge } from "@/components/shared/beta-badge";
 import { useClerk } from "@clerk/nextjs";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Check, Copy, LogOut } from "lucide-react";
@@ -124,6 +125,7 @@ function BillingHeader({ gymName, fullAccess }: { gymName?: string; fullAccess: 
         <div className="flex min-w-0 items-center gap-3">
           <Image src="/brand/rivet-lockup-488.png" width={110} height={28} alt={t("common.brand.name")} className="dark:hidden" />
           <Image src="/brand/rivet-lockup-rev-488.png" width={110} height={28} alt={t("common.brand.name")} className="hidden dark:block" />
+          <BetaBadge />
           {gymName ? <span className="truncate border-s border-line ps-3 text-[13px] font-medium text-ink-2" dir="auto">{gymName}</span> : null}
         </div>
         <div className="flex max-w-full flex-wrap items-center gap-2">

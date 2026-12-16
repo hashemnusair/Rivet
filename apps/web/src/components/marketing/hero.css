@@ -22,7 +22,18 @@
     height: var(--head);
     justify-content: space-between;
   }
+  .brand-pair {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .masthead-content {
+    gap: 0.75rem;
+  }
   .brand {
+    min-width: 0;
     display: block;
     width: clamp(7.5rem, 10.6vw, 11.25rem);
     max-width: 100%;
@@ -445,7 +456,7 @@
       justify-content: space-between;
     }
     .menu-trigger::before,
-    .masthead.docked .brand {
+    .masthead.docked .brand-pair {
       display: none;
     }
     .hero .kicker {

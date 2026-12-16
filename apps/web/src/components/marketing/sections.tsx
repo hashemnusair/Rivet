@@ -1,3 +1,4 @@
+import { BetaBadge } from "@/components/shared/beta-badge";
 import Link from "next/link";
 import Image from "next/image";
 import { ArrowRightLeft, Banknote, CreditCard } from "lucide-react";
@@ -117,7 +118,10 @@ export function DailyClose() {
             <div className="tally" aria-live="polite" aria-atomic="true">
               <div className="slip" key={method}>
                 <div className="tally-head">
-                  <Image src="/marketing/images/rivet-lockup.png" width={684} height={174} unoptimized alt="RIVET" />
+                  <span className="brand-pair">
+                    <Image src="/marketing/images/rivet-lockup.png" width={684} height={174} unoptimized alt="RIVET" />
+                    <BetaBadge />
+                  </span>
                   <span>{c.exampleLabel}</span>
                 </div>
                 <div className="payment-line">

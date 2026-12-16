@@ -1,4 +1,5 @@
 "use client";
+import { BetaBadge } from "@/components/shared/beta-badge";
 import { useLocale, useT } from "@/lib/i18n/provider";
 import { activityActionLabel } from "@/lib/i18n/activity-log";
 
@@ -62,8 +63,9 @@ export function DesignSystemGallery() {
     <main className="min-h-screen bg-paper text-ink">
       <header className="border-b border-line bg-surface">
         <div className="mx-auto flex max-w-[1480px] flex-wrap items-center justify-between gap-4 px-5 py-5 sm:px-8">
-          <div className="flex items-center gap-5">
+          <div className="flex flex-wrap items-center gap-2">
             <Image src="/brand/rivet-lockup.png" alt={t("common.brand.name")} width={122} height={31} priority />
+            <BetaBadge />
             <span className="h-8 w-px bg-line" aria-hidden />
             <div>
               <ContextLabel>Product interface reference</ContextLabel>

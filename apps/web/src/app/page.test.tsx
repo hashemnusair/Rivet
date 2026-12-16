@@ -54,6 +54,28 @@ describe("public landing", () => {
     state.websiteOffer = { places: 3, claimed: 2, enabled: true, priceMinor: 150_000 };
   });
 
+  it("pairs each landing wordmark with a single beta badge", () => {
+    render(<LandingPage />);
+    const logos = screen.getAllByAltText("RIVET");
+    expect(logos.length).toBeGreaterThan(0);
+    for (const logo of logos) {
+      const pair = logo.closest<HTMLElement>(".brand-pair");
+      expect(pair).toBeInTheDocument();
+      expect(within(pair!).getByTestId("beta-badge")).toHaveTextContent("Beta");
+    }
+  });
+
+  it("keeps the demo action and footer destinations accessible", () => {
+    render(<LandingPage />);
+    const demo = within(screen.getByRole("region", { name: /See RIVET in action/i }));
+    expect(demo.getByRole("button", { name: "Request a demo" })).toBeVisible();
+    const footer = within(screen.getByRole("contentinfo"));
+    expect(footer.getByRole("link", { name: "Member journey" })).toHaveAttribute("href", "#journey");
+    expect(footer.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/login");
+    expect(footer.getByRole("link", { name: "Privacy policy" })).toHaveAttribute("href", "/privacy");
+    expect(footer.getByRole("link", { name: "Back to top" })).toHaveAttribute("href", "#overview");
+  });
+
   it("connects the hero, registration and member doors", () => {
     render(<LandingPage />);
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Your gym, connected");

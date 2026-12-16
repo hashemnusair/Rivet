@@ -1,5 +1,19 @@
 # GymOS / RIVET current implementation state
 
+## Landing demo and footer · 15 December 2026
+
+The closing demo section uses the existing monochrome lift photo and demo
+action. The responsive footer groups overview, account and contact links
+above a separate legal row. Existing translations and signed-in behavior
+are preserved. Start with `apps/web/src/components/marketing/landing.tsx`
+and `closing.css`.
+
+Every full RIVET wordmark now sits beside the shared `BetaBadge`: the
+landing header, menu, demo form, sample receipt and footer, the platform
+console sidebar, billing checkout, legal document sheets and the design
+reference. Gym logos and standalone icons stay unbadged. Landing browser
+specs were left to CI for this change.
+
 ## Landing JavaScript · 15 December 2026 · main release candidate
 
 The browser loads public English on the two home routes. On other routes
