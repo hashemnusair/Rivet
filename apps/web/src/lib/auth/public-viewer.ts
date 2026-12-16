@@ -1,7 +1,7 @@
 "use client";
 
 import { publicSiteHref } from "@/lib/routing/host-routing";
-import { useAuth, useClerk } from "@clerk/nextjs";
+import { useAuth, useClerkSignOut } from "@/lib/auth/clerk-hooks";
 import { useRouter } from "next/navigation";
 import { useMemo } from "react";
 import { DEMO_AUTH_BYPASS } from "@/lib/auth/demo-auth";
@@ -73,7 +73,7 @@ export function destinationForDemo(input: { platformAdmin: boolean; gymRole?: st
 export function usePublicViewer(): PublicViewer {
   const router = useRouter();
   const { isLoaded, isSignedIn } = useAuth();
-  const { signOut: clerkSignOut } = useClerk();
+  const clerkSignOut = useClerkSignOut();
   const identity = useRivetIdentity();
   const { session, sessionLoading, signOut: signOutGym } = useApp();
   const { customerSignedIn, platformAdminSignedIn, experienceReady, signOutCustomer, signOutPlatformAdmin } = useExperience();

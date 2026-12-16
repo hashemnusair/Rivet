@@ -2,7 +2,7 @@ import { createTranslator } from "@/lib/i18n/core";
 import type { Metadata, Viewport } from "next";
 import { HostRouteGuard } from "@/components/auth/host-route-guard";
 import { RIVET_HOSTS, RIVET_ORIGINS } from "@/lib/routing/host-routing";
-import { ClerkProvider } from "@clerk/nextjs";
+import { DeferredClerkProvider } from "@/lib/auth/deferred-clerk-provider";
 import { Archivo, IBM_Plex_Mono, IBM_Plex_Sans_Arabic, Instrument_Sans, Manrope } from "next/font/google";
 import { RivetIdentityProvider } from "@/lib/auth/rivet-identity";
 import { AppProviders } from "@/lib/providers/app-providers";
@@ -138,7 +138,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         {locale === "ar" ? <ArabicCatalogue /> : null}
         <EnglishCatalogue>
         <LocaleProvider initialLocale={locale} initialOwner={preference.owner} initialPending={preference.pending}>
-        <ClerkProvider allowedRedirectOrigins={RIVET_ORIGINS} signInUrl="/login" signUpUrl="/login/member/create" signInFallbackRedirectUrl="/login" signUpFallbackRedirectUrl="/login">
+        <DeferredClerkProvider allowedRedirectOrigins={RIVET_ORIGINS} signInUrl="/login" signUpUrl="/login/member/create" signInFallbackRedirectUrl="/login" signUpFallbackRedirectUrl="/login">
           <HostRouteGuard />
           <ConvexClientProvider>
             <RivetIdentityProvider>
@@ -156,7 +156,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
               </NavigationHoldPathname>
             </RivetIdentityProvider>
           </ConvexClientProvider>
-        </ClerkProvider>
+        </DeferredClerkProvider>
         <PageSheet />
         {/* After every route, so one "Signing you in…" screen stays in place
             from the sign-in page to the page that account lands on. */}

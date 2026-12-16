@@ -1,5 +1,18 @@
 # GymOS / RIVET current implementation state
 
+## Public home: Clerk on demand and inline CSS · 16 December 2026
+
+PageSpeed flagged unused JavaScript (306 KiB) and render-blocking CSS
+(240 ms) on www. `DeferredClerkProvider` (`src/lib/auth/deferred-clerk-provider.tsx`)
+replaces the root `ClerkProvider`: on `/` and `/ar` Clerk starts only when the
+browser shows an account (`__client_uat`, the owner in `rivet_ui_locale_v1`,
+or `?view=landing`), and once started it stays for the visit. The check uses
+the rendered segment, so the app hosts' rewritten `/` always runs with Clerk.
+The inline pre-paint guard still sends signed-in visitors on. Components on
+the home path read Clerk through `src/lib/auth/clerk-hooks.ts`, which answers
+"signed out" under the gate. `experimental.inlineCss` puts the styles in the
+HTML. Next sends the same CSS again in the page payload on a first load.
+
 ## Landing demo and footer · 15 December 2026
 
 The closing demo section uses the existing monochrome lift photo and demo

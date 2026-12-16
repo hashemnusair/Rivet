@@ -13,6 +13,10 @@ const nextConfig = {
   // unoptimized for now so the approved brand assets render identically.
   images: { unoptimized: true },
   reactStrictMode: true,
+  // Styles arrive inside the HTML instead of as four render-blocking
+  // stylesheet requests. PageSpeed measured about 240 ms on the public home.
+  // Production builds only; CSP already allows inline styles.
+  experimental: { inlineCss: true },
   poweredByHeader: false,
   // CI's browser shards each build the mock bundle; the typecheck and
   // production-build jobs already run the full type check, so the shards skip

@@ -2,7 +2,7 @@
 
 import { terminationExportDeadline } from "@/lib/domain/export-access";
 import { restrictedAccessPreview, PREVIEW_EXPORT_ORG } from "@/lib/mock/restricted-access-preview";
-import { useAuth, useUser } from "@clerk/nextjs";
+import { useAuth, useUser } from "@/lib/auth/clerk-hooks";
 import { useAction, useConvexAuth, useMutation, useQuery } from "convex/react";
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { api } from "../../../convex/_generated/api";
