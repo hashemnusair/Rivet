@@ -73,7 +73,7 @@ export function DocumentSheet({
         <span className="inline-flex items-center gap-2">
           {/* eslint-disable-next-line @next/next/no-img-element -- the brand file as supplied, never redrawn */}
           <img src="/brand/rivet-lockup.png" alt="RIVET" className="h-auto w-[112px] sm:w-[128px]" />
-          <BetaBadge />
+          <BetaBadge label={locale ? createTranslator(locale)("common.beta.label") : undefined} />
         </span>
         <span className="font-mono text-[11px] font-medium uppercase tracking-[0.06em] text-ink-3">{label}</span>
       </header>

@@ -8,8 +8,10 @@ import { cn } from "@/lib/utils/cn";
 /**
  * The "Beta" mark beside the RIVET lockup. It takes the colour of the text
  * around it, so the one mark works on paper, night and the landing film.
+ * A document in its own language passes `label` so the badge does not
+ * follow the app's language.
  */
-export function BetaBadge({ className }: { className?: string }) {
+export function BetaBadge({ className, label }: { className?: string; label?: string }) {
   const t = useT();
   if (!RIVET_IN_BETA) return null;
   return (
@@ -20,7 +22,7 @@ export function BetaBadge({ className }: { className?: string }) {
         className,
       )}
     >
-      {t("common.beta.label")}
+      {label ?? t("common.beta.label")}
     </span>
   );
 }
