@@ -1,4 +1,6 @@
 "use client";
+// Rendered on any page, the home included, so it uses the home's small stylesheet.
+import "@/components/marketing/home.css";
 import { useT } from "@/lib/i18n/provider";
 
 import { useEffect } from "react";

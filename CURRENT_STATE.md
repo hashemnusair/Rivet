@@ -1,5 +1,25 @@
 # GymOS / RIVET current implementation state
 
+## Public home: its own stylesheet · 16 December 2026
+
+The home no longer downloads the product stylesheet (about 24 KB compressed
+of Tailwind generated from the whole app). `src/app/globals.css` is now
+imported by each top-level segment layout (`(app)`, billing, customer, dev,
+login, offers, onboarding, platform, privacy, signup, terms), not by the root
+layout. The home (`/`, `/ar`) loads `src/components/marketing/home.css`
+instead: Tailwind over only the files the home can render (about 8 KB
+compressed). The root `error.tsx` and `not-found.tsx` load with every page,
+so they use the home sheet too.
+
+Both sheets share `src/styles/` (tokens and utilities, base rules, unlayered
+product rules) and both declare the same layer order first, with the home's
+copy in `rivet-home-*` layers below the product's. Next keeps stylesheets
+after a client navigation, so this stops the home's utilities overriding the
+product's responsive variants after product → home → product.
+`home-styles.test.ts` walks the home's import graph and fails when a
+component with class names is not in home.css's `@source` list. A new
+top-level route segment needs a layout that imports `@/app/globals.css`.
+
 ## Public home: Clerk on demand and inline CSS · 16 December 2026
 
 PageSpeed flagged unused JavaScript (306 KiB) and render-blocking CSS

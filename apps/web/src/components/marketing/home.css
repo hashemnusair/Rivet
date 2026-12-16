@@ -1,0 +1,24 @@
+/*
+  The public home's Tailwind. It scans only the files the home can render
+  (home-styles.test.ts keeps the list complete), not the whole product, and
+  sits in its own layers below the product sheet (see src/app/globals.css).
+*/
+@layer rivet-home-theme, rivet-home-base, rivet-home-utilities, theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(rivet-home-theme);
+@import "tailwindcss/preflight.css" layer(rivet-home-base);
+@import "tailwindcss/utilities.css" layer(rivet-home-utilities) source(none);
+@source "../../app/layout.tsx";
+@source "../../app/error.tsx";
+@source "../../app/not-found.tsx";
+@source "../../app/page.tsx";
+@source "../../app/ar/page.tsx";
+@source "../../app/login/sign-in-art.tsx";
+@source "../marketing";
+@source "../motion";
+@source "../shared/beta-badge.tsx";
+@source "../ui/button.tsx";
+@source "../ui/dialog.tsx";
+@source "../../lib/providers";
+@import "../../styles/rivet-tokens.css";
+@import "../../styles/rivet-base-rules.css" layer(rivet-home-base);
+@import "../../styles/rivet-product.css";

@@ -1,0 +1,286 @@
+/* RIVET tokens and custom utilities. Imported by both Tailwind entry sheets: src/app/globals.css and src/components/marketing/home.css. */
+
+/*
+  RIVET design system
+  ———————————————————
+  Derived from the RIVET mark: warm black, paper white, one signal red.
+  No gradients, no glass, no decorative color. Color carries meaning only.
+*/
+
+@theme {
+  /* surfaces */
+  --color-paper: #f5f4ef;
+  --color-surface: #ffffff;
+  --color-sunken: #edece5;
+  --color-sunken-2: #e4e2d8;
+
+  /* ink */
+  --color-ink: #1b1a15;
+  --color-ink-2: #565449;
+  --color-ink-3: #8b887b;
+  --color-ink-4: #b6b3a6;
+
+  /* hairlines */
+  --color-line: #e3e1d6;
+  --color-line-2: #d2cfc2;
+  --color-line-3: #bdb9a9;
+
+  /* night (sidebar / reception console) */
+  --color-night: #15140f;
+  --color-night-2: #1e1c15;
+  --color-night-3: #2a2820;
+  --color-night-line: #2e2c22;
+  --color-night-ink: #f2f0e6;
+  --color-night-ink-2: #a6a394;
+  --color-night-ink-3: #6f6c5d;
+
+  /* brand signal red */
+  --color-signal: #d9232b;
+  --color-signal-deep: #ad1b22;
+  --color-signal-bg: #fae9e9;
+
+  /* semantic */
+  --color-success: #176e44;
+  --color-success-deep: #0f5232;
+  --color-success-bg: #e6f1ea;
+  --color-warning: #96620a;
+  --color-warning-deep: #6f4804;
+  --color-warning-bg: #f7edd9;
+  --color-danger: #b3261e;
+  --color-danger-bg: #f9e7e5;
+
+  /* fonts (wired to next/font variables in layout.tsx) */
+  --font-sans: var(--font-manrope), "Segoe UI", system-ui, sans-serif;
+  /* Same family as body — hierarchy comes from size, weight and tracking. */
+  --font-display: var(--font-manrope), "Segoe UI", system-ui, sans-serif;
+  /* Reserved for system records: IDs, receipt numbers, references, codes. */
+  --font-mono: var(--font-plex-mono), "SFMono-Regular", Menlo, monospace;
+  --font-marketing: var(--font-instrument-sans), var(--font-manrope), system-ui, sans-serif;
+  --font-marketing-display: var(--font-archivo), var(--font-manrope), sans-serif;
+
+  /* radii — restrained */
+  --radius-xs: 3px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+
+  /* one shadow scale — used only on floating layers */
+  --shadow-pop: 0 1px 2px rgb(27 26 21 / 0.06), 0 12px 32px -8px rgb(27 26 21 / 0.18);
+  --shadow-dialog: 0 2px 4px rgb(27 26 21 / 0.08), 0 24px 64px -12px rgb(27 26 21 / 0.28);
+
+  /* Product motion vocabulary. Opacity and the individual `scale` property
+     only, so a keyframe never replaces a surface's own `translate` (the
+     centred dialog) and nothing is left transformed once it settles. Opening
+     uses the house curve; closing is shorter and gets out of the way. */
+  --ease-settle: cubic-bezier(0.22, 1, 0.36, 1);
+  --animate-fade-up: fade-up 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
+  /* Content appearing in place: data replacing its placeholder, a revealed
+     panel, a tab panel, a wizard step. Opacity only, no movement. */
+  --animate-settle: settle 0.16s ease-out both;
+  /* Scrims and tooltips. */
+  --animate-fade-in: fade-in 0.18s ease-out both;
+  --animate-fade-out: fade-out 0.12s ease-in both;
+  /* Floating surfaces: menus, popovers, selects, dialogs. They grow from the
+     side of the trigger they open from when the surface sets
+     `transform-origin` (the shared ui components do, from Radix). */
+  --animate-scale-in: scale-in 0.17s cubic-bezier(0.22, 1, 0.36, 1) both;
+  --animate-scale-out: scale-out 0.11s ease-in both;
+  /* Loading placeholders: a slow, shallow breath, never a shimmer. */
+  --animate-skeleton: skeleton-breathe 1.8s ease-in-out infinite;
+  /* Dwell indicator for the loop machine — duration matches DWELL_MS. */
+  --animate-stage-fill: stage-fill 5s linear both;
+  /* The selector pin "clicks" into a plate; the hero phone drifts idly. */
+  --animate-pin-pop: pin-pop 0.35s ease-out both;
+  --animate-float: float 7s ease-in-out infinite;
+
+  /* Marketing motion — the hero product shot and the section furniture.
+     `rise-in` travels further than `fade-up`: it is for whole blocks arriving,
+     not for text settling. */
+  --animate-rise-in: rise-in 0.8s cubic-bezier(0.22, 1, 0.36, 1) both;
+  --animate-bar-rise: bar-rise 0.9s cubic-bezier(0.22, 1, 0.36, 1) both;
+  --animate-qr-scan: qr-scan 3.6s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+  --animate-pulse-ring: pulse-ring 2.4s ease-out infinite;
+  /* Laptop and phone drift out of phase so the pair never looks glued. */
+  --animate-drift: drift 12s ease-in-out infinite;
+  --animate-marquee: marquee 46s linear infinite;
+  --animate-underline: underline-in 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+
+  /* Ledger tutorial vignettes — settle-style motion that replays when a step
+     mounts. Direction-neutral (scale/rotate/draw) so RTL needs no mirroring. */
+  --animate-ledger-tilt: ledger-tilt 1.1s cubic-bezier(0.22, 1, 0.36, 1) both;
+  --animate-ledger-fill: ledger-fill 1.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+  --animate-ledger-draw: ledger-draw 0.45s ease-out both;
+
+  /* Ends at transform:none: with `both` a settled translateY(0) would stay on
+     the element and turn its fixed-position children into offset ones. */
+  @keyframes fade-up {
+    from { opacity: 0; transform: translateY(6px); }
+    to { opacity: 1; transform: none; }
+  }
+  /* Route change. Opacity only and from partly visible: the old rise read as
+     a jolt and a wait. No fill mode, so the settled page keeps no opacity or
+     transform of its own. */
+  @keyframes page-enter {
+    from { opacity: 0.6; }
+    to { opacity: 1; }
+  }
+  @keyframes settle {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+  @keyframes fade-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+  @keyframes fade-out {
+    from { opacity: 1; }
+    to { opacity: 0; }
+  }
+  /* `scale: none` at rest, never `scale(1)`: a lingering scale would make the
+     surface a containing block for its fixed-position children. */
+  @keyframes scale-in {
+    from { opacity: 0; scale: 0.97; }
+    to { opacity: 1; scale: none; }
+  }
+  @keyframes scale-out {
+    from { opacity: 1; scale: none; }
+    to { opacity: 0; scale: 0.97; }
+  }
+  @keyframes skeleton-breathe {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.55; }
+  }
+  @keyframes stage-fill {
+    from { transform: scaleX(0); }
+    to { transform: scaleX(1); }
+  }
+  @keyframes pin-pop {
+    0% { transform: scale(1); }
+    45% { transform: scale(1.22); }
+    100% { transform: scale(1); }
+  }
+  @keyframes float {
+    0%, 100% { transform: translateY(0); }
+    50% { transform: translateY(-7px); }
+  }
+  @keyframes rise-in {
+    from { opacity: 0; transform: translateY(20px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  @keyframes bar-rise {
+    from { transform: scaleY(0); }
+    to { transform: scaleY(1); }
+  }
+  /* Sweeps the entry code top to bottom. `top` rather than `translateY` so the
+     travel is the height of the code block, whatever size the phone renders. */
+  @keyframes qr-scan {
+    0%, 6% { top: 0; opacity: 0; }
+    12% { opacity: 0.9; }
+    82% { opacity: 0.9; }
+    92%, 100% { top: 100%; opacity: 0; }
+  }
+  @keyframes pulse-ring {
+    0% { transform: scale(0.8); opacity: 0.5; }
+    70%, 100% { transform: scale(2.4); opacity: 0; }
+  }
+  @keyframes drift {
+    0%, 100% { transform: translateY(0); }
+    50% { transform: translateY(-9px); }
+  }
+  @keyframes marquee {
+    from { transform: translateX(0); }
+    to { transform: translateX(-50%); }
+  }
+  @keyframes underline-in {
+    from { transform: scaleX(0); }
+    to { transform: scaleX(1); }
+  }
+  /* A beam settling level — the "every debit has an equal credit" moment. */
+  @keyframes ledger-tilt {
+    0% { transform: rotate(-9deg); }
+    55% { transform: rotate(3deg); }
+    100% { transform: rotate(0deg); }
+  }
+  @keyframes ledger-fill {
+    from { transform: scaleY(0.18); }
+    to { transform: scaleY(1); }
+  }
+  /* Checkmark stroke draw; the element supplies its own dash values. */
+  @keyframes ledger-draw {
+    to { stroke-dashoffset: 0; }
+  }
+}
+
+@utility marketing-display {
+  font-family: var(--font-marketing-display);
+  font-weight: 900;
+  letter-spacing: -0.035em;
+  text-transform: uppercase;
+}
+
+@utility marketing-body {
+  font-family: var(--font-marketing);
+}
+
+@utility tabular {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum";
+}
+
+/*
+  Legacy label utilities retained only while the product-wide migration is in
+  progress. New product code uses ContextLabel or TechnicalLabel explicitly so
+  typography communicates whether content is human context or system metadata.
+*/
+@utility eyebrow {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--color-ink-3);
+}
+
+@utility context-label {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1rem;
+  color: var(--color-ink-3);
+}
+
+@utility technical-label {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--color-ink-3);
+}
+
+@utility eyebrow-night {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--color-night-ink-3);
+}
+
+/* Hairline card — the default surface; shadow only when floating */
+@utility panel {
+  background: var(--color-surface);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-lg);
+  /* WebKit can paint a text selection through a static block's padding. A
+     positioned surface keeps the native highlight inside the card bounds. */
+  position: relative;
+}
+
+@utility panel-inset {
+  background: var(--color-sunken);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-md);
+  position: relative;
+}

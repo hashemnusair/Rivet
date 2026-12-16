@@ -1,3 +1,4 @@
+import "@/app/globals.css";
 import type { Metadata } from "next";
 import { CustomerShell } from "@/components/public/public-shell";
 import { MEMBER_APP_METADATA } from "@/lib/pwa/member-manifest";

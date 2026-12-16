@@ -1,4 +1,5 @@
 "use client";
+import "@/app/globals.css";
 
 import { loginHref } from "@/lib/routing/host-routing";
 import { usePathname } from "next/navigation";

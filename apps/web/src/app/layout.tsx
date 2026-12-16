@@ -25,7 +25,7 @@ import { NavigationHoldPathname } from "@/lib/navigation/navigation-hold-pathnam
 import { SHEET_ENTRY_PRE_PAINT } from "@/components/motion/sheet-entry";
 import { PAPER_CHROME } from "@/lib/ui/chrome-colors";
 import { SIGN_IN_ART_PRE_PAINT } from "./login/sign-in-art-pre-paint";
-import "./globals.css";
+// The product stylesheet loads per section (see globals.css); the home loads its own.
 
 /**
  * One Latin family for headings and body. Manrope carries enough character at

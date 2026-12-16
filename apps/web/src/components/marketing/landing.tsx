@@ -14,6 +14,7 @@ import { Hero, Journey, Operations, DemoAction, Icon, useCopy } from "./story";
 import { DailyClose, Members, Questions, Pricing } from "./sections";
 import { Enquiry } from "./enquiry";
 import { startMotion } from "./site";
+import "./home.css";
 import "./base.css";
 import "./hero.css";
 import "./journey.css";
