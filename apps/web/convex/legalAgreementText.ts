@@ -1,6 +1,6 @@
 import { latinDigits } from "../src/lib/utils/text";
-import { SUBSCRIPTION_AGREEMENT_SECTIONS_AR, SUBSCRIPTION_AGREEMENT_SECTIONS_AR_V1_2, SUBSCRIPTION_AGREEMENT_VERSION_AR, SUBSCRIPTION_AGREEMENT_VERSION_AR_1_2 } from "./legalAgreementArabic";
-export { SUBSCRIPTION_AGREEMENT_VERSION_AR, SUBSCRIPTION_AGREEMENT_VERSION_AR_1_2 } from "./legalAgreementArabic";
+import { SUBSCRIPTION_AGREEMENT_SECTIONS_AR, SUBSCRIPTION_AGREEMENT_SECTIONS_AR_V1_2, SUBSCRIPTION_AGREEMENT_SECTIONS_AR_V1_3, SUBSCRIPTION_AGREEMENT_VERSION_AR, SUBSCRIPTION_AGREEMENT_VERSION_AR_1_2, SUBSCRIPTION_AGREEMENT_VERSION_AR_1_3, SUBSCRIPTION_AGREEMENT_VERSION_AR_1_4 } from "./legalAgreementArabic";
+export { SUBSCRIPTION_AGREEMENT_VERSION_AR, SUBSCRIPTION_AGREEMENT_VERSION_AR_1_2, SUBSCRIPTION_AGREEMENT_VERSION_AR_1_3, SUBSCRIPTION_AGREEMENT_VERSION_AR_1_4 } from "./legalAgreementArabic";
 /**
  * The subscription agreement RIVET asks a gym owner to sign at onboarding.
  *
@@ -24,9 +24,22 @@ export { SUBSCRIPTION_AGREEMENT_VERSION_AR, SUBSCRIPTION_AGREEMENT_VERSION_AR_1_
  * moves with its section. 1.1 stays here because a test gym signed it.
  *
  * 1.3 corrects only the public website domain in the Terms and Privacy links.
- * Published 1.1, 1.2 and 1.2-ar text stays byte-for-byte reproducible.
+ *
+ * 1.4 changes only section 4, Plan, fees and payment (owner decisions of 18
+ * December 2026; not reviewed by counsel): the second paragraph adds when a
+ * renewal invoice is issued and due for payment other than by card
+ * (`subscriptionTerm.manualRenewalDueAt`), and a new third paragraph sets out
+ * card payments: US dollars, the 2% foreign currency fee, tax added by the
+ * payment partner, automatic renewal until stopped, and the 3-day rule after
+ * a failed card renewal (`subscriptionTerm.cardRenewalStage`). A gym that
+ * signed 1.4 has agreed to the card rules (`agreementIncludesCardTerms`).
+ *
+ * Published 1.1, 1.2, 1.3, 1.2-ar and 1.3-ar text stays byte-for-byte
+ * reproducible; legalAgreementText.test.ts pins every published fingerprint.
  */
-export const SUBSCRIPTION_AGREEMENT_VERSION = "1.3 · 9 November 2026";
+export const SUBSCRIPTION_AGREEMENT_VERSION_1_4 = "1.4 · 18 December 2026";
+export const SUBSCRIPTION_AGREEMENT_VERSION = SUBSCRIPTION_AGREEMENT_VERSION_1_4;
+export const SUBSCRIPTION_AGREEMENT_VERSION_1_3 = "1.3 · 9 November 2026";
 export const SUBSCRIPTION_AGREEMENT_VERSION_1_2 = "1.2 · 4 September 2026";
 export const SUBSCRIPTION_AGREEMENT_VERSION_1_1 = "1.1 · 3 September 2026";
 
@@ -121,23 +134,51 @@ export const SUBSCRIPTION_AGREEMENT_SECTIONS_V1_2: readonly AgreementSection[] =
 }));
 
 /** 1.3 changes the website domain only; keep the literal independent of live brand settings. */
-export const SUBSCRIPTION_AGREEMENT_SECTIONS: readonly AgreementSection[] = SUBSCRIPTION_AGREEMENT_SECTIONS_V1_2.map((section) => ({
+export const SUBSCRIPTION_AGREEMENT_SECTIONS_V1_3: readonly AgreementSection[] = SUBSCRIPTION_AGREEMENT_SECTIONS_V1_2.map((section) => ({
   ...section,
   paragraphs: section.paragraphs.map((paragraph) => paragraph.replaceAll("rivet.jo/", "rivetjo.com/")),
 }));
 
+/** 1.4, section 4: the payment paragraph with renewal due dates, and the card payment paragraph. */
+export const AGREEMENT_PAYMENT_PARAGRAPHS_V1_4 = [
+  "Fees are invoiced in advance, monthly or yearly as agreed with RIVET, from the Contract Start Date. Invoices are payable within 14 days by bank transfer, CliQ, card or another method agreed in writing. RIVET issues each renewal invoice before the renewal date, normally 24 days before it. Unless the renewal is paid by automatic card payment under the next paragraph, a renewal invoice is due 14 days after it is issued or 10 days before the renewal date, whichever is later. If an invoice is more than 14 days overdue, RIVET may suspend access after 7 days' written notice, and will restore it on payment. Suspension does not reduce the Fees for the period. RIVET may change Fees with at least 60 days' written notice; a change takes effect from the first billing period that starts after the notice period ends.",
+  "Card payments are processed by RIVET's payment partner and are priced and charged in US dollars instead of Jordanian dinars: the card price RIVET shows for the Plan before the Customer pays, where there is one, and any other amount converted at 0.709 Jordanian dinars to one US dollar, plus a foreign currency fee of 2% of the total, rounded to the nearest cent. Any tax the payment partner must collect is added on its payment page before the Customer pays. If the Customer turns on automatic card payment, the card is charged on each renewal date for the billing period that starts on that date, until the Customer stops automatic card payment; a renewal stopped before its renewal date is then payable as the previous paragraph sets out. If RIVET learns that a card payment for a renewal has failed, it tells the Customer at that time by email and with a notice in the platform, and the invoice may then be paid by card, bank transfer or CliQ. If the renewal invoice is not paid within 3 days after the renewal date, RIVET may suspend access until it is paid, without the overdue and notice periods in the previous paragraph, and automatic card payment ends. RIVET will restore access on payment. Suspension does not reduce the Fees for the period.",
+] as const;
+
+/** 1.4 changes section 4 only; every other clause is the 1.3 text. */
+export const SUBSCRIPTION_AGREEMENT_SECTIONS: readonly AgreementSection[] = SUBSCRIPTION_AGREEMENT_SECTIONS_V1_3.map((section) => section.number === "4"
+  ? { ...section, paragraphs: [section.paragraphs[0]!, ...AGREEMENT_PAYMENT_PARAGRAPHS_V1_4] }
+  : section);
+
 /** The clauses that were published under a given version string. */
 export function agreementSectionsForVersion(version: string): readonly AgreementSection[] | undefined {
   if (version === SUBSCRIPTION_AGREEMENT_VERSION_AR) return SUBSCRIPTION_AGREEMENT_SECTIONS_AR;
+  if (version === SUBSCRIPTION_AGREEMENT_VERSION_AR_1_3) return SUBSCRIPTION_AGREEMENT_SECTIONS_AR_V1_3;
   if (version === SUBSCRIPTION_AGREEMENT_VERSION_AR_1_2) return SUBSCRIPTION_AGREEMENT_SECTIONS_AR_V1_2;
   if (version === SUBSCRIPTION_AGREEMENT_VERSION) return SUBSCRIPTION_AGREEMENT_SECTIONS;
+  if (version === SUBSCRIPTION_AGREEMENT_VERSION_1_3) return SUBSCRIPTION_AGREEMENT_SECTIONS_V1_3;
   if (version === SUBSCRIPTION_AGREEMENT_VERSION_1_2) return SUBSCRIPTION_AGREEMENT_SECTIONS_V1_2;
   if (version === SUBSCRIPTION_AGREEMENT_VERSION_1_1) return SUBSCRIPTION_AGREEMENT_SECTIONS_V1_1;
   return undefined;
 }
 
 export function agreementVersionForLanguage(language: "en" | "ar" = "en"): string { return language === "ar" ? SUBSCRIPTION_AGREEMENT_VERSION_AR : SUBSCRIPTION_AGREEMENT_VERSION; }
-export function agreementLanguageForVersion(version: string): "en" | "ar" { return version === SUBSCRIPTION_AGREEMENT_VERSION_AR || version === SUBSCRIPTION_AGREEMENT_VERSION_AR_1_2 ? "ar" : "en"; }
+export function agreementLanguageForVersion(version: string): "en" | "ar" { return version === SUBSCRIPTION_AGREEMENT_VERSION_AR || version === SUBSCRIPTION_AGREEMENT_VERSION_AR_1_3 || version === SUBSCRIPTION_AGREEMENT_VERSION_AR_1_2 ? "ar" : "en"; }
+
+/**
+ * The card payment terms (US dollars, the 2% fee, automatic renewal, the
+ * 3-day rule after a failed card renewal) first appear in agreement 1.4,
+ * section 4. A gym bound by them either signed a version listed here or
+ * accepted them before its first card checkout, which records this version.
+ */
+export const CARD_PAYMENT_TERMS_VERSION = SUBSCRIPTION_AGREEMENT_VERSION_1_4;
+/** Every published version that contains the card payment terms. A later version that keeps them is added here. */
+const CARD_TERMS_AGREEMENT_VERSIONS: readonly string[] = [SUBSCRIPTION_AGREEMENT_VERSION_1_4, SUBSCRIPTION_AGREEMENT_VERSION_AR_1_4];
+
+/** Does this signed agreement version include the card payment terms? Older versions do not. */
+export function agreementIncludesCardTerms(version: string | undefined): boolean {
+  return version !== undefined && CARD_TERMS_AGREEMENT_VERSIONS.includes(version);
+}
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
 

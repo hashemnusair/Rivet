@@ -15,7 +15,7 @@ const evidence = process.env.RIVET_ARABIC_DOCUMENT_EVIDENCE;
 afterEach(cleanup);
 describe("Arabic public documents", () => {
   it.each([
-    { kind: "terms", Component: TermsOfService, target: "terms-of-service", title: "شروط الاستخدام", sections: 20, version: TERMS_OF_SERVICE_VERSION, published: "1.3 · 10 November 2026", number: "1.3", arabicVersion: "1.3 · 10 تشرين الثاني 2026" },
+    { kind: "terms", Component: TermsOfService, target: "terms-of-service", title: "شروط الاستخدام", sections: 20, version: TERMS_OF_SERVICE_VERSION, published: "1.4 · 18 December 2026", number: "1.4", arabicVersion: "1.4 · 18 كانون الأول 2026" },
     { kind: "privacy", Component: PrivacyPolicy, target: "privacy-policy", title: "سياسة الخصوصية", sections: 15, version: PRIVACY_POLICY_VERSION, published: "1.2 · 10 November 2026", number: "1.2", arabicVersion: "1.2 · 10 تشرين الثاني 2026" },
   ])("preserves $kind anchors, published version and complete PDF content", ({ kind, Component, target, title, sections, version, published, number, arabicVersion }) => {
     const t = createTranslator("ar");
@@ -42,6 +42,10 @@ describe("Arabic public documents", () => {
       expect(text).toContain("مرحلة الإطلاق التجريبي");
       expect(text).toContain("الهدف الوارد في القسم 10");
       expect(text).toContain("البيانات الواردة في القسم 20");
+      // 1.4: renewal due dates and the card payment terms in section 05.
+      expect(text).toContain("قبل موعد التجديد بـ 10 أيام، أيهما لاحق");
+      expect(text).toContain("0.709 دينار أردني لكل دولار أمريكي");
+      expect(text).toContain("خلال 3 أيام بعد موعد التجديد");
     } else {
       expect(text).toContain("24 لسنة 2023");
       expect(text).toContain("لا ترسل RIVET رسائل عبر واتساب");

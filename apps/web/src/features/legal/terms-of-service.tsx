@@ -53,6 +53,7 @@ const sectionsFor = (t: TFunction): LegalSection[] => [
         <p>{t("publicTerms.text027")}</p>
         <p>{t("publicTerms.text028")}</p>
         <p>{t("publicTerms.text029")}</p>
+        <p>{t("publicTerms.text099")}</p>
         <p>{t("publicTerms.text030")}</p>
         <p>{t("publicTerms.text031")}</p>
         <p>{t("publicTerms.text032")}</p>

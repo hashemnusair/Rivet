@@ -3,6 +3,11 @@
  * (text095–text098), and moves the contact reference to section 20. v1.1 is
  * kept in git and in docs/legal-review/2026-10-07. Numbered keys remain stable
  * when wording is edited.
+ *
+ * v1.4 (18 December 2026) changes section 05 only: text029 adds when a
+ * renewal invoice is issued and due, and text099 sets out card payments, as
+ * agreement 1.4 section 4 does. Not reviewed by counsel. Earlier versions are
+ * in git history.
  */
 export const publicTerms = {
   "text001": "The agreement",
@@ -33,7 +38,7 @@ export const publicTerms = {
   "text026": "Plans, fees and payment",
   "text027": "Fees are quoted and invoiced in Jordanian dinars. Sales tax and any other applicable taxes are added at the rate in force.",
   "text028": "Fees are billed in advance, monthly or yearly as chosen in the subscription agreement, from the contract start date. Onboarding is included; hardware such as computers, card readers and printers is not.",
-  "text029": "Invoices are payable within 14 days by bank transfer, CliQ, card or another method we agree in writing. If an invoice is more than 14 days overdue we may suspend access after giving 7 days’ written notice, and restore it once payment is received. Suspension does not shorten the term or reduce the Fees.",
+  "text029": "Invoices are payable within 14 days by bank transfer, CliQ, card or another method we agree in writing. We issue each renewal invoice before the renewal date, normally 24 days before it. Unless the renewal is paid by automatic card payment, a renewal invoice is due 14 days after it is issued or 10 days before the renewal date, whichever is later. If an invoice is more than 14 days overdue we may suspend access after giving 7 days’ written notice, and restore it once payment is received. Suspension does not shorten the term or reduce the Fees.",
   "text030": "Limits attached to a Plan, such as the number of branches or staff accounts, are those stated in the subscription agreement. If usage exceeds them, we will offer the appropriate Plan; the higher Fees apply from the next billing period after the Customer agrees or continues to exceed the limits.",
   "text031": "Operational email to the Customer’s members is included up to the monthly allowance of the Customer’s Plan. RIVET does not send WhatsApp or SMS messages.",
   "text032": "We may change Fees for a renewal term by giving at least 60 days’ written notice before the current term ends. Fees do not change during a term.",
@@ -102,5 +107,6 @@ export const publicTerms = {
   "text095": "Beta period",
   "text096": "RIVET is in its beta period. We are still finishing and improving the Platform, so features may be added, changed or removed at short notice, and the Platform may have errors or be unavailable for longer than the aim in section 10 allows.",
   "text097": "The Customer should check important records, such as payments, unpaid amounts and membership dates, before relying on them, and report any error to us so we can correct it.",
-  "text098": "The beta period ends on the date we announce on this page that the Platform is generally available. This section does not change the Customer’s ownership of Customer Data, our duties under section 09, or any right that cannot be limited by law."
+  "text098": "The beta period ends on the date we announce on this page that the Platform is generally available. This section does not change the Customer’s ownership of Customer Data, our duties under section 09, or any right that cannot be limited by law.",
+  "text099": "Card payments are processed by our payment partner and are priced and charged in US dollars instead of Jordanian dinars: the card price we show for the Plan before the Customer pays, where there is one, and any other amount converted at 0.709 Jordanian dinars to one US dollar, plus a foreign currency fee of 2% of the total, rounded to the nearest cent. Any tax our payment partner must collect is added on its payment page before the Customer pays. With automatic card payment, the card is charged on each renewal date for the billing period that starts on that date, until the Customer stops it; a renewal stopped before its renewal date is then payable as the previous paragraph sets out. If we learn that a card payment for a renewal has failed, we tell the Customer at that time by email and with a notice in the Platform, and the invoice may then be paid by card, bank transfer or CliQ. If the renewal invoice is not paid within 3 days after the renewal date, we may suspend access until it is paid, without the overdue and notice periods in the previous paragraph, and automatic card payment ends. We restore access once payment is received. This paragraph applies to a Customer that has agreed to it in its subscription agreement or before paying by card through the Platform."
 };

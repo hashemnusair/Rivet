@@ -28,9 +28,9 @@ describe("public legal documents", () => {
     expect(screen.getByRole("link", { name: "Privacy policy" })).toHaveAttribute("href", "/privacy");
   });
 
-  it("publishes version 1.3 with the beta period right after availability, and points notices at the contact section", () => {
+  it("publishes version 1.4 with the beta period right after availability, and points notices at the contact section", () => {
     render(<TermsOfService />);
-    expect(screen.getByText(/Version 1\.3 · 10 November 2026/)).toBeInTheDocument();
+    expect(screen.getByText(/Version 1\.4 · 18 December 2026/)).toBeInTheDocument();
     const titles = within(screen.getByRole("navigation", { name: "Contents" })).getAllByRole("link").map((link) => link.textContent);
     expect(titles[9]).toMatch(/Availability and support/);
     expect(titles[10]).toMatch(/Beta period/);
@@ -39,6 +39,22 @@ describe("public legal documents", () => {
     expect(screen.getByText(/unavailable for longer than the aim in section 10 allows/)).toBeInTheDocument();
     expect(screen.getByText(/check important records, such as payments, unpaid amounts and membership dates/)).toBeInTheDocument();
     expect(screen.getByText(/to RIVET at the details in section 20\./)).toBeInTheDocument();
+  });
+
+  it("sets out renewal due dates and the card payment terms in section 05, as agreement 1.4 does", () => {
+    render(<TermsOfService />);
+    const fees = document.getElementById("fees")!;
+    expect(within(fees).getByText(/due 14 days after it is issued or 10 days before the renewal date, whichever is later/)).toBeInTheDocument();
+    const card = within(fees).getByText(/Card payments are processed by our payment partner/);
+    expect(card.textContent).toContain("US dollars instead of Jordanian dinars");
+    expect(card.textContent).toContain("0.709 Jordanian dinars to one US dollar");
+    expect(card.textContent).toContain("foreign currency fee of 2% of the total");
+    expect(card.textContent).toContain("charged on each renewal date");
+    expect(card.textContent).toContain("not paid within 3 days after the renewal date");
+    expect(card.textContent).toContain("by email and with a notice in the Platform");
+    expect(card.textContent).toContain("agreed to it in its subscription agreement or before paying by card");
+    // The overdue rule for other methods is unchanged.
+    expect(within(fees).getByText(/more than 14 days overdue we may suspend access after giving 7 days’ written notice/)).toBeInTheDocument();
   });
 
   it("names the plans RIVET sells and promises email, never WhatsApp reminders", () => {

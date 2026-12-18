@@ -1,7 +1,14 @@
-/** Versioned Arabic agreements. Published text is immutable; 1.3 corrects the website domain only. */
+/**
+ * Versioned Arabic agreements. Published text is immutable; 1.3 corrects the
+ * website domain only; 1.4 changes section 4 only, matching the English 1.4
+ * (renewal due dates and card payments). Drafted to docs/arabic/STANDARD.md;
+ * not reviewed by counsel.
+ */
 import type { AgreementSection } from "./legalAgreementText";
 
-export const SUBSCRIPTION_AGREEMENT_VERSION_AR = "1.3-ar \u00b7 9 November 2026";
+export const SUBSCRIPTION_AGREEMENT_VERSION_AR_1_4 = "1.4-ar \u00b7 18 December 2026";
+export const SUBSCRIPTION_AGREEMENT_VERSION_AR = SUBSCRIPTION_AGREEMENT_VERSION_AR_1_4;
+export const SUBSCRIPTION_AGREEMENT_VERSION_AR_1_3 = "1.3-ar \u00b7 9 November 2026";
 export const SUBSCRIPTION_AGREEMENT_VERSION_AR_1_2 = "1.2-ar \u00b7 2 October 2026";
 export const SUBSCRIPTION_AGREEMENT_SECTIONS_AR_V1_2: readonly AgreementSection[] = [
   {
@@ -79,7 +86,18 @@ export const SUBSCRIPTION_AGREEMENT_SECTIONS_AR_V1_2: readonly AgreementSection[
 ];
 
 /** Domain-only correction. Preserve the exact Arabic wording and the signed 1.2-ar text. */
-export const SUBSCRIPTION_AGREEMENT_SECTIONS_AR: readonly AgreementSection[] = SUBSCRIPTION_AGREEMENT_SECTIONS_AR_V1_2.map((section) => ({
+export const SUBSCRIPTION_AGREEMENT_SECTIONS_AR_V1_3: readonly AgreementSection[] = SUBSCRIPTION_AGREEMENT_SECTIONS_AR_V1_2.map((section) => ({
   ...section,
   paragraphs: section.paragraphs.map((paragraph) => paragraph.replaceAll("rivet.jo/", "rivetjo.com/")),
 }));
+
+/** 1.4-ar, section 4: the Arabic of `AGREEMENT_PAYMENT_PARAGRAPHS_V1_4`. */
+export const AGREEMENT_PAYMENT_PARAGRAPHS_AR_V1_4 = [
+  "تُصدر الفواتير مقدمًا، شهريًا أو سنويًا حسب الاتفاق مع RIVET، ابتداءً من تاريخ بدء العقد. تستحق الفواتير الدفع خلال 14 يومًا بحوالة بنكية أو كليك أو بطاقة أو أي وسيلة أخرى يُتفق عليها كتابةً. يُصدر RIVET فاتورة التجديد قبل موعد التجديد، وعادةً قبله بـ 24 يومًا. وما لم يُدفع التجديد بالدفع التلقائي بالبطاقة وفق الفقرة التالية، تستحق فاتورة التجديد بعد 14 يومًا من إصدارها أو قبل موعد التجديد بـ 10 أيام، أيهما لاحق. إذا تجاوز التأخر في دفع فاتورة 14 يومًا، يجوز لـ RIVET تعليق الوصول بعد إشعار كتابي مدته 7 أيام، ويُعاد الوصول عند الدفع. لا يؤدي التعليق إلى تخفيض رسوم الفترة. يجوز لـ RIVET تغيير الرسوم بإشعار كتابي قبل 60 يومًا على الأقل؛ ويسري التغيير من أول فترة فوترة تبدأ بعد انتهاء مدة الإشعار.",
+  "يعالج شريك الدفع لدى RIVET الدفعات بالبطاقة، وتُسعَّر هذه الدفعات وتُخصم بالدولار الأمريكي بدلًا من الدينار الأردني: سعر الدفع بالبطاقة الذي يعرضه RIVET للباقة قبل أن يدفع العميل، إن وُجد، وأي مبلغ آخر يُحوَّل بسعر 0.709 دينار أردني لكل دولار أمريكي، مضافًا إليها رسوم العملة الأجنبية بنسبة 2% من المجموع، مقرّبةً إلى أقرب سنت. يضيف شريك الدفع أي ضريبة يلزمه تحصيلها في صفحة الدفع الخاصة به قبل أن يدفع العميل. إذا شغّل العميل الدفع التلقائي بالبطاقة، يُخصم من البطاقة في كل موعد تجديد مبلغ فترة الفوترة التي تبدأ في ذلك الموعد، إلى أن يوقف العميل الدفع التلقائي بالبطاقة؛ وإذا أُوقف قبل موعد التجديد، تُدفع فاتورة ذلك التجديد وفق الفقرة السابقة. إذا علم RIVET بعدم نجاح دفعة بالبطاقة لتجديد، يُبلغ العميل بذلك في حينه بالبريد الإلكتروني وبإشعار في المنصة، ويجوز عندئذٍ دفع الفاتورة بالبطاقة أو بحوالة بنكية أو كليك. إذا لم تُدفع فاتورة التجديد خلال 3 أيام بعد موعد التجديد، يجوز لـ RIVET تعليق الوصول إلى أن تُدفع، دون مُهل التأخر والإشعار الواردة في الفقرة السابقة، وينتهي الدفع التلقائي بالبطاقة. ويُعاد الوصول عند الدفع. لا يؤدي التعليق إلى تخفيض رسوم الفترة.",
+] as const;
+
+/** 1.4-ar changes section 4 only; every other clause is the 1.3-ar text. */
+export const SUBSCRIPTION_AGREEMENT_SECTIONS_AR: readonly AgreementSection[] = SUBSCRIPTION_AGREEMENT_SECTIONS_AR_V1_3.map((section) => section.number === "4"
+  ? { ...section, paragraphs: [section.paragraphs[0]!, ...AGREEMENT_PAYMENT_PARAGRAPHS_AR_V1_4] }
+  : section);
