@@ -80,7 +80,6 @@ export function setupHero(site: HTMLElement, signal: AbortSignal, reduced: Media
 
   function updateCounter() {
     counter.textContent = (desired + 1).toString().padStart(2, "0");
-    buttons.style.setProperty("--current", String(desired));
   }
 
   function change(amount: number) {

@@ -1,5 +1,8 @@
-import { createJourneyWheel } from "./journey-wheel";
-
+/**
+ * The journey is read by scrolling the page, never by taking the scroll away.
+ * While the scene is pinned, its position in the page chooses the stage and
+ * fills the four bars. CSS moves the words: see `journey.css`.
+ */
 export function setupJourney(
   site: HTMLElement,
   signal: AbortSignal,
@@ -13,57 +16,72 @@ export function setupJourney(
   const panels = [...copy.querySelectorAll<HTMLElement>(".stage")];
   const nav = root.querySelector<HTMLElement>(".stage-nav")!;
   const steps = [...nav.querySelectorAll<HTMLButtonElement>("button")];
+  const count = steps.length;
+  const fills = steps.map(() => "");
   let pinned = false;
-  let listening = false;
   let current = -1;
-  let entrance: Animation | undefined;
   let position: { start: number; height: number; travel: number; viewport: number } | undefined;
   let anchor: number | undefined;
   let lastY = window.scrollY;
+  let glide: number | undefined;
+
+  // A phone's toolbars change the window height as the page scrolls. Measure
+  // the small viewport the layout is built on, which stays put.
+  const probe = document.createElement("div");
+  probe.style.cssText = "position:fixed;top:0;left:0;width:0;height:100svh;visibility:hidden;pointer-events:none";
+  root.append(probe);
+  const smallViewport = () => probe.offsetHeight || window.innerHeight;
 
   function show(next: number) {
     if (next === current) return;
-    const animate = current !== -1 && !reduced.matches;
-    const dir = next > current ? 1 : -1;
     steps.forEach((button, index) => {
       if (next === index) button.setAttribute("aria-current", "step");
       else button.removeAttribute("aria-current");
       panels[index]!.setAttribute("aria-hidden", String(index !== next));
+      // A passed stage waits above the line and a coming one below it, so the
+      // words always travel the way the page is moving.
+      panels[index]!.dataset.place = index < next ? "before" : index > next ? "after" : "now";
     });
-    if (animate) {
-      entrance?.cancel();
-      entrance = copy.animate(
-        [
-          { opacity: 0, transform: `translateY(${dir * 18}px)` },
-          { opacity: 1, transform: "translateY(0)" },
-        ],
-        { duration: 260, easing: "cubic-bezier(.18,.65,.15,1)" },
-      );
-    }
     current = next;
+  }
+
+  /** Bars up to `place` are full. The fraction is how far the current stage has been read. */
+  function fill(place: number) {
+    steps.forEach((button, index) => {
+      const value = Math.max(0, Math.min(1, place - index)).toFixed(3);
+      if (fills[index] === value) return;
+      fills[index] = value;
+      button.style.setProperty("--fill", value);
+    });
   }
 
   // No layout reads on the scroll path. Remember the location being read so it
   // survives an orientation change or switching out of the pinned presentation.
   function update(y: number) {
+    if (glide !== undefined && Math.abs(y - glide) > 2) {
+      // Scrolling again after a direct selection: the bars track the page exactly.
+      glide = undefined;
+      nav.classList.remove("glide");
+    }
     lastY = y;
     if (!position) return false;
     const { start, height, travel, viewport } = position;
     const offset = y - start;
-    // Outside the approach to the journey the browser can scroll without
-    // waiting for a cancelable wheel handler on the main thread.
-    const nearby = pinned && offset >= -2 * viewport && offset <= travel + 2 * viewport;
-    if (nearby !== listening) {
-      listening = nearby;
-      if (nearby) window.addEventListener("wheel", onWheel, { passive: false, signal });
-      else window.removeEventListener("wheel", onWheel);
-    }
-    const progress = travel ? Math.max(0, Math.min(1, offset / travel)) : current / (steps.length - 1);
     const reading = pinned
       ? offset >= -1 && offset <= travel + 1
       : offset >= -viewport * 0.2 && offset < height - viewport * 0.5;
-    anchor = reading ? progress : undefined;
-    if (pinned) show(Math.round(progress * (steps.length - 1)));
+    if (pinned) {
+      // Each stage owns an equal share of the pinned distance. One pixel of
+      // tolerance absorbs fractional scroll positions at a boundary.
+      const place = Math.max(0, Math.min(count, ((offset + 1) * count) / travel));
+      show(Math.min(count - 1, Math.floor(place)));
+      fill(place);
+      // Lean a pixel forward so a refit can never land just short of the stage being read.
+      anchor = reading ? Math.max(0, Math.min(1, (offset + 1) / travel)) : undefined;
+    } else {
+      fill(current + 1);
+      anchor = reading ? current / count : undefined;
+    }
     return offset >= -1 && offset <= height - 64;
   }
 
@@ -76,7 +94,7 @@ export function setupJourney(
       parseFloat(style.paddingTop);
     // Use ordinary buttons without pinning if copy would be obscured, including large text zoom.
     const previous = position;
-    const viewport = window.innerHeight;
+    const viewport = smallViewport();
     pinned = !reduced.matches && viewport > 540 && copy.offsetHeight + space + 12 <= viewport;
     root.classList.toggle("pinned", pinned);
     const rect = root.getBoundingClientRect();
@@ -84,7 +102,11 @@ export function setupJourney(
     const height = rect.height;
     const travel = pinned ? height - scene.offsetHeight : 0;
     position = { start, height, travel, viewport };
-    if (previous && (previous.start !== start || previous.height !== height || previous.travel !== travel)) {
+    const moved = (a: number, b: number) => Math.abs(a - b) >= 1;
+    if (
+      previous &&
+      (moved(previous.start, start) || moved(previous.height, height) || moved(previous.travel, travel))
+    ) {
       const below = lastY - previous.start - previous.height;
       if (anchor !== undefined && (previous.travel || travel)) {
         moveTo(start + anchor * travel);
@@ -98,7 +120,10 @@ export function setupJourney(
 
   function goTo(index: number) {
     if (pinned && position) {
-      moveTo(position.start + (position.travel * index) / (steps.length - 1));
+      // A chosen stage is a jump, so let the bars travel to it instead of snapping.
+      glide = Math.round(position.start + (position.travel * index) / count);
+      nav.classList.add("glide");
+      moveTo(glide);
     } else if (position) {
       const { start, height, viewport } = position;
       const text = copy.getBoundingClientRect();
@@ -128,97 +153,34 @@ export function setupJourney(
     );
   });
 
-  const shouldStep = createJourneyWheel();
-  const dialogs = [...site.querySelectorAll("dialog")];
-  function destination(delta: number) {
-    if (!pinned || !position) return;
-    const offset = window.scrollY - position.start;
-    if (offset < -1) return offset + delta >= 0 ? 0 : undefined;
-    if (offset > position.travel + 1) return offset + delta <= position.travel ? steps.length - 1 : undefined;
-    const next = current + Math.sign(delta);
-    if (next >= 0 && next < steps.length) return next;
-  }
-
-  function onWheel(event: WheelEvent) {
-    if (
-      !pinned || !position || !event.cancelable ||
-      event.ctrlKey || event.metaKey || event.shiftKey ||
-      Math.abs(event.deltaY) <= Math.abs(event.deltaX) ||
-      dialogs.some((dialog) => dialog.open)
-    ) return;
-
-    const scale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? window.innerHeight : 1;
-    const delta = event.deltaY * scale;
-    const next = destination(delta);
-    const offset = window.scrollY - position.start;
-    if (offset < -1 || offset > position.travel + 1) {
-      if (next === undefined) return;
-      // Always land on the boundary stage when entering from another section.
-      shouldStep(delta, event.timeStamp);
-    } else if (!shouldStep(delta, event.timeStamp)) {
-      event.preventDefault();
-      return;
-    }
-    if (next === undefined) return;
-    event.preventDefault();
-    goTo(next);
-  }
-
-  let touch: { x: number; y: number; advanced: boolean } | undefined;
-  root.addEventListener(
-    "touchstart",
-    (event) => {
-      const finger = event.touches[0];
-      touch = pinned && finger && event.touches.length === 1
-        ? { x: finger.clientX, y: finger.clientY, advanced: false }
-        : undefined;
-    },
-    { passive: true, signal },
-  );
-  root.addEventListener(
-    "touchmove",
-    (event) => {
-      const finger = event.touches[0];
-      if (!touch || !finger || !event.cancelable || event.touches.length !== 1) return;
-      if (touch.advanced) {
-        event.preventDefault();
-        return;
-      }
-      const delta = touch.y - finger.clientY;
-      if (Math.abs(delta) <= Math.abs(touch.x - finger.clientX)) return;
-      const next = destination(delta);
-      if (next === undefined) return;
-      event.preventDefault();
-      if (Math.abs(delta) >= 32) {
-        touch.advanced = true;
-        goTo(next);
-      }
-    },
-    { passive: false, signal },
-  );
-
   root.classList.add("enhanced");
   copy.setAttribute("aria-live", "polite");
   copy.setAttribute("aria-atomic", "true");
   show(0);
   fit();
+  // Commit the first stage before any transition can run, then let later changes move.
+  void root.offsetWidth;
+  root.classList.add("live");
+
   const observer = new ResizeObserver(fit);
   for (const el of [copy, nav, site.querySelector(".hero")!, root.previousElementSibling!]) {
     observer.observe(el);
   }
-  window.addEventListener("resize", fit, { passive: true, signal });
+  let seen = { width: window.innerWidth, viewport: smallViewport() };
+  function resized() {
+    const now = { width: window.innerWidth, viewport: smallViewport() };
+    // A toolbar sliding away is not a new layout. Refitting there would fight the scroll in progress.
+    if (now.width === seen.width && now.viewport === seen.viewport) return;
+    seen = now;
+    fit();
+  }
+  window.addEventListener("resize", resized, { passive: true, signal });
   window.addEventListener("pageshow", fit, { signal });
-  reduced.addEventListener(
-    "change",
-    () => {
-      entrance?.cancel();
-      fit();
-    },
-    { signal },
-  );
+  reduced.addEventListener("change", fit, { signal });
   signal.addEventListener("abort", () => {
     observer.disconnect();
-    entrance?.cancel();
+    probe.remove();
+    root.classList.remove("live");
   });
   return update;
 }

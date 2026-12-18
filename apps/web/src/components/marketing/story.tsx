@@ -124,18 +124,17 @@ export function Hero() {
             <span>{t.scroll}</span>
           </a>
           <div className="gallery" role="group" aria-label={t.photos}>
-            <div className="count" aria-hidden="true" dir="ltr">
+            <button className="arrow prev" aria-label={t.prev} data-delta="-1">
+              <Icon name="right" />
+            </button>
+            <p className="count" aria-hidden="true" dir="ltr">
               <span className="counter">01</span>
-              <span className="track"></span>
-              <span>03</span>
-            </div>
+              <span>/ 03</span>
+            </p>
             <span className="sr-only" role="status" data-caption>
               {t.photoAlts.first}
             </span>
-            <button className="circle prev" aria-label={t.prev} data-delta="-1">
-              <Icon name="right" />
-            </button>
-            <button className="circle next" aria-label={t.next} data-delta="1">
+            <button className="arrow next" aria-label={t.next} data-delta="1">
               <Icon name="right" />
             </button>
           </div>
@@ -164,7 +163,9 @@ export function Journey() {
                     <span className="selector" aria-hidden="true"></span>
                     {name}
                   </p>
-                  <h3 className="display">{title}</h3>
+                  <h3 className="display">
+                    <span>{title}</span>
+                  </h3>
                   <p className="lead">{body}</p>
                 </article>
               ))}

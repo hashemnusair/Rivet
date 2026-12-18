@@ -1,5 +1,23 @@
+/**
+ * Focus moved by script is still needed for screen readers and for Escape, but
+ * WebKit draws it as keyboard focus even after a tap. Hold the ring back until
+ * the visitor presses a key or focus moves on.
+ */
+function focusFor(pointer: boolean, target: HTMLElement) {
+  target.focus({ preventScroll: true });
+  if (!pointer || document.activeElement !== target) return;
+  const controller = new AbortController();
+  const release = () => {
+    target.classList.remove("quiet-focus");
+    controller.abort();
+  };
+  target.classList.add("quiet-focus");
+  target.addEventListener("blur", release, { signal: controller.signal });
+  window.addEventListener("keydown", release, { capture: true, signal: controller.signal });
+}
+
 /** Keep the document inert until the visual transition has actually finished. */
-function makeOverlay(site: HTMLElement, signal: AbortSignal, id: string) {
+function makeOverlay(site: HTMLElement, signal: AbortSignal, id: string, usingPointer: () => boolean) {
   const dialog = site.querySelector<HTMLDialogElement>("#" + id)!;
   const dismiss = dialog.querySelector<HTMLButtonElement>("[data-close]")!;
   let opener: HTMLElement | null = null;
@@ -11,7 +29,7 @@ function makeOverlay(site: HTMLElement, signal: AbortSignal, id: string) {
     opener.setAttribute("aria-expanded", "true");
     dialog.showModal();
     dialog.querySelector<HTMLElement>("div")!.scrollTop = 0;
-    dismiss.focus({ preventScroll: true });
+    focusFor(usingPointer(), dismiss);
     // Establish the closed CSS position before starting the opening transition.
     dialog.getBoundingClientRect();
     dialog.classList.add("open");
@@ -26,7 +44,7 @@ function makeOverlay(site: HTMLElement, signal: AbortSignal, id: string) {
     if (signal.aborted) return false;
     dialog.close();
     opener?.setAttribute("aria-expanded", "false");
-    opener?.focus({ preventScroll: true });
+    if (opener) focusFor(usingPointer(), opener);
     closing = false;
     return true;
   }
@@ -71,8 +89,13 @@ function makeOverlay(site: HTMLElement, signal: AbortSignal, id: string) {
 }
 
 export function setupOverlays(site: HTMLElement, signal: AbortSignal, reduced: MediaQueryList) {
-  const menu = makeOverlay(site, signal, "navigation");
-  const request = makeOverlay(site, signal, "enquiry");
+  // The most recent input decides whether moved focus should show a ring.
+  let pointer = true;
+  const usingPointer = () => pointer;
+  window.addEventListener("pointerdown", () => (pointer = true), { capture: true, passive: true, signal });
+  window.addEventListener("keydown", () => (pointer = false), { capture: true, signal });
+  const menu = makeOverlay(site, signal, "navigation", usingPointer);
+  const request = makeOverlay(site, signal, "enquiry", usingPointer);
   const trigger = site.querySelector<HTMLButtonElement>(".menu-trigger")!;
   const nav = menu.dialog.querySelector<HTMLElement>(".menu-links")!;
   const items = [...nav.querySelectorAll<HTMLElement>("[data-destination]")];

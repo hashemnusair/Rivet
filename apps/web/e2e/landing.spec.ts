@@ -169,33 +169,46 @@ test("animated controls settle after rapid input and native hash links still wor
   await expect(page.locator('[data-stage="0"] .display')).toBeInViewport();
 });
 
-test("a wheel gesture advances one stage and releases at either end", async ({ page }) => {
+test("the journey follows ordinary scrolling and fills its progress bars", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await ready(page, "/");
   await page.evaluate(() => document.fonts.ready);
   await scrollStory(page, 0);
   const active = page.locator(".stage-nav [aria-current]");
-  await page.mouse.wheel(0, 1200);
-  await page.mouse.wheel(0, 450);
-  await page.mouse.wheel(0, 180);
-  await expect(active).toHaveAttribute("data-step", "1");
-  await page.mouse.wheel(0, -1200);
   await expect(active).toHaveAttribute("data-step", "0");
-  // Wait for the previous gesture's momentum window to close.
-  await page.waitForTimeout(200);
-  await page.mouse.wheel(0, -200);
-  await expect(page.locator(".hero")).toBeInViewport();
-  await page.mouse.wheel(0, 1100);
-  await expect.poll(async () => Math.abs((await page.locator(".sequence").boundingBox())!.y)).toBeLessThan(2);
-  // Let the entry flick finish, then scroll through and out with rapid wheel ticks.
-  await page.waitForTimeout(150);
-  for (const index of [1, 2, 3]) {
-    await page.waitForTimeout(65);
-    await page.mouse.wheel(0, 80);
-    await expect(active).toHaveAttribute("data-step", String(index));
-  }
-  await page.waitForTimeout(65);
-  await page.mouse.wheel(0, 80);
+  const top = await page.evaluate(() => window.scrollY);
+  // Each of the four stages is read over the same distance.
+  const span = await page.evaluate(() => {
+    const host = document.querySelector(".sequence")!;
+    return (host.clientHeight - document.querySelector(".story")!.clientHeight) / 4;
+  });
+  const fills = () =>
+    page
+      .locator(".stage-nav button")
+      .evaluateAll((bars) => bars.map((bar) => Number((bar as HTMLElement).style.getPropertyValue("--fill"))));
+  expect((await fills()).slice(1)).toEqual([0, 0, 0]);
+  // The page keeps every pixel of a wheel movement. Nothing is cancelled or snapped.
+  await page.mouse.move(640, 400);
+  await page.mouse.wheel(0, Math.round(span * 1.5));
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(top + Math.round(span * 1.5));
+  await expect(active).toHaveAttribute("data-step", "1");
+  await expect(page.locator('[data-stage="1"]')).toBeVisible();
+  await expect(page.locator(".stage[aria-hidden=false]")).toHaveCount(1);
+  const [first, second, third] = await fills();
+  expect(first).toBe(1);
+  expect(second).toBeGreaterThan(0.4);
+  expect(second).toBeLessThan(0.6);
+  expect(third).toBe(0);
+  expect(Math.abs((await page.locator(".story").boundingBox())!.y)).toBeLessThan(2);
+  await page.mouse.wheel(0, -Math.round(span));
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(top + Math.round(span * 1.5) - Math.round(span));
+  await expect(active).toHaveAttribute("data-step", "0");
+  // A chosen stage starts at the beginning of its share of the scroll.
+  await page.locator('[data-step="2"]').click();
+  await expect(active).toHaveAttribute("data-step", "2");
+  expect(Math.abs((await page.evaluate(() => window.scrollY)) - (top + span * 2))).toBeLessThan(2);
+  expect((await fills()).slice(0, 2)).toEqual([1, 1]);
+  await page.mouse.wheel(0, Math.round(span * 3.5));
   await expect(page.locator(".operations")).toBeInViewport();
 });
 
@@ -228,6 +241,9 @@ for (const path of ["/", "/ar"]) {
     await ready(page, path);
     await page.locator(".menu-trigger").press("Enter");
     await expect(page.locator("#navigation .selector")).toHaveCount(0);
+    // Opened from the keyboard, Close shows where focus went.
+    await expect(page.locator("#navigation [data-close]")).toBeFocused();
+    await expect(page.locator("#navigation [data-close]")).toHaveCSS("outline-style", "solid");
     await page.locator("#navigation [data-demo]").click();
     await page.locator("#enquiry [type=submit]").click();
     await expect(page.locator("#field-name")).toBeFocused();
@@ -316,16 +332,28 @@ test.describe("mobile gestures", () => {
       await expect(page.locator(".photo.is-previous")).toHaveCount(0);
       await page.locator(".menu-trigger").tap();
       await expect(page.locator("#navigation")).toBeVisible();
+      // Close takes focus for assistive technology, without a keyboard ring after a tap.
+      const close = page.locator("#navigation [data-close]");
+      await expect(close).toBeFocused();
+      await expect(close).toHaveClass(/quiet-focus/);
+      await expect(close).toHaveCSS("outline-style", "none");
       await page.locator('#navigation a[href="#journey"]').tap();
       await expect(page.locator("#navigation")).toBeHidden();
       await expect(page.locator('[data-step="2"]')).toBeInViewport();
       await scrollStory(page, 0);
-      await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: 190, y: 640 }] });
-      for (const y of [570, 410, 180]) {
+      // A swipe scrolls the pinned journey like any other part of the page.
+      const before = await page.evaluate(() => window.scrollY);
+      await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: 190, y: 660 }] });
+      for (const y of [600, 440, 280, 200, 200]) {
+        await page.waitForTimeout(40);
         await session.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: 190, y }] });
       }
+      // Rest the finger so the release carries no fling.
+      await page.waitForTimeout(160);
+      await session.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: 190, y: 200 }] });
       await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
       await session.detach();
+      await expect.poll(async () => (await page.evaluate(() => window.scrollY)) - before).toBeGreaterThan(380);
       await expect(page.locator('[data-stage="1"]')).toBeVisible();
       await page.locator('[data-step="2"]').tap();
       await expect(page.locator('[data-stage="2"]')).toBeVisible();

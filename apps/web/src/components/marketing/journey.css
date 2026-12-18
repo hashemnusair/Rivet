@@ -27,9 +27,13 @@
     justify-content: center;
   }
   .stage .display {
+    --above: 0.32em;
+    --below: 0.34em;
+    --mask: 0em;
     font-size: clamp(2.6rem, 7.5vw, 9rem);
     letter-spacing: -0.052em;
-    margin-block: 0.32em 0.34em;
+    margin-block: calc(var(--above) - var(--mask)) calc(var(--below) - var(--mask));
+    padding-block: var(--mask);
     line-height: 1.06;
     text-wrap: balance;
     font-weight: 520;
@@ -64,13 +68,67 @@
     gap: 0;
     position: relative;
   }
+  /* Every stage starts on the same line, so the label and title hold their
+     place while the words change. */
   .enhanced .stage {
     grid-area: 1 / 1;
-    align-self: center;
+    align-self: start;
+  }
+  /* One stage is on the line. A passed stage waits above it and a coming one
+     below, so every change travels the way the page is moving. Each title
+     rolls through its own mask; the label and paragraph only step aside. */
+  .enhanced .stage .display {
+    --mask: 0.14em;
+    overflow-y: clip;
+  }
+  .enhanced .stage[data-place="before"] {
+    --off: -1;
   }
   .enhanced .stage[aria-hidden="true"] {
     visibility: hidden;
     pointer-events: none;
+  }
+  .enhanced .stage[aria-hidden="true"] :is(.kicker, .lead) {
+    opacity: 0;
+    transform: translateY(calc(var(--off, 1) * 0.75rem));
+  }
+  .enhanced .stage[aria-hidden="true"] .display > span {
+    opacity: 0;
+    transform: translateY(calc(var(--off, 1) * 100%));
+  }
+  /* The outgoing and incoming titles share one curve, so they travel as a
+     single push. The old words dim as they go and the new ones follow a beat
+     behind. These are plain transitions: a reversal picks up from wherever
+     the words are. */
+  .live .stage {
+    transition: visibility 0s linear var(--quick);
+  }
+  .live .stage[aria-hidden="false"] {
+    transition-delay: 0s;
+  }
+  .live .stage :is(.kicker, .lead) {
+    transition:
+      opacity 90ms linear,
+      transform var(--quick) var(--ease);
+  }
+  .live .stage .display > span {
+    transition:
+      opacity 90ms linear,
+      transform var(--panel) var(--ease);
+  }
+  .live .stage[aria-hidden="false"] .display > span {
+    transition-duration: 1ms, var(--panel);
+    transition-delay: 40ms;
+  }
+  .live .stage[aria-hidden="false"] .kicker {
+    transition:
+      opacity var(--quick) linear 40ms,
+      transform var(--move) var(--ease) 40ms;
+  }
+  .live .stage[aria-hidden="false"] .lead {
+    transition:
+      opacity var(--move) linear 90ms,
+      transform var(--panel) var(--ease) 90ms;
   }
   .enhanced .stage-nav {
     grid-column: 1 / -1;
@@ -99,10 +157,15 @@
     height: 2px;
     background: #464743;
   }
+  /* The bars are one progress line in four parts. While the scene is pinned
+     they follow the page exactly; a chosen stage glides to its place. */
   .stage-nav button::after {
     background: var(--signal);
     transform-origin: left;
-    transform: scaleX(0);
+    transform: scaleX(var(--fill, 0));
+  }
+  .sequence:not(.pinned) .stage-nav button::after,
+  .stage-nav.glide button::after {
     transition: transform var(--move) var(--ease);
   }
   .stage-nav:dir(rtl) button::after {
@@ -111,13 +174,11 @@
   .step-index {
     font: 555 var(--label)/1 var(--font);
     letter-spacing: 0;
+    transition: color var(--quick);
   }
   .stage-nav button[aria-current],
   .stage-nav button:hover {
     color: var(--paper);
-  }
-  .stage-nav button[aria-current]::after {
-    transform: scaleX(1);
   }
   .stage-nav button:focus-visible {
     outline-color: var(--paper);
@@ -125,8 +186,9 @@
   .stage-nav button[aria-current] .step-index {
     color: var(--signal);
   }
+  /* Each stage is read over the same stretch of ordinary scrolling. */
   .sequence.pinned {
-    height: calc(100svh + 132svh);
+    height: calc(100svh + 4 * 42svh);
   }
   .pinned .story {
     position: sticky;
@@ -148,8 +210,9 @@
       margin-top: 0.6em;
     }
     .stage .display {
-      font-size: clamp(2rem, 11vw, 4rem);
-      margin-block: 0.5em;
+      --above: 0.5em;
+      --below: 0.5em;
+      font-size: clamp(2rem, 9.5vw, 4rem);
     }
     .stage .lead {
       max-width: 26em;
