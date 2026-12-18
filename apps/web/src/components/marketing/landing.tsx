@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { toast } from "sonner";
 import { publicDestinationCopy } from "@/components/public/public-plan-copy";
-import { SheetLink } from "@/components/motion/page-sheet";
+import { SheetLink } from "@/components/motion/sheet-link";
 import { SignedInGuard } from "@/components/public/signed-in-guard";
 import { BetaBadge, BetaNotice } from "@/components/shared/beta-badge";
 import { LandingViewer, useLandingViewer } from "./landing-viewer";

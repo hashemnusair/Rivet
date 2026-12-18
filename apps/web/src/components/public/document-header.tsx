@@ -4,7 +4,7 @@ import { useLocale } from "@/lib/i18n/provider";
 import Image from "next/image";
 import { LOCALE_LABELS } from "@/lib/i18n/config";
 import Link from "next/link";
-import { SheetLink } from "@/components/motion/page-sheet";
+import { SheetLink } from "@/components/motion/sheet-link";
 import { usePublicSiteHref } from "@/lib/routing/use-public-site-href";
 import { useEffect, useRef, useState } from "react";
 import { usePublicViewer } from "@/lib/auth/public-viewer";

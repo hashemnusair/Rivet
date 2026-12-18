@@ -17,7 +17,7 @@ import { dirFor } from "@/lib/i18n/config";
 import { getRequestLocale, getRequestUiPreference } from "@/lib/i18n/server";
 import { UI_PREFERENCE_COOKIE } from "@/lib/i18n/preference";
 import { LocalizedToaster } from "@/components/shared/localized-toaster";
-import { PageSheet } from "@/components/motion/page-sheet";
+import { DeferredPageSheet } from "@/components/motion/deferred-page-sheet";
 import { SigningInCover } from "@/components/auth/signing-in-cover";
 import { SIGNING_IN_PRE_PAINT } from "@/lib/auth/signing-in-marker";
 import { NavigationHoldGate } from "@/lib/navigation/navigation-hold";
@@ -157,7 +157,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             </RivetIdentityProvider>
           </ConvexClientProvider>
         </DeferredClerkProvider>
-        <PageSheet />
+        <DeferredPageSheet />
         {/* After every route, so one "Signing you in…" screen stays in place
             from the sign-in page to the page that account lands on. */}
         <SigningInCover />

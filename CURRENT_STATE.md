@@ -1,5 +1,30 @@
 # GymOS / RIVET current implementation state
 
+## Public home: the page sheet's styles load after first paint · 18 December 2026
+
+The home's fourth render-blocking stylesheet (about 6 KB compressed) was the
+page sheet's CSS module, which the root layout imported through
+`<PageSheet />` and the home imported through `SheetLink`. Next's CSS chunking
+merged it with the other CSS modules that follow it (sign-in `login`,
+`document-header`, `rivet-mark-loader`, `workspace-curtain`, `shell-motion`),
+so every page, the home above all, downloaded those too. No sheet can show
+before a sheet link is followed, and the loader and curtain never show on the
+home's first view (the signing-in cover body was already lazy).
+
+`SheetLink`, `startSheet` and `sheetDocument` moved to
+`src/components/motion/sheet-link.tsx`, which has no stylesheet. The root
+layout mounts `DeferredPageSheet` (`deferred-page-sheet.tsx`), which loads the
+player (`page-sheet.tsx` and its CSS) with `import()` once a page with sheet
+links is idle, or when one is pointed at, focused or followed. The import
+resolves only after the chunk's stylesheet has loaded, so the player never
+renders unstyled. `DeferredPageSheet` counts as the player from mount, so a
+link followed before the player is in still starts a sheet, which plays as soon
+as the player renders; if the chunk fails, the link navigates the ordinary way.
+Pages without sheet links (the product screens) never fetch the player.
+`home-styles.test.ts` now fails if the home's static import graph imports any
+CSS module. Not yet checked in a browser or production build: CI's
+`e2e/page-motion.spec.ts` covers the sheet on the home, sign-in and documents.
+
 ## Public home: its own stylesheet · 16 December 2026
 
 The home no longer downloads the product stylesheet (about 24 KB compressed

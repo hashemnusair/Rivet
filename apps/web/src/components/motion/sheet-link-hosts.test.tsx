@@ -1,7 +1,7 @@
 // @vitest-environment-options {"url":"https://www.rivetjo.com/login"}
 import { render } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { SheetLink } from "./page-sheet";
+import { SheetLink } from "./sheet-link";
 
 vi.mock("next/navigation", () => ({
   usePathname: () => "/login",

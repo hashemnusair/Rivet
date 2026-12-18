@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { PageSheet, SheetLink, sheetDocument, startSheet } from "./page-sheet";
+import { PageSheet } from "./page-sheet";
+import { SheetLink, sheetDocument, startSheet } from "./sheet-link";
 import { IDLE_SHEET, SHEET_ENTRY_ID, sheetCarries, sheetRoute, sheetStore, sheetTarget } from "./sheet-store";
 import { drawingSvg } from "@/app/login/sign-in-drawings";
 import { SHEET_ENTRY_PRE_PAINT, svgUrl } from "./sheet-entry";

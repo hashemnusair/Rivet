@@ -1,10 +1,10 @@
 "use client";
 
-import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useSyncExternalStore, type ComponentProps } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { cn } from "@/lib/utils/cn";
-import { ART_VIEWBOX, IDLE_SHEET, OPENING_DRAWING, sheetRoute, sheetStore, sheetTarget, type SheetDock } from "./sheet-store";
+import { ART_VIEWBOX, IDLE_SHEET, OPENING_DRAWING, sheetStore, type SheetDock } from "./sheet-store";
+import { crossesHost, loadDrawing, sheetDocument } from "./sheet-link";
 import styles from "./page-sheet.module.css";
 
 /*
@@ -24,22 +24,7 @@ import styles from "./page-sheet.module.css";
  * pages keep their short entrance.
  */
 
-const loadDrawing = () => import("@/app/login/sign-in-art");
 const SheetDrawing = lazy(() => loadDrawing().then((module) => ({ default: module.DrawingLoop })));
-
-let drawingPrefetched = false;
-
-/**
- * Fetches the drawing once a page with sheet links is idle. A phone has no
- * hover to fetch it on, so without this the first sheet would play without
- * its drawing and show it late.
- */
-function prefetchDrawing() {
-  if (drawingPrefetched) return;
-  drawingPrefetched = true;
-  if (typeof window.requestIdleCallback === "function") window.requestIdleCallback(() => void loadDrawing(), { timeout: 4000 });
-  else window.setTimeout(() => void loadDrawing(), 1500);
-}
 
 /** Matches `--cover-ms` and `--uncover-ms` in the stylesheet: the sheet fading on, and off. */
 const RACK_MS = 280;
@@ -66,56 +51,6 @@ const LAND_LIMIT_MS = 1600;
 /** The drawing's pace on the sheet: a little quicker than on the sign-in page. */
 const DRAW_PACE = 0.3;
 
-const reducedMotion = () => typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-
-/** How the sheet loads a page the ordinary way. One place, so tests can watch it: jsdom cannot navigate. */
-export const sheetDocument = { load: (target: string) => window.location.assign(target) };
-
-/** Whether a sheet's target is on another RIVET host, so this document is left behind. */
-const crossesHost = (target: string) => new URL(target, window.location.href).origin !== window.location.origin;
-
-const preconnected = new Set<string>();
-
-/**
- * Opens the connection to another RIVET host a link goes to, so its page
- * starts loading sooner. Safari has no speculation rules to fetch it ahead.
- */
-function preconnect(href: string) {
-  const target = sheetTarget(href, window.location.href);
-  if (!target || !crossesHost(target)) return;
-  const { origin } = new URL(target);
-  if (preconnected.has(origin)) return;
-  preconnected.add(origin);
-  const link = document.createElement("link");
-  link.rel = "preconnect";
-  link.href = origin;
-  document.head.appendChild(link);
-}
-
-const warmed = new Set<string>();
-
-/**
- * Fetches the stylesheets a page on another host needs before it can paint,
- * while the drawing plays. Every RIVET host serves the same build, so they are
- * this page's own, from that host. Its scripts stay on their own host
- * (`script-src 'self'`); the page paints without them.
- */
-function warmStylesheets(target: string) {
-  const { origin } = new URL(target);
-  for (const sheet of document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"][href]')) {
-    const url = new URL(sheet.href);
-    if (url.origin !== window.location.origin || !url.pathname.startsWith("/_next/static/")) continue;
-    const href = `${origin}${url.pathname}${url.search}`;
-    if (warmed.has(href)) continue;
-    warmed.add(href);
-    const link = document.createElement("link");
-    link.rel = "preload";
-    link.as = "style";
-    link.href = href;
-    document.head.appendChild(link);
-  }
-}
-
 /** The art panel a sheet can land its drawing on, when it is on screen. */
 function dockFor(dock: SheetDock | null): HTMLElement | null {
   if (!dock) return null;
@@ -130,60 +65,9 @@ function settle() {
 }
 
 /**
- * Starts a sheet to `href` when it goes to a public/sign-in page on this origin
- * or another RIVET host. Anything else (an external site, the page already open,
- * reduced motion, a sheet already playing) is left to ordinary navigation.
+ * Plays every sheet. Mounted once, in the root layout (by `DeferredPageSheet`,
+ * once a sheet link has asked for it), so it outlives the pages it moves between.
  */
-export function startSheet(href: string): boolean {
-  if (!sheetStore.hasPlayer() || sheetStore.get().phase !== "idle" || reducedMotion()) return false;
-  const target = sheetTarget(href, window.location.href);
-  if (!target) return false;
-  const route = sheetRoute(new URL(target, window.location.href).pathname)!;
-  void loadDrawing();
-  if (crossesHost(target)) warmStylesheets(target);
-  sheetStore.set({
-    phase: "rack",
-    target,
-    from: window.location.pathname,
-    dock: route.dock ?? null,
-    landing: false,
-    startedAt: performance.now(),
-  });
-  return true;
-}
-
-/**
- * A link that goes by sheet when it can and is an ordinary `Link` otherwise.
- * Its own `onClick` runs first and may cancel the navigation; new-tab and
- * modified clicks are the browser's. The drawing is fetched once the page is
- * idle, or sooner on hover or focus; another host is connected to at once.
- */
-export function SheetLink({ href, onClick, onPointerEnter, onFocus, ...props }: Omit<ComponentProps<typeof Link>, "href"> & { href: string }) {
-  useEffect(prefetchDrawing, []);
-  useEffect(() => preconnect(href), [href]);
-  return (
-    <Link
-      {...props}
-      href={href}
-      onPointerEnter={(event) => {
-        onPointerEnter?.(event);
-        void loadDrawing();
-      }}
-      onFocus={(event) => {
-        onFocus?.(event);
-        void loadDrawing();
-      }}
-      onClick={(event) => {
-        onClick?.(event);
-        if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-        if (props.target && props.target !== "_self") return;
-        if (startSheet(href)) event.preventDefault();
-      }}
-    />
-  );
-}
-
-/** Plays every sheet. Mounted once, in the root layout, so it outlives the pages it moves between. */
 export function PageSheet() {
   const sheet = useSyncExternalStore(sheetStore.subscribe, sheetStore.get, () => IDLE_SHEET);
   const router = useRouter();

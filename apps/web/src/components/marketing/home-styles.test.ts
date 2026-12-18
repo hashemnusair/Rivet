@@ -24,16 +24,19 @@ function resolveImport(specifier: string, from: string): string | null {
   return null;
 }
 
-function homeGraph(): string[] {
+/** Every file the home can render; `initial` leaves out what it only fetches later with `import()`. */
+function homeGraph({ initial = false } = {}): string[] {
   const seen = new Set<string>();
   const stack = ENTRY_POINTS.map((entry) => join(WEB, entry));
-  const importPattern = /(?:import|export)[^'"]*?from\s+['"]([^'"]+)['"]|import\(\s*['"]([^'"]+)['"]\s*\)/g;
+  const importPattern = initial
+    ? /(?:import|export)[^'"]*?from\s+['"]([^'"]+)['"]()/g
+    : /(?:import|export)[^'"]*?from\s+['"]([^'"]+)['"]|import\(\s*['"]([^'"]+)['"]\s*\)/g;
   while (stack.length) {
     const file = stack.pop()!;
     if (seen.has(file)) continue;
     seen.add(file);
     for (const match of readFileSync(file, "utf8").matchAll(importPattern)) {
-      const target = resolveImport(match[1] ?? match[2]!, file);
+      const target = resolveImport(match[1] || match[2]!, file);
       if (target && !target.includes(".test.")) stack.push(target);
     }
   }
@@ -58,6 +61,18 @@ describe("the public home's stylesheet", () => {
   it("never pulls the product stylesheet into the home", () => {
     const offenders = homeGraph()
       .filter((file) => /import\s+["'](?:@\/app\/|\.\/|\.\.\/)*globals\.css["']/.test(readFileSync(file, "utf8")))
+      .map((file) => relative(WEB, file));
+    expect(offenders).toEqual([]);
+  });
+
+  // A CSS module the home imports before its first paint is a render-blocking
+  // stylesheet, and Next merges it with other screens' CSS modules (the sheet's
+  // used to bring the sign-in, document and workspace loader styles along).
+  // Motion the home only shows after an interaction is fetched with `import()`
+  // (see src/components/motion/deferred-page-sheet.tsx).
+  it("loads no CSS module before the home's first paint", () => {
+    const offenders = homeGraph({ initial: true })
+      .filter((file) => /from\s+["'][^"']+\.module\.css["']/.test(readFileSync(file, "utf8")))
       .map((file) => relative(WEB, file));
     expect(offenders).toEqual([]);
   });

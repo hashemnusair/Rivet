@@ -8,7 +8,7 @@ import { useState } from "react";
 import { usePublicViewer } from "@/lib/auth/public-viewer";
 import { LEGAL_LINKS, RIVET_CONTACT } from "@/lib/rivet-contact";
 import { publicDestinationCopy } from "@/components/public/public-plan-copy";
-import { SheetLink } from "@/components/motion/page-sheet";
+import { SheetLink } from "@/components/motion/sheet-link";
 import { BetaBadge, BetaNotice } from "@/components/shared/beta-badge";
 
 /**

@@ -4,7 +4,7 @@ import Image from "next/image";
 import { ArrowRightLeft, Banknote, CreditCard } from "lucide-react";
 import { useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
-import { SheetLink } from "@/components/motion/page-sheet";
+import { SheetLink } from "@/components/motion/sheet-link";
 import { formatPublicJod, publicPlanDetails, publicDestinationCopy } from "@/components/public/public-plan-copy";
 import { useOfferCopy } from "@/components/public/website-offer";
 import { useLandingViewer } from "./landing-viewer";

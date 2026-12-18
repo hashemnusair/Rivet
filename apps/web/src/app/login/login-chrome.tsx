@@ -10,7 +10,7 @@ import { BetaBadge, BetaNotice } from "@/components/shared/beta-badge";
 import { monaSansText } from "./mona-sans";
 import { LOCALE_LABELS } from "@/lib/i18n/config";
 import { useLocale, useT } from "@/lib/i18n/provider";
-import { SheetLink } from "@/components/motion/page-sheet";
+import { SheetLink } from "@/components/motion/sheet-link";
 import { useNightChrome } from "@/components/public/use-night-chrome";
 import { useCanonicalHref } from "@/lib/routing/use-canonical-href";
 import { cn } from "@/lib/utils/cn";
