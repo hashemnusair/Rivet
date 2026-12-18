@@ -164,6 +164,7 @@ export const communicationCompletion = {
       platform_card_payment_failed: {
         subject: "Your card payment to RIVET did not go through",
         body: "We could not charge your card for your RIVET renewal. Your gym keeps working for now. Pay the invoice by card, CliQ or bank transfer by the date below. If it is not paid by then, your gym's access stops until it is paid.",
+        bodyManual: "We could not charge your card for your RIVET renewal. Your gym keeps working. Pay the invoice by card, CliQ or bank transfer by the due date below.",
         action: "Pay now",
       },
       platform_subscription_suspended: {

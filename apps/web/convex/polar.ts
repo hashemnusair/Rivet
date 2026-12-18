@@ -31,7 +31,8 @@ import { notifyPlatformAdmins } from "./notificationDelivery";
 import { enqueueOperationalEmail } from "./operationalEmail";
 import { intervalOf, invoiceCardCharge, loadPlanPrices, recurringCardCharge, renewalCycleKey, renewalInvoiceData } from "./renewalInvoice";
 import { submittedPayment } from "./subscriptionInvoiceProtection";
-import { cardEndedManualDueAt, cardLockoutAt } from "./subscriptionTerm";
+import { cardEndedManualDueAt, cardLockoutAt, cardTermsAgreed } from "./subscriptionTerm";
+import { CARD_PAYMENT_TERMS_VERSION } from "./legalAgreementText";
 import {
   CARD_CHARGE_CURRENCY_CODE,
   POLAR_API_VERSION,
@@ -155,6 +156,10 @@ export const checkoutContext = internalQuery({
     if (!canPayPlatformInvoices(actor)) domainError("FORBIDDEN", "Only the gym owner can set up card payments.", { correlationId: actor.correlationId });
     const organization = await ctx.db.get(actor.organization._id);
     if (!organization) domainError("NOT_FOUND", "Gym not found.", { correlationId: actor.correlationId });
+    // The card payment terms (US dollars, automatic renewal, the 3-day rule)
+    // bind only a gym that agreed to them: agreement 1.4 or later, or the
+    // acceptance `startCardCheckout` records first. Never a checkout without.
+    if (!cardTermsAgreed(organization)) domainError("CONFLICT", "Accept the card payment terms before you pay by card.", { correlationId: actor.correlationId, message: { key: "apiErrors.cardTermsRequired" }, details: { reason: "card_terms_required", termsVersion: CARD_PAYMENT_TERMS_VERSION } });
     const row = await checkoutInvoiceRow(ctx, organization);
     const unpaid = row && ["open", "past_due", "failed"].includes(text(record(row.data).status));
     // Only the invoice the payment page offers, so card never pays a
@@ -237,9 +242,71 @@ export const recordCheckoutStarted = internalMutation({
 });
 
 /**
+ * Records that the gym accepted the card payment terms (agreement 1.4,
+ * section 4, third paragraph: US dollars, the 2% fee, automatic renewal and
+ * the 3-day rule after a failed card renewal) before its first card checkout.
+ * For a gym whose signed agreement is older than 1.4. Who, when and which
+ * terms version go on the organization and into an immutable audit event in
+ * both the gym's activity log and the platform log. The first acceptance
+ * stands; a repeat changes nothing.
+ */
+export const acceptCardPaymentTerms = internalMutation({
+  args: { termsVersion: v.string(), organizationId: v.optional(v.string()), correlationId: v.optional(v.string()) },
+  handler: async (ctx, args): Promise<void> => {
+    const actor = await requireBillingActor(ctx, { organizationId: args.organizationId, correlationId: args.correlationId });
+    if (!canPayPlatformInvoices(actor)) domainError("FORBIDDEN", "Only the gym owner can set up card payments.", { correlationId: actor.correlationId });
+    const organization = await ctx.db.get(actor.organization._id);
+    if (!organization) domainError("NOT_FOUND", "Gym not found.", { correlationId: actor.correlationId });
+    if (cardTermsAgreed(organization)) return;
+    // The owner must have been shown the terms this server enforces.
+    if (args.termsVersion !== CARD_PAYMENT_TERMS_VERSION) domainError("CONFLICT", "The card payment terms have changed. Refresh the payment page and read them again.", { correlationId: actor.correlationId, message: { key: "apiErrors.cardTermsChanged" }, details: { reason: "card_terms_version", termsVersion: CARD_PAYMENT_TERMS_VERSION } });
+    const now = Date.now();
+    const acceptance = { termsVersion: CARD_PAYMENT_TERMS_VERSION, source: "card_checkout" as const, acceptedAt: now, acceptedByUserId: actor.user._id, acceptedByName: actor.user.fullName };
+    await ctx.db.patch(organization._id, { cardPaymentTerms: acceptance, updatedAt: now });
+    const after = { termsVersion: CARD_PAYMENT_TERMS_VERSION, source: "card_checkout", acceptedAt: iso(now), acceptedBy: publicUserId(actor.user), acceptedByName: actor.user.fullName, acceptedByRole: actor.role };
+    const summary = `${actor.user.fullName} accepted the card payment terms (agreement ${CARD_PAYMENT_TERMS_VERSION}, section 4) for ${organization.name}`;
+    await ctx.db.insert("auditEvents", {
+      organizationId: organization._id,
+      publicId: `audit-${crypto.randomUUID()}`,
+      actorUserId: actor.user._id,
+      actorPublicId: publicUserId(actor.user),
+      actorName: actor.user.fullName,
+      actorRole: actor.role,
+      category: "legal",
+      action: "legal.card_terms.accept",
+      entityType: "platform_gym",
+      entityPublicId: publicOrganizationId(organization),
+      entityLabel: organization.name,
+      summary,
+      before: { cardPaymentTerms: null },
+      after,
+      correlationId: actor.correlationId,
+      occurredAt: now,
+    });
+    await ctx.db.insert("platformAuditEvents", {
+      publicId: crypto.randomUUID(),
+      actorUserId: actor.user._id,
+      actorPublicId: publicUserId(actor.user),
+      actorName: actor.user.fullName,
+      action: "subscription.card_terms.accepted",
+      entityType: "platform_gym",
+      entityPublicId: publicOrganizationId(organization),
+      entityLabel: organization.name,
+      summary,
+      before: { cardPaymentTerms: null },
+      after,
+      correlationId: actor.correlationId,
+      occurredAt: now,
+    });
+  },
+});
+
+/**
  * Opens a Polar checkout and returns where to send the owner. With
  * `input.setup`, saves the card for the next renewal date instead of paying
- * an invoice.
+ * an invoice. A gym that has not agreed to the card payment terms must send
+ * `acceptCardTerms: true` with the `cardTermsVersion` it was shown; the
+ * acceptance is recorded before the checkout context is checked.
  */
 export const startCardCheckout = action({
   args: actionArgs,
@@ -251,6 +318,7 @@ export const startCardCheckout = action({
     const input = record(args.input);
     const setup = input.setup === true;
     const invoiceId = text(input.invoiceId, 80);
+    if (input.acceptCardTerms === true) await ctx.runMutation(internal.polar.acceptCardPaymentTerms, { termsVersion: text(input.cardTermsVersion, 80), ...request });
     const context: CheckoutContext = await ctx.runQuery(internal.polar.checkoutContext, { ...(setup ? { setup: true } : { invoiceId }), ...request });
     const urls = billingReturnUrls(process.env.RIVET_SITE_URL ?? "https://www.rivetjo.com");
     const checkout = await polarPost(config.baseUrl, config.accessToken, "/checkouts/", checkoutRequestBody({
@@ -665,16 +733,27 @@ async function applySubscription(ctx: MutationCtx, base: EventBase, subscription
   }
 
   // The renewal charge failed: the gym keeps working, gets an invoice it can
-  // pay any way, a warning, and the day its access stops.
+  // pay any way, a warning, and the day its access stops. A gym that has not
+  // agreed to the card payment terms (an agreement older than 1.4, and no
+  // acceptance in the card panel) is never held to the 3-day rule: its
+  // invoice gets the manual due date and its signed agreement's suspension
+  // window, and the email says so.
   if (failedNow && boundary !== undefined) {
+    const agreed = cardTermsAgreed(organization);
+    const existing = (await organizationInvoices(ctx, organizationId)).find((candidate) => record(candidate.data).cycleKey === renewalCycleKey(organization, intervalOf(organization.billingInterval), boundary));
+    const previousDue = Date.parse(text(record(record(existing?.data).cardSchedule).manualDueAt) || text(record(existing?.data).dueAt));
     const lockoutAt = cardLockoutAt({ boundary, providerPeriodEndsAt: organization.cardAutoPayPeriodEndsAt });
-    let row = await ensureCardCycleInvoice(ctx, { organization: { ...organization, polarSubscriptionId: subscription.id }, boundary, dueAt: lockoutAt, now, issuedBy: "card_payment_failed", reason: `Polar ${base.eventType} for subscription ${subscription.id}.`, correlationId });
+    const dueAt = agreed ? lockoutAt : cardEndedManualDueAt({ boundary, ...(Number.isFinite(previousDue) ? { previousDueAt: previousDue } : {}), now });
+    let row = await ensureCardCycleInvoice(ctx, { organization: { ...organization, polarSubscriptionId: subscription.id }, boundary, dueAt, now, issuedBy: "card_payment_failed", reason: `Polar ${base.eventType} for subscription ${subscription.id}.`, correlationId });
     // The invoice the card was scheduled to pay: no longer waiting for the
-    // card, and due on the day access stops.
-    if (row && SETTLEABLE.includes(text(record(row.data).status)) && text(record(row.data).dueAt) !== iso(lockoutAt)) {
+    // card, and due on the day access stops (or the manual due date).
+    if (row && SETTLEABLE.includes(text(record(row.data).status)) && (text(record(row.data).dueAt) !== iso(dueAt) || record(row.data).cardSchedule !== undefined)) {
       const { cardSchedule: _cardSchedule, ...rest } = record(row.data);
       void _cardSchedule;
-      await ctx.db.patch(row._id, { data: { ...rest, dueAt: iso(lockoutAt), cardFailed: { subscriptionId: subscription.id, failedAt: iso(now), lockoutAt: iso(lockoutAt) }, updatedAt: iso(now) }, updatedAt: now });
+      const cardFailed = agreed
+        ? { subscriptionId: subscription.id, failedAt: iso(now), lockoutAt: iso(lockoutAt) }
+        : { subscriptionId: subscription.id, failedAt: iso(now), manualTerms: true };
+      await ctx.db.patch(row._id, { data: { ...rest, dueAt: iso(dueAt), cardFailed, updatedAt: iso(now) }, updatedAt: now });
       row = await ctx.db.get(row._id);
     }
     const recipient = await ownerRecipient(ctx, organizationId);
@@ -683,12 +762,12 @@ async function applySubscription(ctx: MutationCtx, base: EventBase, subscription
       await enqueueOperationalEmail(ctx, {
         organizationId,
         kind: "platform_card_payment_failed",
-        templateVersion: "platform-card-payment-failed-v1",
+        templateVersion: agreed ? "platform-card-payment-failed-v1" : "platform-card-payment-failed-manual-v1",
         recipientReference: recipient.reference,
         recipientEmail: recipient.email,
         relatedEntityType: "platform_invoice",
         relatedEntityPublicId: row.publicId,
-        facts: { type: "invoice", invoiceNumber: row.publicId, amountMinor: Number(invoice.amountMinor ?? 0), currency: text(invoice.currency) || "JOD", periodStart: text(invoice.periodStart) || undefined, periodEnd: text(invoice.periodEnd) || undefined, dueAt: iso(lockoutAt) },
+        facts: { type: "invoice", invoiceNumber: row.publicId, amountMinor: Number(invoice.amountMinor ?? 0), currency: text(invoice.currency) || "JOD", periodStart: text(invoice.periodStart) || undefined, periodEnd: text(invoice.periodEnd) || undefined, dueAt: iso(dueAt), ...(agreed ? {} : { cardManualTerms: true }) },
         dedupeKey: `platform-card-payment-failed:${text(invoice.cycleKey, 500)}`,
       });
     }

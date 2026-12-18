@@ -21,6 +21,7 @@ import {
   type CardCharge,
 } from "./polarModel";
 import { polarSigningKeys, verifyStandardWebhook } from "./webhookSignature";
+import { CARD_PAYMENT_TERMS_VERSION } from "./legalAgreementText";
 
 declare global { interface ImportMeta { glob(pattern: string): Record<string, () => Promise<unknown>>; } }
 const modules = import.meta.glob("./**/*.ts");
@@ -82,6 +83,8 @@ type SeedOptions = {
   status?: "active" | "trial" | "past_due" | "pending_payment" | "suspended";
   plan?: "Basic" | "Pro";
   organization?: Record<string, unknown>;
+  /** The gym agreed to the card payment terms (agreement 1.4 or the card panel). Default true; false is a gym on an older agreement. */
+  cardTerms?: boolean;
 };
 
 async function seed(t: TestConvex<typeof schema>, options: SeedOptions = {}): Promise<Seeded> {
@@ -99,6 +102,7 @@ async function seed(t: TestConvex<typeof schema>, options: SeedOptions = {}): Pr
     const branch = await ctx.db.insert("branches", { organizationId, publicId: "branch-card", name: "Main", code: "MAIN", active: true, status: "active", createdAt: now, updatedAt: now });
     const owner = await ctx.db.insert("users", { publicId: "owner-card", authSubject: "clerk-owner-card", email: "owner@card.example", fullName: "Card Owner", platformAdmin: false, status: "active", createdAt: now, updatedAt: now });
     await ctx.db.insert("organizationMemberships", { organizationId, userId: owner, role: "owner", branchIds: [branch], branchScope: "all", active: true, invitationStatus: "accepted", createdAt: now, updatedAt: now });
+    if (options.cardTerms !== false) await ctx.db.patch(organizationId, { cardPaymentTerms: { termsVersion: CARD_PAYMENT_TERMS_VERSION, source: "agreement", acceptedAt: now, acceptedByUserId: owner, acceptedByName: "Card Owner", agreementReference: "RVT-TEST" } });
     const desk = await ctx.db.insert("users", { publicId: "desk-card", authSubject: "clerk-desk-card", email: "desk@card.example", fullName: "Desk", platformAdmin: false, status: "active", createdAt: now, updatedAt: now });
     await ctx.db.insert("organizationMemberships", { organizationId, userId: desk, role: "receptionist", branchIds: [branch], branchScope: "selected", active: true, invitationStatus: "accepted", createdAt: now, updatedAt: now });
     await ctx.db.insert("users", { publicId: "admin-card", authSubject: "clerk-admin-card", email: "admin@card.example", fullName: "Platform Admin", platformAdmin: true, status: "active", createdAt: now, updatedAt: now });
@@ -839,6 +843,86 @@ describe("two checkouts for one gym", () => {
     expect(after.audits.filter((event) => event.action === "invoice.card_payment")).toHaveLength(1);
     expect(after.audits.map((event) => event.action)).toContain("subscription.card_auto_pay.revoked");
     expect(after.notifications.filter((row) => row.kind === "platform_card_payment_attention").length).toBeGreaterThanOrEqual(2);
+  });
+});
+
+describe("card payment terms: only a gym that agreed is held to the 3-day rule", () => {
+  beforeEach(() => configure());
+
+  it("a gym on an older agreement must accept the card terms before any checkout; the acceptance is recorded with who, when and which version", async () => {
+    const t = convexTest(schema, modules);
+    await seed(t, { cardTerms: false });
+    const polar = stubPolar(() => ({ status: 201, body: { id: "chk-1", url: "https://sandbox.polar.sh/checkout/chk-1", status: "open" } }));
+    expect((await checkoutFor(t)).card).toMatchObject({ available: true, termsRequired: true, termsVersion: CARD_PAYMENT_TERMS_VERSION });
+    const owner = t.withIdentity({ subject: "clerk-owner-card" });
+    // No acceptance, or an acceptance of terms the server no longer shows: refused, and Polar is never called.
+    await expect(owner.action(api.polar.startCardCheckout, { input: { invoiceId: "INV-CARD", organizationId: "org-card" } })).rejects.toMatchObject({ data: expect.objectContaining({ code: "CONFLICT", details: expect.objectContaining({ reason: "card_terms_required" }) }) });
+    await expect(owner.action(api.polar.startCardCheckout, { input: { setup: true, organizationId: "org-card" } })).rejects.toMatchObject({ data: expect.objectContaining({ code: "CONFLICT" }) });
+    await expect(owner.action(api.polar.startCardCheckout, { input: { invoiceId: "INV-CARD", organizationId: "org-card", acceptCardTerms: true, cardTermsVersion: "1.3 · 9 November 2026" } })).rejects.toMatchObject({ data: expect.objectContaining({ code: "CONFLICT", details: expect.objectContaining({ reason: "card_terms_version" }) }) });
+    // Staff who cannot pay cannot accept for the gym either.
+    const desk = t.withIdentity({ subject: "clerk-desk-card" });
+    await expect(desk.action(api.polar.startCardCheckout, { input: { invoiceId: "INV-CARD", organizationId: "org-card", acceptCardTerms: true, cardTermsVersion: CARD_PAYMENT_TERMS_VERSION } })).rejects.toMatchObject({ data: expect.objectContaining({ code: "FORBIDDEN" }) });
+    expect(polar.calls()).toHaveLength(0);
+    let after = await state(t);
+    expect(after.organization.cardPaymentTerms).toBeUndefined();
+
+    expect(await owner.action(api.polar.startCardCheckout, { input: { invoiceId: "INV-CARD", organizationId: "org-card", acceptCardTerms: true, cardTermsVersion: CARD_PAYMENT_TERMS_VERSION }, correlationId: "cor-terms" })).toEqual({ checkoutUrl: "https://sandbox.polar.sh/checkout/chk-1" });
+    after = await state(t);
+    expect(after.organization.cardPaymentTerms).toMatchObject({ termsVersion: CARD_PAYMENT_TERMS_VERSION, source: "card_checkout", acceptedByName: "Card Owner" });
+    expect(after.organization.cardPaymentTerms!.acceptedAt).toBeGreaterThan(0);
+    expect(after.audits.map((event) => event.action)).toEqual(["subscription.card_terms.accepted", "invoice.card_checkout_started"]);
+    expect(after.audits[0]).toMatchObject({ actorPublicId: "owner-card", entityPublicId: "org-card", correlationId: "cor-terms", after: expect.objectContaining({ termsVersion: CARD_PAYMENT_TERMS_VERSION, source: "card_checkout", acceptedBy: "owner-card" }) });
+    const gymAudit = await t.run(async (ctx) => (await ctx.db.query("auditEvents").collect()).filter((event) => event.action === "legal.card_terms.accept"));
+    expect(gymAudit).toEqual([expect.objectContaining({ category: "legal", actorRole: "owner", entityPublicId: "org-card", after: expect.objectContaining({ termsVersion: CARD_PAYMENT_TERMS_VERSION }) })]);
+    // Accepted once: the panel stops asking and a repeat records nothing new.
+    expect((await checkoutFor(t)).card).toMatchObject({ termsRequired: false });
+    await owner.action(api.polar.startCardCheckout, { input: { invoiceId: "INV-CARD", organizationId: "org-card", acceptCardTerms: true, cardTermsVersion: CARD_PAYMENT_TERMS_VERSION } });
+    expect((await state(t)).audits.filter((event) => event.action === "subscription.card_terms.accepted")).toHaveLength(1);
+  });
+
+  it("a gym that signed agreement 1.4 pays by card without a second confirmation", async () => {
+    const t = convexTest(schema, modules);
+    await seed(t);
+    stubPolar(() => ({ status: 201, body: { id: "chk-1", url: "https://sandbox.polar.sh/checkout/chk-1", status: "open" } }));
+    expect((await checkoutFor(t)).card).toMatchObject({ termsRequired: false });
+    const owner = t.withIdentity({ subject: "clerk-owner-card" });
+    expect(await owner.action(api.polar.startCardCheckout, { input: { invoiceId: "INV-CARD", organizationId: "org-card" } })).toEqual({ checkoutUrl: "https://sandbox.polar.sh/checkout/chk-1" });
+  });
+
+  it("a failed card renewal at a gym that never agreed falls back to the manual rules: 14 days to pay, the old suspension window, no 3-day lockout", async () => {
+    vi.stubEnv("RIVET_SUBSCRIPTION_RECONCILIATION_ENABLED", "1");
+    stubPolar();
+    const t = convexTest(schema, modules);
+    // A card subscription that predates the terms gate (for example set up in a preview).
+    const seeded = await seed(t, { boundary: Date.now() + DAY, cardTerms: false });
+    const metadata = { rivet_organization_id: "org-card", rivet_invoice_id: "INV-CARD", rivet_cycle_key: seeded.cycleKey, rivet_card_mode: "scheduled" };
+    expect(await deliver(t, subscriptionPayload("subscription.created", { status: "trialing", current_period_end: new Date(seeded.boundary).toISOString(), metadata }))).toEqual({ outcome: "applied" });
+    const failedAt = Date.now();
+    expect(await deliver(t, subscriptionPayload("subscription.past_due", { status: "past_due", current_period_end: new Date(seeded.boundary).toISOString(), modified_at: new Date(Date.now() + 1_000).toISOString() }))).toEqual({ outcome: "applied" });
+    let after = await state(t);
+    expect(after.organization).toMatchObject({ cardAutoPay: "failed", status: "active" });
+    const dueAt = Date.parse(String(invoiceData(after.invoices[0]).dueAt));
+    // 14 days to pay from the failure, never the lockout day.
+    expect(dueAt).toBeGreaterThanOrEqual(failedAt + 14 * DAY);
+    expect(dueAt).toBeLessThan(failedAt + 14 * DAY + 60_000);
+    expect(invoiceData(after.invoices[0])).toMatchObject({ status: "open", cardFailed: expect.objectContaining({ manualTerms: true }) });
+    expect(invoiceData(after.invoices[0]).cardFailed).not.toHaveProperty("lockoutAt");
+    expect(after.emails.map((row) => row.kind)).toEqual(["platform_card_payment_failed"]);
+    expect(after.emails[0]!.templateVersion).toBe("platform-card-payment-failed-manual-v1");
+    expect(after.emails[0]!.text).toContain("by the due date below");
+    expect(after.emails[0]!.text).not.toContain("access stops");
+    // The payment page and the warning give the manual access date, not a lockout date.
+    const checkout = await checkoutFor(t);
+    expect(checkout.card).not.toHaveProperty("lockoutAt");
+    expect(checkout.accessEndsAt).toBe(new Date(dueAt + 21 * DAY).toISOString());
+    // Day 3 passes with no suspension; the manual window still applies.
+    expect(await t.mutation(internal.subscriptionReconciliation.reconcile, { now: seeded.boundary + 3 * DAY })).toMatchObject({ suspended: 0 });
+    expect(await t.mutation(internal.subscriptionReconciliation.reconcile, { now: dueAt + 21 * DAY - 1 })).toMatchObject({ suspended: 0 });
+    after = await state(t);
+    expect(after.organization.status).not.toBe("suspended");
+    expect(after.organization.cardAutoPayEndedReason).toBeUndefined();
+    expect(await t.mutation(internal.subscriptionReconciliation.reconcile, { now: dueAt + 21 * DAY })).toMatchObject({ suspended: 1 });
+    expect((await state(t)).emails.find((row) => row.kind === "platform_subscription_suspended")?.templateVersion).not.toBe("platform-subscription-suspended-card-v1");
   });
 });
 

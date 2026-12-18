@@ -5,10 +5,11 @@ import type { MutationCtx, QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { domainError, publicOrganizationId, publicUserId, requireBillingActor, requirePlatformAdmin, requireReason, type ActorContext, type RequestArgs } from "./security";
 import { gymMonthlyPriceMinor, termPriceMinor } from "./planCatalogue";
-import { CARD_PAYMENT_LOCKOUT_DAYS, DAY_MS, MANUAL_PAYMENT_ADVANCE_DAYS, PAYMENT_TERM_DAYS, cardLockoutAt, cardRenewalStage, fundedSubscriptionValue, invoiceAccessEndsAt, upgradeActivation, termChange, termEnd, type BillingInterval, type CardRenewalStage, type OutgoingTerm } from "./subscriptionTerm";
+import { CARD_PAYMENT_LOCKOUT_DAYS, DAY_MS, MANUAL_PAYMENT_ADVANCE_DAYS, PAYMENT_TERM_DAYS, cardLockoutAt, cardRenewalStage, cardTermsAgreed, fundedSubscriptionValue, invoiceAccessEndsAt, upgradeActivation, termChange, termEnd, type BillingInterval, type CardRenewalStage, type OutgoingTerm } from "./subscriptionTerm";
 import { CARD_CHARGE_CURRENCY_CODE, CARD_FOREIGN_CURRENCY_FEE_BASIS_POINTS, cardCheckoutAvailability, isLiveCardState, polarConfig, type CardUnavailableReason } from "./polarModel";
 import { invoiceCardCharge, loadPlanPrices, recurringCardCharge } from "./renewalInvoice";
 import { pendingOnboardingFee } from "./onboardingBilling";
+import { CARD_PAYMENT_TERMS_VERSION } from "./legalAgreementText";
 import {
   DEFAULT_WEBSITE_PLACES,
   DEFAULT_WEBSITE_PRICE_MINOR,
@@ -366,7 +367,7 @@ function cardBoundary(organization: Doc<"organizations">): number | undefined {
 export function cardRenewalFor(organization: Doc<"organizations">, now: number): { stage: CardRenewalStage; lockoutAt?: number } {
   const boundary = cardBoundary(organization);
   if (boundary === undefined) return { stage: "manual" };
-  const input = { state: organization.cardAutoPay, failedBoundary: organization.cardAutoPayFailedBoundary, boundary, providerPeriodEndsAt: organization.cardAutoPayPeriodEndsAt, now };
+  const input = { state: organization.cardAutoPay, failedBoundary: organization.cardAutoPayFailedBoundary, boundary, providerPeriodEndsAt: organization.cardAutoPayPeriodEndsAt, now, cardTermsAgreed: cardTermsAgreed(organization) };
   const stage = cardRenewalStage(input);
   return stage === "manual" ? { stage } : { stage, lockoutAt: cardLockoutAt(input) };
 }
@@ -416,6 +417,9 @@ export async function cardPaymentView(ctx: ReadContext, organization: Doc<"organ
       feeBasisPoints: CARD_FOREIGN_CURRENCY_FEE_BASIS_POINTS,
     } : { reason: availability.reason }),
     lockoutDays: CARD_PAYMENT_LOCKOUT_DAYS,
+    // The card payment terms the owner must accept before a card checkout,
+    // when the gym has not agreed to them (an agreement older than 1.4).
+    ...(config.checkoutReady ? { termsRequired: !cardTermsAgreed(organization), termsVersion: CARD_PAYMENT_TERMS_VERSION } : {}),
     ...(autoPay ? { autoPay } : {}),
     // The charge the card is waiting for, when this invoice is scheduled.
     ...(typeof schedule.chargeAt === "string" && autoPay === "scheduled" ? { scheduledChargeAt: schedule.chargeAt, ...(typeof schedule.amountMinor === "number" ? { scheduledAmountCents: schedule.amountMinor, scheduledBaseCents: schedule.baseMinor, scheduledFeeCents: schedule.feeMinor } : {}) } : {}),

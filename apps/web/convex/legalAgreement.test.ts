@@ -93,6 +93,9 @@ describe("subscription agreement e-signature", () => {
     expect(stored).toMatchObject({ signatory: expect.objectContaining({ idNumber: "9871234567" }), documentSha256: await sha256Hex(canonicalAgreementText()), idRevealCount: 0, emailDeliveryPublicId: expect.stringMatching(/^EMAIL-/) });
     const audits = await t.run(async (ctx) => (await ctx.db.query("auditEvents").collect()).filter((event) => event.action === "legal.agreement.sign"));
     expect(audits).toHaveLength(1);
+    // Agreement 1.4 includes the card payment terms: signing it is the gym's acceptance of them.
+    const organization = await t.run(async (ctx) => await ctx.db.query("organizations").withIndex("by_public_id", (q) => q.eq("publicId", "legal-org-a")).unique());
+    expect(organization?.cardPaymentTerms).toMatchObject({ termsVersion: SUBSCRIPTION_AGREEMENT_VERSION, source: "agreement", agreementReference: signed.reference, acceptedByName: "Omar Haddad" });
     expect(JSON.stringify(audits[0]?.after)).not.toContain("9871234567");
     const emails = await t.run(async (ctx) => await ctx.db.query("operationalEmailDeliveries").collect());
     const signerCopy = emails.find((row) => row.kind === "subscription_agreement_signed");

@@ -1084,5 +1084,7 @@ export const apiErrors: typeof EnApiErrors = {
   "chatFileType": "أرفق صورة بصيغة PNG أو JPEG أو WebP أو GIF، أو ملف PDF.",
   "chatFileTooLarge": "يمكن أن يصل حجم الصورة إلى 5 ميغابايت وحجم ملف PDF إلى 10 ميغابايت.",
   "chatTooManyFiles": "توجد ملفات كثيرة بانتظار الإرسال. أرسل بعضها أو احذفه أولًا.",
-  "chatFileUnavailable": "لم يعد هذا الملف متاحًا. أرفقه مرة أخرى."
+  "chatFileUnavailable": "لم يعد هذا الملف متاحًا. أرفقه مرة أخرى.",
+  "cardTermsRequired": "يجب الموافقة على شروط الدفع بالبطاقة قبل الدفع بالبطاقة.",
+  "cardTermsChanged": "تغيّرت شروط الدفع بالبطاقة. حدّث صفحة الدفع واقرأها مرة أخرى."
 };

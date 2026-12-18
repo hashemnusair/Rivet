@@ -10,6 +10,7 @@ import { BillingCheckoutContent } from "./billing-checkout";
 import { cardNavigation } from "./card-payment";
 import { DAY_MS } from "../../../convex/subscriptionTerm";
 import { cardChargeFor } from "../../../convex/polarModel";
+import { CARD_PAYMENT_TERMS_VERSION } from "../../../convex/legalAgreementText";
 
 const routerMock = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn(), prefetch: vi.fn() }));
 const navigation = vi.hoisted(() => ({ search: "" }));
@@ -230,8 +231,17 @@ describe("paying a renewal", () => {
     expect(screen.getByText("Or pay by CliQ or bank transfer")).toBeInTheDocument();
     expect(screen.getByTestId("manual-payment-rule")).toBeInTheDocument();
 
+    // The demo gym signed an agreement older than 1.4: the card terms must be accepted first.
+    const start = vi.spyOn(api, "startCardAutoPay");
+    const terms = screen.getByTestId("card-terms");
+    expect(terms).toHaveTextContent("I agree to the card payment terms: card payments are in US dollars with a 2% foreign currency fee, the card is charged on each renewal date until I stop it, and if a card renewal is not paid within 3 days after the renewal date, the gym's access stops until it is paid.");
+    expect(within(terms).getByRole("link", { name: "Read the card payment terms (Terms of service, section 05)" })).toHaveAttribute("href", "/terms#fees");
     const pay = within(option).getByRole("button", { name: "Save card for 1 Mar 2027" });
+    expect(pay).toBeDisabled();
+    await user.click(within(terms).getByRole("checkbox", { name: "I agree to the card payment terms" }));
+    expect(pay).toBeEnabled();
     await user.click(pay);
+    expect(start).toHaveBeenCalledWith(expect.objectContaining({ invoiceId: invoice.id, acceptCardTerms: true, cardTermsVersion: CARD_PAYMENT_TERMS_VERSION }));
     await waitFor(() => expect(go).toHaveBeenCalledWith(`/billing?card=mock-checkout&invoice=${encodeURIComponent(invoice.id)}`));
     expect(pay).toBeDisabled();
     await user.click(pay);
@@ -245,6 +255,7 @@ describe("paying a renewal", () => {
     const { api, user } = await renderPage("owner", withRenewal);
     const option = await screen.findByTestId("card-pay-option");
     vi.spyOn(api, "startCardAutoPay").mockRejectedValueOnce(Object.assign(new Error("Card payment is not available for this invoice. Pay by CliQ or bank transfer."), {}));
+    await user.click(within(option).getByRole("checkbox", { name: "I agree to the card payment terms" }));
     await user.click(within(option).getByRole("button", { name: /Save card/ }));
     expect(await within(option).findByRole("alert")).toBeInTheDocument();
     expect(go).not.toHaveBeenCalled();
@@ -306,6 +317,8 @@ describe("paying a renewal", () => {
     try {
       await renderPage("owner", async (api) => {
         await withRenewal(api);
+        // The 3-day rule applies only once the card terms are accepted.
+        await api.startCardAutoPay({ invoiceId: renewalInvoice(api).id, acceptCardTerms: true, cardTermsVersion: CARD_PAYMENT_TERMS_VERSION });
         await api.simulateCardOutcome({ outcome: "scheduled", invoiceId: renewalInvoice(api).id });
         await api.simulateCardOutcome({ outcome: "failed" });
       });
@@ -330,6 +343,7 @@ describe("paying a renewal", () => {
     expect(option).toHaveTextContent("Card auto-pay");
     expect(option).toHaveTextContent(/Your card is saved now and first charged USD [\d.]+ on/);
     expect(screen.getByTestId("card-lockout-rule")).toBeInTheDocument();
+    await user.click(within(option).getByRole("checkbox", { name: "I agree to the card payment terms" }));
     await user.click(within(option).getByRole("button", { name: "Turn on card auto-pay" }));
     await waitFor(() => expect(go).toHaveBeenCalledWith("/billing?card=mock-checkout"));
   });
@@ -343,6 +357,19 @@ describe("paying a renewal", () => {
     expect(screen.getByTestId("card-pay-option")).toHaveTextContent("تُسعَّر الدفعات بالبطاقة بالدولار الأمريكي.");
     expect(screen.getByTestId("card-price")).toHaveTextContent(/رسوم العملة الأجنبية/);
     expect(screen.getByTestId("card-lockout-rule")).toHaveTextContent("إذا لم تنجح دفعة بالبطاقة ولم تُدفع خلال 3 أيام من موعد التجديد، يتوقف وصول ناديك إلى أن تُدفع.");
-    expect(screen.getByRole("button", { name: /حفظ البطاقة للخصم في/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /حفظ البطاقة للخصم في/ })).toBeDisabled();
+    expect(screen.getByTestId("card-terms")).toHaveTextContent("وإذا لم يُدفع تجديد بالبطاقة خلال 3 أيام بعد موعد التجديد، يتوقف وصول النادي إلى أن يُدفع.");
+    expect(screen.getByRole("checkbox", { name: "أوافق على شروط الدفع بالبطاقة" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "اقرأ شروط الدفع بالبطاقة (شروط الاستخدام، القسم 05)" })).toHaveAttribute("href", "/terms#fees");
+  });
+
+  it("asks nothing more of a gym that already agreed to the card terms", async () => {
+    await renderPage("owner", async (api) => {
+      await withRenewal(api);
+      (api as unknown as { mockCardTerms?: unknown }).mockCardTerms = { termsVersion: CARD_PAYMENT_TERMS_VERSION, source: "agreement", acceptedAt: "2026-12-18T00:00:00.000Z", acceptedBy: "owner" };
+    });
+    const option = await screen.findByTestId("card-pay-option");
+    expect(screen.queryByTestId("card-terms")).not.toBeInTheDocument();
+    expect(within(option).getByRole("button", { name: /Save card/ })).toBeEnabled();
   });
 });

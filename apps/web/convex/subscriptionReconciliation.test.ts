@@ -7,7 +7,7 @@ declare global { interface ImportMeta { glob(pattern: string): Record<string, ()
 const modules = import.meta.glob("./**/*.ts");
 const operation = (name: string, input: Record<string, unknown> = {}) => ({ operation: name, input, correlationId: `cor-test-${name}` });
 
-async function seed(t: TestConvex<typeof schema>, options: { interval: "monthly" | "annual"; status: "trial" | "active"; boundary: number; card?: { state: "scheduled" | "active" | "ending" | "failed" | "ended"; periodEndsAt?: number; failedBoundary?: number } }) {
+async function seed(t: TestConvex<typeof schema>, options: { interval: "monthly" | "annual"; status: "trial" | "active"; boundary: number; card?: { state: "scheduled" | "active" | "ending" | "failed" | "ended"; periodEndsAt?: number; failedBoundary?: number; /** Agreed to the card payment terms (agreement 1.4 or the card panel); default true. */ terms?: boolean } }) {
   await t.run(async (ctx) => {
     const now = options.boundary - 10 * 86_400_000;
     const organization = await ctx.db.insert("organizations", {
@@ -28,6 +28,7 @@ async function seed(t: TestConvex<typeof schema>, options: { interval: "monthly"
     const branch = await ctx.db.insert("branches", { organizationId: organization, publicId: "branch-reconcile", name: "Main", code: "MAIN", active: true, status: "active", createdAt: now, updatedAt: now });
     const owner = await ctx.db.insert("users", { publicId: "owner-reconcile", authSubject: "clerk-owner-reconcile", email: "owner@reconcile.example", fullName: "Reconcile Owner", platformAdmin: false, status: "active", createdAt: now, updatedAt: now });
     await ctx.db.insert("organizationMemberships", { organizationId: organization, userId: owner, role: "owner", branchIds: [branch], branchScope: "all", active: true, createdAt: now, updatedAt: now });
+    if (options.card && options.card.terms !== false) await ctx.db.patch(organization, { cardPaymentTerms: { termsVersion: "1.4 · 18 December 2026", source: "agreement", acceptedAt: now, acceptedByUserId: owner, acceptedByName: "Reconcile Owner" } });
     await ctx.db.insert("users", { publicId: "admin-reconcile", authSubject: "clerk-admin-reconcile", email: "admin@reconcile.example", fullName: "Platform Admin", platformAdmin: true, status: "active", createdAt: now, updatedAt: now });
     await ctx.db.insert("domainRecords", { organizationId: organization, entityType: "marketplaceGym", publicId: "reconcile-gym", createdAt: now, updatedAt: now, data: { id: "reconcile-gym", name: "Reconcile Gym", targetOrganizationId: "org-reconcile", subscriptionStatus: options.status, rivetPlan: "Pro", billingInterval: options.interval, isPublic: true, branches: [] } });
     await ctx.db.insert("domainRecords", { organizationId: organization, entityType: "platformPlan", publicId: "Pro", createdAt: now, updatedAt: now, data: { id: "Pro", name: "Pro", priceMinor: 249_000, branches: 8, staff: 80, members: 10_000, tone: "night" } });
@@ -303,6 +304,29 @@ describe("subscription reconciliation lifecycle", () => {
     const after = await cardState(t);
     expect(after.organization.status).toBe("active");
     expect(after.audits.map((event) => event.action)).toContain("subscription.payment_review_required");
+  });
+
+  it("never locks out a card gym that has not agreed to the card terms: the unpaid renewal follows the manual rules", async () => {
+    const t = convexTest(schema, modules);
+    const day = 86_400_000;
+    const boundary = Date.parse("2026-08-31T12:00:00.000Z");
+    await seed(t, { interval: "monthly", status: "active", boundary, card: { state: "active", periodEndsAt: boundary, terms: false } });
+    // Before the renewal date the card is still left to charge it.
+    expect(await t.mutation(internal.subscriptionReconciliation.reconcile, { now: boundary - 10 * day })).toMatchObject({ invoicesCreated: 0 });
+    // Day 3 with no card payment: a manual invoice with 14 days to pay, no suspension.
+    const lockout = boundary + 3 * day;
+    expect(await t.query(internal.subscriptionReconciliation.preview, { now: lockout })).toMatchObject({ organizationsHeldForCard: 0, invoicesToCreate: 1, organizationsToSuspend: 0 });
+    expect(await t.mutation(internal.subscriptionReconciliation.reconcile, { now: lockout })).toMatchObject({ invoicesCreated: 1, suspended: 0 });
+    let after = await cardState(t);
+    expect(after.organization.status).toBe("active");
+    expect(after.organization.cardAutoPayEndedReason).toBeUndefined();
+    expect(after.invoices[0]!.data).toMatchObject({ status: "open", dueAt: new Date(lockout + 14 * day).toISOString() });
+    expect(after.emails.map((row) => row.kind)).toEqual(["platform_invoice_issued"]);
+    // The signed agreement's window: 21 days after the due date.
+    expect(await t.mutation(internal.subscriptionReconciliation.reconcile, { now: lockout + 35 * day - 1 })).toMatchObject({ suspended: 0 });
+    expect(await t.mutation(internal.subscriptionReconciliation.reconcile, { now: lockout + 35 * day })).toMatchObject({ suspended: 1 });
+    after = await cardState(t);
+    expect(after.emails.find((row) => row.kind === "platform_subscription_suspended")?.templateVersion).not.toBe("platform-subscription-suspended-card-v1");
   });
 
   it("treats a failure for an earlier renewal (paid since) as manual", async () => {

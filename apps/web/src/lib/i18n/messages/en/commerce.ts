@@ -113,6 +113,11 @@ export const commerce = {
     oneTime: "This pays this invoice only. Your card is not charged again.",
     oneTimeAutoPay: "This pays this invoice only. From your next renewal, card auto-pay charges {usd}.",
     lockoutRule: "If a card payment fails and is not paid within 3 days of your renewal date, your gym's access stops until it is paid.",
+    terms: {
+      label: "I agree to the card payment terms",
+      accept: "I agree to the card payment terms: card payments are in US dollars with a 2% foreign currency fee, the card is charged on each renewal date until I stop it, and if a card renewal is not paid within 3 days after the renewal date, the gym's access stops until it is paid.",
+      read: "Read the card payment terms (Terms of service, section 05)",
+    },
     leave: "You finish the payment on {provider}'s secure page.",
     pay: "Pay {usd} by card",
     payScheduled: "Save card for {date}",

@@ -206,6 +206,8 @@ export type OperationalEmailFacts =
       paidBy?: "card";
       /** The card renewal failed and stayed unpaid 3 days after the renewal date: the suspension email says so. */
       cardFailure?: boolean;
+      /** The card renewal failed for a gym that has not agreed to the 3-day rule: the email gives the manual due date and never says access stops on it. */
+      cardManualTerms?: boolean;
       /** RIVET's own words to the gym, such as why a payment was sent back. Shown as written, never translated. */
       message?: string;
     };
@@ -254,9 +256,11 @@ export function operationalEmailContent(kind: string, language: Language, contex
   // A card charge is not an offline payment: the paid notice says how it was paid.
   const cardPaid = kind === "platform_invoice_paid" && facts?.type === "invoice" && facts.paidBy === "card";
   const cardSuspended = kind === "platform_subscription_suspended" && facts?.type === "invoice" && facts.cardFailure === true;
+  const cardFailedManual = kind === "platform_card_payment_failed" && facts?.type === "invoice" && facts.cardManualTerms === true;
   const body = cardPaid
     ? t("communicationCompletion.email.kinds.platform_invoice_paid.bodyCard")
-    : cardSuspended ? t("communicationCompletion.email.kinds.platform_subscription_suspended.bodyCard") : t(`communicationCompletion.email.kinds.${kind}.body` as TKey);
+    : cardSuspended ? t("communicationCompletion.email.kinds.platform_subscription_suspended.bodyCard")
+      : cardFailedManual ? t("communicationCompletion.email.kinds.platform_card_payment_failed.bodyManual") : t(`communicationCompletion.email.kinds.${kind}.body` as TKey);
   const copy = isServiceKind(kind)
     ? { subject: t(`communicationCompletion.email.kinds.${kind}.subject`), body, action: t(`communicationCompletion.email.kinds.${kind}.action`) }
     : { subject: t("communicationCompletion.email.fallback.subject"), body: t("communicationCompletion.email.fallback.body"), action: t("communicationCompletion.email.fallback.action") };

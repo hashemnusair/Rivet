@@ -127,7 +127,7 @@ import { DEFAULT_WEBSITE_PLACES, DEFAULT_WEBSITE_PRICE_MINOR, firstPaymentQuote,
 import { addCalendarMonths, CARD_PAYMENT_LOCKOUT_DAYS, DAY_MS, MANUAL_PAYMENT_ADVANCE_DAYS, PAYMENT_TERM_DAYS, SUSPENSION_AFTER_DUE_DAYS, cardLockoutAt, cardRenewalStage, invoiceAccessEndsAt, manualRenewalDueAt, renewalEnforcementFrom, renewalInvoiceDue, renewalReminderDay, renewalSuspensionAt, termChange, termEnd, fundedSubscriptionValue, upgradeActivation, type CardAutoPayState } from "../../../convex/subscriptionTerm";
 import { CARD_CHARGE_CURRENCY_CODE, CARD_FOREIGN_CURRENCY_FEE_BASIS_POINTS, cardChargeFor, cardCheckoutAvailability, type CardCharge } from "../../../convex/polarModel";
 import { MESSAGE_TEMPLATE_CATALOGUE_VERSION } from "../../../convex/messagingTemplates";
-import { AGREEMENT_COPY_RECIPIENTS, AGREEMENT_PLANS, MAX_SIGNATURE_IMAGE_LENGTH, MAX_SIGNATURE_PRINT_IMAGE_LENGTH, SUBSCRIPTION_AGREEMENT_VERSION, SUBSCRIPTION_AGREEMENT_VERSION_AR, agreementVersionForLanguage, agreementLanguageForVersion, agreementSectionsForVersion, agreementReference, canonicalAgreementText, maskIdNumber, sha256Hex, validCalendarDate, validNationalId, validPassportNumber } from "../../../convex/legalAgreementText";
+import { AGREEMENT_COPY_RECIPIENTS, AGREEMENT_PLANS, CARD_PAYMENT_TERMS_VERSION, MAX_SIGNATURE_IMAGE_LENGTH, MAX_SIGNATURE_PRINT_IMAGE_LENGTH, SUBSCRIPTION_AGREEMENT_VERSION, SUBSCRIPTION_AGREEMENT_VERSION_AR, agreementIncludesCardTerms, agreementVersionForLanguage, agreementLanguageForVersion, agreementSectionsForVersion, agreementReference, canonicalAgreementText, maskIdNumber, sha256Hex, validCalendarDate, validNationalId, validPassportNumber } from "../../../convex/legalAgreementText";
 import { MAX_SUPPLIER_PAYMENT_ALLOCATIONS, MAX_SUPPLIER_PAYMENT_REFERENCE_LENGTH, PAYABLE_STATUSES, SUPPLIER_PAYMENT_METHODS, allocationsTotalMinor, calendarDaysBetween, matchesPayableFilters, payableStatusFor, summarizePayables } from "@/lib/domain/payables";
 import { canonicalPhoneKey, isValidCountryCallingCode, isValidLeadPhone, isValidOptionalEmail, normalizeLeadName, normalizeLeadPhone, normalizeOptionalEmail, normalizePhoneForStorage, phoneSearchMatches } from "@/lib/utils/contact";
 import { buildDuplicateCandidatePairs } from "@/lib/members/duplicate-candidates";
@@ -2833,7 +2833,8 @@ export class MockGymOSApi implements GymOSApi {
     // Parity with Convex: card auto-pay leaves the renewal to the card until
     // 3 days after the renewal date; unpaid then, the gym is suspended.
     const cardPeriodEnd = this.mockCardAutoPay?.periodEndsAt ? Date.parse(this.mockCardAutoPay.periodEndsAt) : undefined;
-    const cardInput = { state: this.mockCardAutoPay?.state, failedBoundary: this.mockCardAutoPay?.failedBoundary, boundary, providerPeriodEndsAt: cardPeriodEnd, now };
+    // A gym that has not agreed to the card payment terms falls back to the manual rules.
+    const cardInput = { state: this.mockCardAutoPay?.state, failedBoundary: this.mockCardAutoPay?.failedBoundary, boundary, providerPeriodEndsAt: cardPeriodEnd, now, cardTermsAgreed: this.mockCardTerms !== undefined };
     const cardStage = cardRenewalStage(cardInput);
     if (cardStage === "hold" || cardStage === "failed") return { processed: 1, invoicesCreated: 0, markedPastDue: 0, suspended: 0 };
     const lockoutAt = cardStage === "lockout" ? cardLockoutAt(cardInput) : undefined;
@@ -3132,6 +3133,8 @@ export class MockGymOSApi implements GymOSApi {
    * rule as Convex. Nothing is charged: the checkout URL is a local marker.
    */
   private mockCardPaymentsEnabled = false;
+  /** Parity with `organizations.cardPaymentTerms`: the gym agreed to the card payment terms (agreement 1.4 or the card panel). */
+  private mockCardTerms?: { termsVersion: string; source: "agreement" | "card_checkout"; acceptedAt: string; acceptedBy: string };
   private mockCardAutoPay?: { state: CardAutoPayState; periodEndsAt?: string; failedBoundary?: number; endedReason?: "payment_failed"; scheduledChargeAt?: string; amountCents?: number };
 
   setMockCardPaymentsEnabled(enabled: boolean): void {
@@ -3184,7 +3187,7 @@ export class MockGymOSApi implements GymOSApi {
     });
     const autoPay = this.mockCardAutoPay;
     const live = autoPay?.state === "active" || autoPay?.state === "ending" || autoPay?.state === "scheduled" || autoPay?.state === "failed";
-    const stage = renewalAt !== undefined ? cardRenewalStage({ state: autoPay?.state, failedBoundary: autoPay?.failedBoundary, boundary: renewalAt, now }) : "manual";
+    const stage = renewalAt !== undefined ? cardRenewalStage({ state: autoPay?.state, failedBoundary: autoPay?.failedBoundary, boundary: renewalAt, now, cardTermsAgreed: this.mockCardTerms !== undefined }) : "manual";
     return {
       available: availability.available,
       ...(availability.available ? {
@@ -3201,6 +3204,7 @@ export class MockGymOSApi implements GymOSApi {
         feeBasisPoints: CARD_FOREIGN_CURRENCY_FEE_BASIS_POINTS,
       } : { reason: availability.reason }),
       lockoutDays: CARD_PAYMENT_LOCKOUT_DAYS,
+      ...(this.mockCardPaymentsEnabled ? { termsRequired: this.mockCardTerms === undefined, termsVersion: CARD_PAYMENT_TERMS_VERSION } : {}),
       ...(autoPay ? { autoPay: autoPay.state } : {}),
       ...(autoPay?.state === "scheduled" && autoPay.scheduledChargeAt ? { scheduledChargeAt: autoPay.scheduledChargeAt, ...(autoPay.amountCents !== undefined ? { scheduledAmountCents: autoPay.amountCents } : {}) } : {}),
       ...(autoPay?.periodEndsAt && (autoPay.state === "active" || autoPay.state === "ending" || autoPay.state === "scheduled") ? { nextChargeAt: autoPay.periodEndsAt } : {}),
@@ -3211,12 +3215,19 @@ export class MockGymOSApi implements GymOSApi {
     };
   }
 
-  startCardAutoPay(input: { invoiceId?: string; setup?: boolean; organizationId?: string }): Promise<{ checkoutUrl: string }> {
+  startCardAutoPay(input: { invoiceId?: string; setup?: boolean; organizationId?: string; acceptCardTerms?: boolean; cardTermsVersion?: string }): Promise<{ checkoutUrl: string }> {
     return this.respond(() => {
       this.requireBillingAccess(input.organizationId);
-      const view = this.checkoutView();
-      if (!view.canPay) throw ApiError.of(ERR.FORBIDDEN, "Only the gym owner can set up card payments.");
+      if (!this.checkoutView().canPay) throw ApiError.of(ERR.FORBIDDEN, "Only the gym owner can set up card payments.");
       if (!this.mockCardPaymentsEnabled) throw ApiError.of(ERR.CONFIGURATION, "Card payments are not set up yet. Pay by CliQ or bank transfer.");
+      // Parity with polar.acceptCardPaymentTerms and the checkout gate.
+      if (input.acceptCardTerms === true && !this.mockCardTerms) {
+        if (input.cardTermsVersion !== CARD_PAYMENT_TERMS_VERSION) throw ApiError.of(ERR.CONFLICT, "The card payment terms have changed. Refresh the payment page and read them again.", { message: { key: "apiErrors.cardTermsChanged" } });
+        this.mockCardTerms = { termsVersion: CARD_PAYMENT_TERMS_VERSION, source: "card_checkout", acceptedAt: nowISO(), acceptedBy: this.actor().id };
+        this.audit({ category: "legal", action: "legal.card_terms.accept", entityType: "platform_gym", entityId: this.db.organization.id, entityLabel: this.db.organization.name, summary: `${this.actor().name} accepted the card payment terms (agreement ${CARD_PAYMENT_TERMS_VERSION}, section 4) for ${this.db.organization.name}`, after: { termsVersion: CARD_PAYMENT_TERMS_VERSION, source: "card_checkout" } });
+      }
+      if (!this.mockCardTerms) throw ApiError.of(ERR.CONFLICT, "Accept the card payment terms before you pay by card.", { message: { key: "apiErrors.cardTermsRequired" } });
+      const view = this.checkoutView();
       if (input.setup) {
         if (view.invoice || !view.card?.available || view.card.mode !== "setup") throw ApiError.of(ERR.CONFLICT, "Card auto-pay cannot be turned on now. Refresh the payment page.");
         return { checkoutUrl: "/billing?card=mock-checkout" };
@@ -12997,6 +13008,8 @@ export class MockGymOSApi implements GymOSApi {
         updatedAt: now,
       };
       this.db.subscriptionAgreements.unshift(row);
+      // Parity with Convex: agreement 1.4 and later include the card payment terms.
+      if (agreementIncludesCardTerms(version) && !this.mockCardTerms) this.mockCardTerms = { termsVersion: version, source: "agreement", acceptedAt: now, acceptedBy: this.actor().id };
       this.behavior.agreementUnsigned = false;
       try { if (typeof window !== "undefined") window.sessionStorage.removeItem("rivet.demo.agreement"); } catch { /* preview only */ }
       this.audit({ category: "legal", action: "legal.agreement.sign", entityType: "subscription_agreement", entityId: row.id, entityLabel: row.reference, summary: `Signed subscription agreement ${row.reference} (${row.subscription.plan}, from ${row.subscription.startDate})`, after: { reference: row.reference, plan: row.subscription.plan, signatory: signatoryName, hashMatch: row.hashMatch ? "yes" : "no", method } });

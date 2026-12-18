@@ -1082,5 +1082,7 @@ export const apiErrors = {
   "chatFileType": "Attach a PNG, JPEG, WebP or GIF image, or a PDF.",
   "chatFileTooLarge": "Images can be up to 5 MB and PDFs up to 10 MB.",
   "chatTooManyFiles": "Too many files are waiting to be sent. Send or remove some first.",
-  "chatFileUnavailable": "This file is no longer available. Attach it again."
+  "chatFileUnavailable": "This file is no longer available. Attach it again.",
+  "cardTermsRequired": "Accept the card payment terms before you pay by card.",
+  "cardTermsChanged": "The card payment terms have changed. Refresh the payment page and read them again."
 };

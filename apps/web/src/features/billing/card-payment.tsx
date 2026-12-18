@@ -4,6 +4,7 @@ import { CreditCard } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/switch";
 import type { BillingCheckout, GymOSApi } from "@/lib/api/GymOSApi";
 import { useApiMutation } from "@/lib/hooks/use-api";
 import { useFormat } from "@/lib/i18n/format";
@@ -77,6 +78,12 @@ function useCardPrice(card: NonNullable<BillingCheckout["card"]>) {
  * Pay by card: what is charged and when, in US dollars with the foreign
  * currency fee on its own line, that tax is added by the provider, whether it
  * renews by itself, and the 3-day rule, all before the owner leaves RIVET.
+ *
+ * A gym whose signed agreement is older than 1.4 has not agreed to the card
+ * payment terms (`card.termsRequired`): the owner ticks a required
+ * confirmation that names them and links to them, and the checkout request
+ * carries the acceptance, which the server records before it starts the
+ * checkout. Older backends never ask for it.
  */
 export function CardPayOption({ checkout }: { checkout: BillingCheckout }) {
   const { t } = useLocale();
@@ -89,8 +96,11 @@ export function CardPayOption({ checkout }: { checkout: BillingCheckout }) {
   const cadence = t(checkout.gym.billingInterval === "annual" ? "commerce.lines.year" : "commerce.lines.month");
   const date = card.firstChargeAt ? f.date(card.firstChargeAt) : undefined;
   const setup = mode === "setup";
+  const termsRequired = card.termsRequired === true;
+  const [termsAccepted, setTermsAccepted] = useState(false);
+  const acceptance = termsRequired ? { acceptCardTerms: true, ...(card.termsVersion ? { cardTermsVersion: card.termsVersion } : {}) } : {};
   const redirect = useProviderRedirect(
-    (api) => api.startCardAutoPay(setup ? { setup: true, organizationId: checkout.gym.id } : { invoiceId: card.invoiceId ?? invoice?.id, organizationId: checkout.gym.id }),
+    (api) => api.startCardAutoPay(setup ? { setup: true, organizationId: checkout.gym.id, ...acceptance } : { invoiceId: card.invoiceId ?? invoice?.id, organizationId: checkout.gym.id, ...acceptance }),
     (result) => result.checkoutUrl,
   );
   const when = mode === "scheduled" || setup
@@ -119,8 +129,19 @@ export function CardPayOption({ checkout }: { checkout: BillingCheckout }) {
         {price.recurringBreakdown && mode !== "one_time" ? <li>{t("commerce.card.renewsPrice", { price: price.recurringBreakdown })}</li> : null}
         <li data-testid="card-lockout-rule">{t("commerce.card.lockoutRule")}</li>
       </ul>
+      {termsRequired ? (
+        <div className="mt-4 space-y-2" data-testid="card-terms">
+          <label className="flex cursor-pointer items-start gap-3 rounded-md border border-line px-3 py-2.5 text-[13px] leading-relaxed text-ink-2">
+            <Checkbox checked={termsAccepted} onCheckedChange={(checked) => setTermsAccepted(checked === true)} aria-label={t("commerce.card.terms.label")} className="mt-0.5" />
+            <span>{t("commerce.card.terms.accept")}</span>
+          </label>
+          <p className="text-[12.5px] text-ink-3">
+            <Link href="/terms#fees" target="_blank" rel="noreferrer" className="underline underline-offset-4 hover:text-ink">{t("commerce.card.terms.read")}</Link>
+          </p>
+        </div>
+      ) : null}
       <div className="mt-4 flex flex-wrap items-center gap-3">
-        <Button size="lg" onClick={redirect.start} loading={redirect.busy} disabled={redirect.busy}>
+        <Button size="lg" onClick={redirect.start} loading={redirect.busy} disabled={redirect.busy || (termsRequired && !termsAccepted)}>
           {button}
         </Button>
         <p className="text-[12.5px] text-ink-3">{t("commerce.card.leave", { provider: CARD_PROVIDER })}</p>

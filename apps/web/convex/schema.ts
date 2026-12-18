@@ -216,6 +216,20 @@ export default defineSchema({
     // lockout), `cancelled` (the owner stopped it), `paid_elsewhere`,
     // `suspended`, `duplicate`.
     cardAutoPayEndedReason: v.optional(v.string()),
+    // The gym agreed to the card payment terms (US dollars, automatic
+    // renewal, the 3-day rule after a failed card renewal): by signing
+    // agreement 1.4 or later (`source: "agreement"`), or by accepting them in
+    // the card panel before a card checkout (`source: "card_checkout"`). The
+    // first acceptance stands; each one also writes an audit event. Without
+    // it a failed card renewal follows the manual rules (subscriptionTerm.ts).
+    cardPaymentTerms: v.optional(v.object({
+      termsVersion: v.string(),
+      source: v.union(v.literal("agreement"), v.literal("card_checkout")),
+      acceptedAt: v.number(),
+      acceptedByUserId: v.id("users"),
+      acceptedByName: v.string(),
+      agreementReference: v.optional(v.string()),
+    })),
     // Platform archive markers are authoritative lifecycle facts. Archiving
     // suspends access but intentionally leaves all tenant records intact.
     archivedAt: v.optional(v.number()),

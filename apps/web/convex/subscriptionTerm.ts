@@ -79,10 +79,12 @@ export const RENEWAL_REMINDER_DAYS = [7, 3, 1] as const;
  * Owner decision, 18 December 2026: "after 3 days if its not paid,
  * subscription is over and they are locked out till they pay."
  *
- * LEGAL NOTE: the signed agreement (§02) says an invoice is payable within
- * 14 days and access may be suspended only after 14 days overdue plus 7
- * days' written notice. This rule is shorter; it needs a new agreement
- * version or counsel sign-off before card payments are switched on (docs/19).
+ * Agreement 1.4 (section 4, third paragraph) sets this rule out. It binds
+ * only a gym that signed 1.4 or later, or accepted the card payment terms
+ * before its first card checkout (`cardTermsAgreed` below). Every other gym
+ * keeps its signed agreement's rule (14 days overdue plus 7 days' written
+ * notice): a failed card renewal falls back to the manual rules. The text has
+ * not been reviewed by counsel (docs/19).
  */
 export const CARD_PAYMENT_LOCKOUT_DAYS = 3;
 
@@ -177,15 +179,29 @@ export function cardLockoutAt(input: { boundary: number; providerPeriodEndsAt?: 
  * - `failed`: the card charge failed; the gym keeps working, is warned, and
  *   can pay the invoice any way until the lockout day.
  * - `lockout`: the lockout day has come with the renewal unpaid.
+ *
+ * `cardTermsAgreed`: the gym agreed to the card payment terms (signed
+ * agreement 1.4 or later, or accepted them before a card checkout). Without
+ * it a failed or unpaid card renewal is never `failed` or `lockout`: it is
+ * `manual`, so the gym gets the manual due date and the signed agreement's
+ * suspension window instead of the 3-day rule. Unset means not agreed.
  */
 export type CardRenewalStage = "manual" | "hold" | "failed" | "lockout";
 
-export function cardRenewalStage(input: { state?: CardAutoPayState; failedBoundary?: number; boundary: number; providerPeriodEndsAt?: number; now: number }): CardRenewalStage {
+/**
+ * Has the gym agreed to the card payment terms (agreement 1.4 section 4, or
+ * the card panel's acceptance, stored as `organizations.cardPaymentTerms`)?
+ */
+export function cardTermsAgreed(organization: { cardPaymentTerms?: unknown }): boolean {
+  return organization.cardPaymentTerms !== undefined && organization.cardPaymentTerms !== null;
+}
+
+export function cardRenewalStage(input: { state?: CardAutoPayState; failedBoundary?: number; boundary: number; providerPeriodEndsAt?: number; now: number; cardTermsAgreed?: boolean }): CardRenewalStage {
   const failedHere = input.failedBoundary === input.boundary;
   const cardCycle = input.state === "scheduled" || input.state === "active" || failedHere;
   if (!cardCycle) return "manual";
-  if (input.now >= cardLockoutAt(input)) return "lockout";
-  return failedHere ? "failed" : "hold";
+  const stage: CardRenewalStage = input.now >= cardLockoutAt(input) ? "lockout" : failedHere ? "failed" : "hold";
+  return stage !== "hold" && input.cardTermsAgreed !== true ? "manual" : stage;
 }
 
 /**

@@ -545,6 +545,14 @@ export interface BillingCardPayment {
   jodFilsPerUsd?: number;
   /** Days after the renewal date a failed card renewal can still be paid before access stops (3). */
   lockoutDays?: number;
+  /**
+   * The gym has not agreed to the card payment terms (its agreement is older
+   * than 1.4): the owner must accept them before a card checkout, sending
+   * `acceptCardTerms` with `termsVersion`. Older backends leave it unset.
+   */
+  termsRequired?: boolean;
+  /** The agreement version whose section 4 holds the card payment terms. */
+  termsVersion?: string;
   autoPay?: CardAutoPayState;
   /** The card is saved and is charged this amount on this date (auto-pay `scheduled`). */
   scheduledChargeAt?: string;
@@ -1347,7 +1355,8 @@ export interface GymOSApi {
    * provider's webhook settles the invoice.
    */
   /** Pay `invoiceId` by card, or with `setup` turn on card auto-pay from the next renewal (no invoice). */
-  startCardAutoPay(input: { invoiceId?: string; setup?: boolean; organizationId?: string }): Promise<{ checkoutUrl: string }>;
+  /** `acceptCardTerms` with `cardTermsVersion` records the owner's acceptance of the card payment terms before the checkout starts. */
+  startCardAutoPay(input: { invoiceId?: string; setup?: boolean; organizationId?: string; acceptCardTerms?: boolean; cardTermsVersion?: string }): Promise<{ checkoutUrl: string }>;
   /** Owner only, while `BillingCheckout.card.canManage`: the provider's portal to change the card or stop auto-renew. */
   openCardPortal(input?: { organizationId?: string }): Promise<{ portalUrl: string }>;
   getBillingPlans(): Promise<BillingPlans>;

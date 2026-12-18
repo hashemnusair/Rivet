@@ -23,6 +23,7 @@ import {
   SUBSCRIPTION_AGREEMENT_VERSION,
   SUBSCRIPTION_AGREEMENT_VERSION_AR,
   agreementVersionForLanguage,
+  agreementIncludesCardTerms,
   agreementLanguageForVersion,
   agreementReference,
   agreementSectionsForVersion,
@@ -522,6 +523,12 @@ async function signAgreement(ctx: MutationCtx, actor: ActorContext, input: Data)
     correlationId,
     occurredAt: now,
   });
+  // Agreement 1.4 and later include the card payment terms (section 4): the
+  // signature is the gym's acceptance of them. An earlier acceptance in the
+  // card panel stands; the signing audit event above is the evidence.
+  if (agreementIncludesCardTerms(version) && !organizationRow?.cardPaymentTerms) {
+    await ctx.db.patch(actor.organization._id, { cardPaymentTerms: { termsVersion: version, source: "agreement", acceptedAt: now, acceptedByUserId: actor.user._id, acceptedByName: actor.user.fullName, agreementReference: reference } });
+  }
   await notifyPlatformAdmins(ctx, {
     kind: "subscription_agreement_signed",
     title: `${actor.organization.name} signed its subscription agreement`,

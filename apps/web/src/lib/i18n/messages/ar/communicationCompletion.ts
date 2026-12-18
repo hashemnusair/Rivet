@@ -159,6 +159,7 @@ export const communicationCompletion: typeof EnCommunicationCompletion = {
       platform_card_payment_failed: {
         subject: "لم تنجح دفعتك بالبطاقة إلى RIVET",
         body: "لم نتمكن من خصم تجديد اشتراك RIVET من بطاقتك. يبقى ناديك يعمل الآن. ادفع الفاتورة بالبطاقة أو عبر كليك أو حوالة بنكية قبل التاريخ أدناه. إذا لم تُدفع حتى ذلك الوقت، يتوقف وصول ناديك إلى أن تُدفع.",
+        bodyManual: "لم نتمكن من خصم تجديد اشتراك RIVET من بطاقتك. يبقى ناديك يعمل. ادفع الفاتورة بالبطاقة أو عبر كليك أو حوالة بنكية قبل تاريخ الاستحقاق أدناه.",
         action: "ادفع الآن",
       },
       platform_subscription_suspended: {

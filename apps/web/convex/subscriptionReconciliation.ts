@@ -18,6 +18,7 @@ import {
   DAY_MS,
   cardLockoutAt,
   cardRenewalStage,
+  cardTermsAgreed,
   type CardRenewalStage,
   manualRenewalDueAt,
   renewalEnforcementFrom,
@@ -101,7 +102,10 @@ async function reconciliationDecision(
   // the renewal date; the job raises nothing, reminds nobody and marks
   // nothing past due. If the charge fails the gym keeps working until 3 days
   // after the renewal date; then the renewal is enforced here (`lockout`).
-  const cardInput = { state: organization.cardAutoPay, failedBoundary: organization.cardAutoPayFailedBoundary, boundary, providerPeriodEndsAt: organization.cardAutoPayPeriodEndsAt, now };
+  // A gym that has not agreed to the card payment terms (agreement 1.4 or the
+  // card panel) never reaches `failed` or `lockout`: its unpaid card renewal
+  // follows the manual rules below, as its signed agreement says.
+  const cardInput = { state: organization.cardAutoPay, failedBoundary: organization.cardAutoPayFailedBoundary, boundary, providerPeriodEndsAt: organization.cardAutoPayPeriodEndsAt, now, cardTermsAgreed: cardTermsAgreed(organization) };
   const card = cardRenewalStage(cardInput);
   if (card === "hold" || card === "failed") {
     return { boundary, dueAt, enforceFrom, cycleKey, invoiceRow, heldForCard: true, card, shouldCreate: false, shouldMarkPastDue: false, shouldMarkGymPastDue: false, shouldSuspend: false, shouldReview: false };
