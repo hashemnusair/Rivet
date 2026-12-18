@@ -1,5 +1,62 @@
 # GymOS / RIVET current implementation state
 
+## Landing polish: pin, photo pager, menu focus, journey follows the scroll · 18 December 2026
+
+Branch `claude/landing-polish`, committed and pushed, not merged or deployed.
+Frontend only: no copy, translation, login, plan or backend change. Requested
+by Hashem as four fixes to the public home (`/` and `/ar`).
+
+- **Pin marker** (`base.css` `.selector`). The red line and ring beside every
+  section label was two pseudo-elements with a border ring that rendered
+  unevenly. It is now one SVG mask (2px round-capped line, 8px ring), drawn in
+  `currentColor`, mirrored for Arabic with `--side`, slightly larger beside
+  Arabic labels. The hero photo's pin (`.art-pin`, phones only) keeps its own
+  lighter rules in `hero.css`.
+- **Hero photo pager** (`story.tsx`, `hero.css`). The two bordered circles, the
+  count and the three-segment track are replaced by one group: previous arrow,
+  `01 / 03`, next arrow. Arrows are bare glyphs with a 44px target; the outer
+  glyph sits on the content edge. To keep that target inside the row,
+  `.hero-base` reaches into the gutter by `--reach` (at most 11–12px, never
+  more than the gutter allows at enlarged text). `hero.ts` no longer writes
+  `--current`.
+- **Menu focus ring** (`overlays.ts`, `base.css`, `hero.css`). Measured cause:
+  after a tap, Safari treats focus moved by script as keyboard focus, so the
+  Close button (sitting where the menu button was) drew the 3px white ring.
+  Overlays now track the last input: focus moved after a pointer gets
+  `quiet-focus` (no ring) until blur or the next key press. Opening with the
+  keyboard still shows the ring. Applies to the menu and the demo form.
+- **Journey** (`journey.ts`, `journey.css`). This reverses the 15 December
+  gesture stepping. The section no longer intercepts wheel or touch input or
+  jumps the page; it scrolls natively over a sticky scene and the stage is
+  read from the scroll position (four equal spans of 42svh; pinned height is
+  now `100svh + 168svh`, was `100svh + 132svh`). The red bars fill with the
+  scroll. Stage text changes with one linked, interruptible CSS transition: the
+  title rolls through a mask, the label and paragraph follow, and the direction
+  reverses with the scroll. Stage copy is top-aligned so the label and title
+  hold their position between stages, and the phone title is `9.5vw` (was
+  `11vw`) so all four titles stay on one line. The pinned check uses a fixed
+  `100svh` probe so mobile toolbars showing and hiding do not refit the
+  section. Buttons, arrow keys, reduced motion and the unpinned fallback are
+  kept. `journey-wheel.ts` and its test are deleted (nothing else used them).
+
+**Measured** (Chromium phone emulation 390×844, 4× CPU throttle, six touch
+swipes, development build): before, 114 touch moves were cancelled, 3 scripted
+jumps of up to 372px in one frame; after, none cancelled, no scripted scroll,
+largest frame movement 56px, no long frames in two of three runs (one 175ms
+frame in the first run did not reproduce). Focus ring checked in Playwright
+WebKit (iPhone 14) and Chromium (Pixel 7). Not checked on a real phone or in a
+production build.
+
+**Checks**: `tsc --noEmit`, `pnpm lint`, landing unit tests (17), and
+`e2e/landing.spec.ts` + `e2e/landing-layout.spec.ts` (22) and
+`e2e/page-motion.spec.ts` (7 passed, 2 skipped) against the local mock dev
+server. `landing.spec.ts` replaces the wheel-step test with one for native
+scrolling and bar fill, and asserts the quiet and keyboard focus states.
+
+**Assumption**: replacing gesture stepping with native scrolling was chosen to
+meet "the scroll doesn't feel smooth"; one stage now takes 42svh of scrolling
+instead of one gesture.
+
 ## Agreement 1.4 and Terms 1.4: renewal due dates and card payment terms · 18 December 2026
 
 Branch `claude/agreement-payment-terms`, committed, not pushed, merged or
@@ -309,6 +366,9 @@ mobile in the local mock production build. These are lab measurements.
 No production deployment or backend changes.
 
 ## Landing journey · 15 December 2026 · local preview
+
+Superseded on 18 December 2026: gesture stepping and `journey-wheel.ts` are
+removed; see "Landing polish" at the top of this file.
 
 The journey now centers one stage at a time. The machine and the pricing
 plate illustrations are removed. In the pinned section, each wheel or
