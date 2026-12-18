@@ -1047,12 +1047,35 @@ needed for this scope. Existing history remains readable.
   origin as `/webhooks/resend`). Standard Webhooks signature with
   `POLAR_WEBHOOK_SECRET`, five-minute timestamp tolerance, one idempotent
   mutation per delivery (`paymentProviderEvents`, keyed by `webhook-id`).
-  Subscribe the endpoint to `order.paid`, `subscription.active`,
-  `subscription.updated`, `subscription.canceled`, `subscription.uncanceled`,
-  `subscription.revoked` and `subscription.past_due`. Gym-side actions
-  `polar:startCardCheckout` and `polar:openCardPortal` call the Polar REST API
-  (`Polar-Version: 2026-10`). Setup steps and open owner decisions:
-  `CURRENT_STATE.md` (18 December 2026) and docs/19 "Manual payments 10 days ahead, and card auto-pay".
+  Subscribe the endpoint to `order.paid`, `subscription.created`,
+  `subscription.active`, `subscription.updated`, `subscription.canceled`,
+  `subscription.uncanceled`, `subscription.revoked` and
+  `subscription.past_due`. Gym-side actions `polar:startCardCheckout` and
+  `polar:openCardPortal` call the Polar REST API (`Polar-Version: 2026-10`);
+  the internal action `polar:syncCardSubscription` keeps each gym's Polar
+  subscription on RIVET's price and dates (`PATCH`/`DELETE
+  /v1/subscriptions/{id}`, `POST /v1/products/`).
+  **Polar products (owner decisions of 18 December 2026; create them in the
+  Polar dashboard, sandbox first):**
+
+  | Env name | Kind | Interval | Name (suggested) | Price |
+  | --- | --- | --- | --- | --- |
+  | `POLAR_PRODUCT_ID_MONTHLY` | Recurring | month | RIVET subscription (monthly) | Any fixed USD placeholder; RIVET sets the price per checkout |
+  | `POLAR_PRODUCT_ID_ANNUAL` | Recurring | year | RIVET subscription (yearly) | Same |
+  | `POLAR_PRODUCT_ID_ONE_TIME` | One-time | — | RIVET invoice | Same; first invoices with one-time charges and upgrades |
+
+  Every checkout sets one ad-hoc fixed USD price: the dollar price plus the
+  2% foreign currency fee, tax added by Polar on top (`exclusive`). When a
+  card gym's plan, add-ons or interval change, `polar:syncCardSubscription`
+  creates a **private** recurring product for the new amount (stored in
+  `platformSettings` key `polarRecurringProducts`) and moves the subscription
+  to it from the next period. Polar settings the owner must keep: the access
+  token needs `checkouts:write`, `customer_sessions:write`,
+  `subscriptions:write` and `products:write`; organization setting **prevent
+  trial abuse off** (else a returning customer is charged at checkout instead
+  of on the renewal date); trials keep requiring a payment method. Setup steps
+  and open owner decisions: `CURRENT_STATE.md` (18 December 2026) and docs/19
+  "Card payments in US dollars — owner decisions of 18 December 2026".
 
 This release removes the sender cron and leaves `messagingWorker.processDue` as
 an inert target for already scheduled invocations. No schema/index deletion.
@@ -2428,12 +2451,13 @@ PT always belongs to one gym tenant. An active, unfrozen membership must cover t
 | `RIVET_ALLOW_DEMO_SEED` | `1` to use the seeded demo gym | `1` if the seeded gym is used | **Never set** | Fail-closed switch for demo fixtures (`convex/demoSeedGuard.ts`): without it `seed:seedDemoTenant` refuses to run and a `seed:` fixture account cannot be claimed by an email match | `1` |
 | `RIVET_EMAIL_ALLOWLIST` | — | — | Comma list of addresses or `@domain`s | In `allowlist` mode only the addresses and `@domain`s on this list are sent to. A gym's subscription does not bypass it: a real gym's owner, staff and members receive nothing until they are listed here or the mode is `live`; everyone else is suppressed with a reason | — |
 | `RIVET_OPERATIONAL_EMAIL_GLOBAL_TYPES` | Empty | — | — | Explicit global message-kind allowlist | — |
-| `RIVET_SUBSCRIPTION_RECONCILIATION_ENABLED` | Absent / `0` | — | **`1` since 26 November 2026** (Elias's instruction) | Global platform-billing gate; default off, exact enable value is `1`. On (rules since 18 December 2026, `convex/subscriptionTerm.ts`): renewal invoices 24 days before a term ends, due 10 days before it (never less than 14 days to pay), reminders 7/3/1 days before the due date, the invoice past due at its due date, the gym past due only once its paid term has ended, suspension 21 days after the term end (or the due date, if later). Gyms on active card auto-pay are skipped until 3 days after the renewal date. Preview first with `convex run subscriptionReconciliation:preview --prod` (counts only) | — |
-| `RIVET_CARD_PAYMENTS_ENABLED` | Absent | — | Absent until the owner turns card on | Exact value `1` offers card auto-pay (Polar) on the payment page; needs every `POLAR_*` value below. Off does not stop the webhook: renewals of existing card subscriptions still settle | — |
-| `POLAR_ACCESS_TOKEN` | — | — | — | Polar organization access token (server only); needed for checkout and the customer portal | — |
+| `RIVET_SUBSCRIPTION_RECONCILIATION_ENABLED` | Absent / `0` | — | **`1` since 26 November 2026** (Elias's instruction) | Global platform-billing gate; default off, exact enable value is `1`. On (rules since 18 December 2026, `convex/subscriptionTerm.ts`): renewal invoices 24 days before a term ends, due 10 days before it (never less than 14 days to pay), reminders 7/3/1 days before the due date, the invoice past due at its due date, the gym past due only once its paid term has ended, suspension 21 days after the term end (or the due date, if later). Card renewals (auto-pay scheduled or active, or a failed card charge for this renewal) get no invoice, reminder or past due until 3 days after the renewal date; unpaid then, the gym is suspended and card auto-pay ends (`CARD_PAYMENT_LOCKOUT_DAYS`). Preview first with `convex run subscriptionReconciliation:preview --prod` (counts only) | — |
+| `RIVET_CARD_PAYMENTS_ENABLED` | Absent | — | Absent until the owner turns card on (needs the agreement/counsel step in docs/19 first) | Exact value `1` offers card payment (Polar) on the payment page; needs every `POLAR_*` value below. Off does not stop the webhook or the sync: renewals of existing card subscriptions still settle | — |
+| `POLAR_ACCESS_TOKEN` | — | — | — | Polar organization access token (server only); needed for checkout, the customer portal and keeping subscriptions in step. Scopes: `checkouts:write`, `customer_sessions:write`, `subscriptions:write`, `products:write` | — |
 | `POLAR_WEBHOOK_SECRET` | — | — | — | Polar webhook signing secret for `POST /webhooks/polar`; absent → the route answers 503 | — |
 | `POLAR_ENVIRONMENT` | — | — | `production` (default when absent) | `sandbox` or `production`; selects `sandbox-api.polar.sh` or `api.polar.sh` | — |
 | `POLAR_PRODUCT_ID_MONTHLY`, `POLAR_PRODUCT_ID_ANNUAL` | — | — | — | Ids of the two generic recurring Polar products (monthly, yearly). RIVET sets each gym's price per checkout | — |
+| `POLAR_PRODUCT_ID_ONE_TIME` | — | — | — | Id of the generic one-time Polar product: first invoices with a setup fee, website or promo, upgrades, and any invoice of a gym already on card. RIVET sets the price per checkout | — |
 | `CONVEX_DEPLOYMENT` | Development selector | — | — | — | — |
 | `CONVEX_DEPLOY_KEY` | Development operator key | Never | Avoid unless Vercel is the approved deploy operator | — | Staging key for codegen/smoke |
 | `PLAYWRIGHT_CLERK_STORAGE_STATE` | External file path | — | Never | — | Local-only staging session JSON |

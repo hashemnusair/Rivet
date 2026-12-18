@@ -871,27 +871,88 @@ is a one-line change. **Not yet confirmed by the owner.**
 - This stays inside the signed agreement text ("payable within 14 days";
   suspension only after more than 14 days overdue plus 7 days' notice,
   counted from the term end, which is later than the due date).
-- **Card auto-pay (Polar, merchant of record), off until configured:** a gym
-  whose open invoice is a plain renewal (no setup fee, website, promo,
-  credit or upgrade) can start card auto-pay from the payment page. Polar
-  cannot charge JOD, so the card is charged **USD at the peg, 0.709 JOD per
-  USD** (`JOD_FILS_PER_USD` = 709, rounded half up to the cent). Polar adds
-  any sales tax/VAT it must collect **on top** (`POLAR_TAX_BEHAVIOR` =
-  `exclusive`). Card renews every term at the same amount on Polar's own
-  cycle, which starts on the checkout date.
-- While card auto-pay is active, RIVET raises no manual invoice, sends no
-  reminders and marks nothing past due for the cycle; each Polar renewal
-  raises and settles the cycle's invoice. If no charge arrives by
-  `CARD_RENEWAL_GRACE_DAYS` = **3 days** after the renewal date (or after
-  Polar's own period end, if later), or Polar reports a failed charge or a
-  cancelled/revoked subscription, the gym falls back to the manual rules with
-  a normal invoice and 14 days to pay.
-- Open questions for the owner: the 10-day reading itself; whether card gyms
-  should be due on the renewal date rather than whenever Polar's cycle falls;
-  the peg and rounding; tax on top versus absorbed; the 3-day card grace;
-  what happens to card auto-pay after a plan upgrade or add-on change (today
-  the next card renewal no longer matches and is refused for an operator to
-  sort out); refunds for a double payment (card plus transfer) are manual.
+- Card payment: superseded by the owner's decisions of 18 December 2026
+  below. Open question still for the owner: the 10-day reading itself.
+
+### Card payments in US dollars — owner decisions of 18 December 2026
+
+Decided by the owner (Polar, merchant of record; everything inert until
+`RIVET_CARD_PAYMENTS_ENABLED` = `1` and every `POLAR_*` value is set; with
+card off every gym follows the manual rules above exactly as before):
+
+1. **Dollar prices and a 2% fee.** Card monthly list prices are **Basic USD
+   75.00** and **Pro USD 275.00** (`CARD_USD_MONTHLY_LIST_CENTS`). Every card
+   charge adds a **2% foreign currency fee**
+   (`CARD_FOREIGN_CURRENCY_FEE_BASIS_POINTS` = 200), rounded half up to the
+   cent, shown on its own line: "USD 75.00 + USD 1.50 foreign currency fee
+   (2%) = USD 76.50"; Pro "USD 275.00 + USD 5.50 … = USD 280.50". Polar adds
+   tax on top. Card screens say card payments are priced in US dollars; the
+   old "the same as JOD" wording is gone.
+2. **Charged on the renewal date.** A renewal paid 12 hours or more before
+   its renewal date saves the card (a Polar trial of whole days) and charges
+   it on the renewal date, then on each later renewal date. While it waits
+   the invoice stays open with no reminders and is never past due; the page
+   says "Your card will be charged {USD} on {renewal date}". The `scheduled`
+   state is set only from Polar's verified webhook. Paid late: charged now,
+   and RIVET then moves Polar's period end to the RIVET renewal date.
+3. **Failed card → access stops after 3 days.** A card renewal unpaid
+   **3 days after the renewal date** (`CARD_PAYMENT_LOCKOUT_DAYS`) suspends
+   the gym (the existing billing-only lockout: listing hidden, email, audit),
+   ends card auto-pay and leaves an unpaid invoice payable by card, CliQ or
+   bank transfer; paying reactivates the gym. Between the failure and day 3
+   the gym works, gets an email and a warning with the day access stops.
+   Stopping card auto-pay before the renewal date returns the gym to the
+   manual rules (a transitional due date of at least 14 days when fewer than
+   24 days are left), not to the 3-day rule.
+4. **First invoices and upgrades by card.** A first invoice of one plain
+   term is paid by card and renews by card; one with a setup fee, website or
+   promo, and every upgrade, is paid once (Polar's one-time product). After
+   a plan, add-on or interval change on a card gym, the next card renewal
+   charges the new amount (RIVET moves the subscription to a private Polar
+   product for that amount). Polar cannot combine a one-time charge and a
+   subscription in one checkout: a first invoice with one-time charges is
+   paid once, then the owner turns on card auto-pay from the payment page
+   (one more checkout; the card is saved and first charged on the renewal
+   date).
+5. **Wording.** Payment page, Settings → Subscription, the console, emails
+   and the invoice PDF show the dollar price, the fee, tax, the charge date,
+   the scheduled state, the 3-day rule and the suspended-for-card-failure
+   state, in English and Arabic.
+
+**Assumptions awaiting the owner's confirmation** (one place:
+`convex/polarModel.ts`, `cardChargeFor`):
+
+- A year by card is 12 × the monthly dollar price less the same 5% annual
+  discount as JOD: **Basic USD 855.00 + 17.10 = USD 872.10**, **Pro USD
+  3,135.00 + 62.70 = USD 3,197.70**.
+- Anything without a dollar list price is converted from JOD at the existing
+  peg (0.709 JOD per USD, rounded half up): Basic add-ons, retired plans,
+  quoted or RIVET-changed prices, the onboarding fee, the website, promo
+  discounts and upgrade credits. Per invoice: a Basic or Pro plan line at its
+  catalogue price uses the dollar list price, every other line the peg; the
+  lines are summed and the 2% fee is added once. Example: Basic + one
+  members add-on + JOD 75 setup fee − JOD 5 promo = 75.00 + 14.10 + 105.78 −
+  7.05 = USD 187.83 + 3.76 fee = USD 191.59.
+- Tax is added on top by Polar (`POLAR_TAX_BEHAVIOR` = `exclusive`).
+- Polar trials are whole days counted from checkout, so a scheduled charge
+  lands within 12 hours of the renewal instant; the 3 days count from
+  Polar's charge time when it is up to a day after the renewal date.
+- Polar keeps monthly charges on the trial-end day of the month; RIVET's
+  calendar months clamp the same way (31 → 30/28), but if the two ever
+  differ by more than a day RIVET moves Polar's date back.
+- A double payment (card and transfer, or two checkouts) is never settled
+  twice: the second is refused and RIVET staff are alerted. Refunds of the
+  extra charge are done by hand in Polar.
+
+**Legal note (must be resolved before card payments are switched on).** The
+3-day card lockout is shorter than the signed agreement's §02 (suspension only
+after more than 14 days overdue plus 7 days' written notice). The agreement
+and Terms text were **not** changed. The card panel states the rule before
+the owner pays ("If a card payment fails and is not paid within 3 days of
+your renewal date, your gym's access stops until it is paid", English and
+Arabic). Before `RIVET_CARD_PAYMENTS_ENABLED` is set in Production, the owner
+needs either a new agreement version that includes this rule or counsel's
+sign-off that the panel statement is enough.
 
 ### Before this works in Production
 

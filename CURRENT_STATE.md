@@ -1,5 +1,71 @@
 # GymOS / RIVET current implementation state
 
+## RIVET card payments: dollar prices, charge on the renewal date, 3-day lockout · 18 December 2026
+
+Branch `claude/card-payments-2`, committed, not pushed, merged or deployed.
+Implements the owner's five decisions of 18 December 2026 (docs/19 "Card
+payments in US dollars — owner decisions of 18 December 2026"); still inert
+unless `RIVET_CARD_PAYMENTS_ENABLED=1` and every `POLAR_*` value is set. With
+card off every gym follows the manual rules exactly as before (the manual
+reconciliation and mock tests are unchanged and pass).
+
+- **Money** (`convex/polarModel.ts`, one pure function `cardChargeFor`, used
+  by checkout, the webhook amount check, the payment page and the mock):
+  Basic USD 75.00 + 1.50 fee = 76.50, Pro USD 275.00 + 5.50 = 280.50 a
+  month; a year is 12 × monthly less 5% then the fee (Basic 872.10, Pro
+  3,197.70, assumption); every line without a dollar price at the 0.709 peg;
+  the fee once on the sum. Invoices record JOD amount, USD base, fee, total
+  charged and tax (`cardPayment.baseAmountMinor/feeAmountMinor/jodAmountMinor`).
+- **When the card is charged** (`cardCheckoutAvailability` modes):
+  `scheduled` (renewal paid ≥ 12 h early: Polar trial of whole days, first
+  charge on the renewal date), `now` (late renewal, or a first invoice of one
+  plain term), `one_time` (setup fee, website, promo, upgrade, or a gym
+  already on card: Polar one-time product), `setup` (nothing to pay: turn on
+  card auto-pay for the next renewal). `subscription.created` with status
+  `trialing` sets `cardAutoPay: "scheduled"` and `invoice.cardSchedule`; the
+  first Polar charge (`subscription_cycle`) settles the invoice.
+- **3-day lockout** (`subscriptionTerm.cardRenewalStage`,
+  `CARD_PAYMENT_LOCKOUT_DAYS`): card renewals are held (no invoice, reminder
+  or past due); a failed charge emails the owner (`platform_card_payment_failed`),
+  moves the invoice due date to the lockout day and shows a warning banner
+  (`billingNotice.cardFailed`); unpaid on day 3 the hourly job suspends the
+  gym (listing hidden, card suspension email
+  `platform-subscription-suspended-card-v1`, audit) and sets
+  `cardAutoPayEndedReason: "payment_failed"`; the sync action revokes the
+  Polar subscription. Paying the invoice any way reactivates through
+  `settlePlatformInvoicePayment`. A payment sent for review holds the lockout.
+- **Keeping Polar in step** (`polar:syncCardSubscription`, scheduled after
+  every card order, settlement, admin plan change and by the hourly job when
+  something differs): new recurring price → private product + `PATCH
+  product_id` (`proration_behavior: next_period`); period end more than a
+  day off RIVET's renewal date → `trial_end` / `current_billing_period_end`;
+  lockout, suspension or a failed term paid elsewhere → `DELETE`. A second
+  live subscription for one gym is revoked and staff are alerted; its charge
+  is refused (`invoice_already_paid`) and must be refunded by hand.
+- **Screens** (frontend works against the old backend: every new field is
+  optional): payment page price line, fee, tax, charge date, the 3-day rule
+  before paying, scheduled state ("Your card will be charged … on …", manual
+  form hidden), failed warning with the lockout date, suspended-for-card-
+  failure with pay action (Settings → Subscription links to /billing),
+  "Turn on card auto-pay" when nothing is due; console card breakdown and
+  scheduled / stopped-by-3-day-rule labels; PDF "Paid by card through Polar
+  in US dollars: base + fee + tax = total"; activity-log labels for
+  `invoice.card_scheduled`, `invoice.card_schedule_ended` and
+  `subscription.card_auto_pay.scheduled/revoked/updated/sync_failed`. Arabic
+  for every new string uses the approved card terms (الدفع التلقائي بالبطاقة،
+  موعد التجديد); founders should still review it.
+- **Legal (blocks switching card on):** the 3-day lockout is shorter than
+  agreement §02. Agreement and Terms text unchanged; the card panel states
+  the rule. A new agreement version or counsel sign-off is needed before
+  `RIVET_CARD_PAYMENTS_ENABLED` is set in Production.
+- **Owner setup in Polar:** three products (monthly, yearly, one-time; env
+  names in docs/12), webhook events incl. `subscription.created`, token
+  scopes incl. `subscriptions:write` and `products:write`, "prevent trial
+  abuse" off. No Convex module was added; `_generated` untouched.
+- **Not done:** not checked in a browser; refunds for double payments stay
+  manual; Polar sandbox end-to-end run still needed (trial timing, period
+  moves, product switch).
+
 ## RIVET billing: manual payments 10 days ahead, Polar card auto-pay (off) · 18 December 2026
 
 Branch `claude/polar-card-payments`, not merged or deployed. New rules are
