@@ -1042,6 +1042,17 @@ needed for this scope. Existing history remains readable.
   from Clerk's email-creation webhook. Its `RESEND_WEBHOOK_SECRET` and provider
   endpoint are missing at the inspected production baseline. Receiver Inbox
   checks are required even after an event says Delivered.
+- **Polar card payments (18 December 2026, off by default):** Convex
+  `POST /webhooks/polar` on the deployment's `.convex.site` origin (the same
+  origin as `/webhooks/resend`). Standard Webhooks signature with
+  `POLAR_WEBHOOK_SECRET`, five-minute timestamp tolerance, one idempotent
+  mutation per delivery (`paymentProviderEvents`, keyed by `webhook-id`).
+  Subscribe the endpoint to `order.paid`, `subscription.active`,
+  `subscription.updated`, `subscription.canceled`, `subscription.uncanceled`,
+  `subscription.revoked` and `subscription.past_due`. Gym-side actions
+  `polar:startCardCheckout` and `polar:openCardPortal` call the Polar REST API
+  (`Polar-Version: 2026-10`). Setup steps and open owner decisions:
+  `CURRENT_STATE.md` (18 December 2026) and docs/19 "Manual payments 10 days ahead, and card auto-pay".
 
 This release removes the sender cron and leaves `messagingWorker.processDue` as
 an inert target for already scheduled invocations. No schema/index deletion.
@@ -2417,7 +2428,12 @@ PT always belongs to one gym tenant. An active, unfrozen membership must cover t
 | `RIVET_ALLOW_DEMO_SEED` | `1` to use the seeded demo gym | `1` if the seeded gym is used | **Never set** | Fail-closed switch for demo fixtures (`convex/demoSeedGuard.ts`): without it `seed:seedDemoTenant` refuses to run and a `seed:` fixture account cannot be claimed by an email match | `1` |
 | `RIVET_EMAIL_ALLOWLIST` | — | — | Comma list of addresses or `@domain`s | In `allowlist` mode only the addresses and `@domain`s on this list are sent to. A gym's subscription does not bypass it: a real gym's owner, staff and members receive nothing until they are listed here or the mode is `live`; everyone else is suppressed with a reason | — |
 | `RIVET_OPERATIONAL_EMAIL_GLOBAL_TYPES` | Empty | — | — | Explicit global message-kind allowlist | — |
-| `RIVET_SUBSCRIPTION_RECONCILIATION_ENABLED` | Absent / `0` | — | **`1` since 26 November 2026** (Elias's instruction) | Global platform-billing gate; default off, exact enable value is `1`. On: renewal invoices 14 days before a term ends, reminders, past-due marking, suspension 21 days after the due date. Preview first with `convex run subscriptionReconciliation:preview --prod` (counts only) | — |
+| `RIVET_SUBSCRIPTION_RECONCILIATION_ENABLED` | Absent / `0` | — | **`1` since 26 November 2026** (Elias's instruction) | Global platform-billing gate; default off, exact enable value is `1`. On (rules since 18 December 2026, `convex/subscriptionTerm.ts`): renewal invoices 24 days before a term ends, due 10 days before it (never less than 14 days to pay), reminders 7/3/1 days before the due date, the invoice past due at its due date, the gym past due only once its paid term has ended, suspension 21 days after the term end (or the due date, if later). Gyms on active card auto-pay are skipped until 3 days after the renewal date. Preview first with `convex run subscriptionReconciliation:preview --prod` (counts only) | — |
+| `RIVET_CARD_PAYMENTS_ENABLED` | Absent | — | Absent until the owner turns card on | Exact value `1` offers card auto-pay (Polar) on the payment page; needs every `POLAR_*` value below. Off does not stop the webhook: renewals of existing card subscriptions still settle | — |
+| `POLAR_ACCESS_TOKEN` | — | — | — | Polar organization access token (server only); needed for checkout and the customer portal | — |
+| `POLAR_WEBHOOK_SECRET` | — | — | — | Polar webhook signing secret for `POST /webhooks/polar`; absent → the route answers 503 | — |
+| `POLAR_ENVIRONMENT` | — | — | `production` (default when absent) | `sandbox` or `production`; selects `sandbox-api.polar.sh` or `api.polar.sh` | — |
+| `POLAR_PRODUCT_ID_MONTHLY`, `POLAR_PRODUCT_ID_ANNUAL` | — | — | — | Ids of the two generic recurring Polar products (monthly, yearly). RIVET sets each gym's price per checkout | — |
 | `CONVEX_DEPLOYMENT` | Development selector | — | — | — | — |
 | `CONVEX_DEPLOY_KEY` | Development operator key | Never | Avoid unless Vercel is the approved deploy operator | — | Staging key for codegen/smoke |
 | `PLAYWRIGHT_CLERK_STORAGE_STATE` | External file path | — | Never | — | Local-only staging session JSON |

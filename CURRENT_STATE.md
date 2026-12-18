@@ -1,5 +1,47 @@
 # GymOS / RIVET current implementation state
 
+## RIVET billing: manual payments 10 days ahead, Polar card auto-pay (off) · 18 December 2026
+
+Branch `claude/polar-card-payments`, not merged or deployed. New rules are
+assumptions awaiting the owner (docs/19 "Manual payments 10 days ahead, and
+card auto-pay").
+
+- **Manual renewals** (`convex/subscriptionTerm.ts`): renewal invoices are
+  raised 24 days before the term ends (`INVOICE_LEAD_DAYS` = 14 + 10) and due
+  10 days before it (`MANUAL_PAYMENT_ADVANCE_DAYS`); a late invoice is due
+  `max(issued + 14 days, renewal − 10 days)`. Reminders 7/3/1 days before the
+  due date; invoice past due at its due date; gym past due (and listing
+  overdue) only once the term has ended; suspension 21 days after
+  `max(term end, due date)`. Existing invoices keep their dates. Shared
+  helpers are used by both `subscriptionReconciliation.ts` and the mock.
+  `checkoutView` adds `accessEndsAt`, `paymentRules` and `card`.
+- **Settlement helper:** `settlePlatformInvoicePayment` in `convex/domain.ts`
+  now holds the admin "record payment" path (behaviour and audit unchanged)
+  and the card path (`invoice.card_payment`, `paymentMethod: "card"`).
+- **Polar card subscriptions** (`convex/polar.ts`, `polarModel.ts`,
+  `webhookSignature.ts`, `renewalInvoice.ts`): inert unless
+  `RIVET_CARD_PAYMENTS_ENABLED=1` and every `POLAR_*` value is set (names in
+  docs/12). Renewal invoices only; charged in USD at 0.709 JOD per USD with
+  an ad-hoc price per checkout, tax added on top by Polar. Gym actions
+  `polar:startCardCheckout` / `polar:openCardPortal`; webhook
+  `POST /webhooks/polar` (Standard Webhooks, idempotent
+  `paymentProviderEvents` table). While card auto-pay is active the hourly
+  job holds manual invoicing until 3 days after the renewal date (or Polar's
+  period end); a failed/cancelled card falls back to manual immediately.
+  Mismatches (amount, product, organization, invoice state) are refused and
+  alert platform admins.
+- **Not done:** the billing/platform UI (API is in `GymOSApi.ts`:
+  `startCardAutoPay`, `openCardPortal`, `BillingCheckout.card`,
+  `paymentRules`), activity-log labels for `invoice.card_checkout_started`,
+  `invoice.card_payment`, `subscription.past_due`,
+  `subscription.card_auto_pay.*` (so `activity-log.test.ts` fails until
+  they are added), card wording in the paid email and invoice PDF, and
+  `pnpm convex:codegen` (no access to the Convex project from the agent
+  session; run it before merging or `tsc` fails on `api.polar`).
+- **Owner setup:** in Polar (sandbox first) create two recurring products
+  (monthly, yearly), a webhook to `<convex site url>/webhooks/polar` for
+  `order.paid` and the `subscription.*` events, an access token; set the six
+  env names in Convex; then turn on `RIVET_CARD_PAYMENTS_ENABLED`.
 ## Public home: the page sheet's styles load after first paint · 18 December 2026
 
 The home's fourth render-blocking stylesheet (about 6 KB compressed) was the

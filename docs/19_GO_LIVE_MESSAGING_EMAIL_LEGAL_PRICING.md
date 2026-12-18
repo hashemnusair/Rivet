@@ -830,6 +830,8 @@ discount (`subscriptionDiscountMinor`) is excluded from later term credits.
 - Renewal invoices are now raised **14 days** before the paid term ends
   (`INVOICE_LEAD_DAYS`), so the agreement's 14-day payment term ends on the
   last day of the paid term. Creating one sends `platform_invoice_issued`.
+  *(Superseded on 18 December 2026: 24 days ahead, due 10 days before the
+  term ends; see the next section.)*
 - `platform_invoice_reminder` goes **7, 3 and 1 days** before the term ends
   while the invoice is unpaid and no payment details are waiting; each mark
   is sent once, and a late job sends only the nearest one.
@@ -842,6 +844,54 @@ discount (`subscriptionDiscountMinor`) is excluded from later term credits.
   allows (more than 14 days overdue plus 7 days' written notice). Ending
   access on the last day of the term would contradict the signed agreement;
   that needs a new agreement version and counsel.
+
+### Manual payments 10 days ahead, and card auto-pay — 18 December 2026 (assumptions awaiting the owner)
+
+The owner asked for "rules for other payments like CliQ having to be paid 10
+days in advance" and opened a Polar account for card subscriptions. What was
+built reads that as follows; every number is a named constant in
+`convex/subscriptionTerm.ts` or `convex/polarModel.ts`, so a different answer
+is a one-line change. **Not yet confirmed by the owner.**
+
+- **Manual methods (CliQ, bank transfer: every gym not on card auto-pay):**
+  the renewal invoice is due `MANUAL_PAYMENT_ADVANCE_DAYS` = **10 days before
+  the renewal date** and is raised `INVOICE_LEAD_DAYS` = 14 + 10 = **24 days**
+  ahead, so the agreement's 14 days to pay still hold. An invoice raised late
+  (a gym already inside the window when this shipped, or one coming off card)
+  is due `max(issued + 14 days, renewal − 10 days)`: never less than 14 days.
+  When fewer than 14 days remain, the agreement wins and the due date passes
+  the renewal date, as before.
+- Reminders go 7, 3 and 1 days **before the due date**. The invoice is past
+  due at its due date (`platform_invoice_past_due` email). The **gym** is only
+  marked past due (workspace, public listing overdue) once its paid term has
+  ended, and suspension stays **21 days after the end of the paid term** (or
+  the due date, if later). The access date the gym is told never moves
+  earlier than before. Existing invoices keep their dates; first invoices
+  and upgrade quotes are unchanged.
+- This stays inside the signed agreement text ("payable within 14 days";
+  suspension only after more than 14 days overdue plus 7 days' notice,
+  counted from the term end, which is later than the due date).
+- **Card auto-pay (Polar, merchant of record), off until configured:** a gym
+  whose open invoice is a plain renewal (no setup fee, website, promo,
+  credit or upgrade) can start card auto-pay from the payment page. Polar
+  cannot charge JOD, so the card is charged **USD at the peg, 0.709 JOD per
+  USD** (`JOD_FILS_PER_USD` = 709, rounded half up to the cent). Polar adds
+  any sales tax/VAT it must collect **on top** (`POLAR_TAX_BEHAVIOR` =
+  `exclusive`). Card renews every term at the same amount on Polar's own
+  cycle, which starts on the checkout date.
+- While card auto-pay is active, RIVET raises no manual invoice, sends no
+  reminders and marks nothing past due for the cycle; each Polar renewal
+  raises and settles the cycle's invoice. If no charge arrives by
+  `CARD_RENEWAL_GRACE_DAYS` = **3 days** after the renewal date (or after
+  Polar's own period end, if later), or Polar reports a failed charge or a
+  cancelled/revoked subscription, the gym falls back to the manual rules with
+  a normal invoice and 14 days to pay.
+- Open questions for the owner: the 10-day reading itself; whether card gyms
+  should be due on the renewal date rather than whenever Polar's cycle falls;
+  the peg and rounding; tax on top versus absorbed; the 3-day card grace;
+  what happens to card auto-pay after a plan upgrade or add-on change (today
+  the next card renewal no longer matches and is refused for an operator to
+  sort out); refunds for a double payment (card plus transfer) are manual.
 
 ### Before this works in Production
 
