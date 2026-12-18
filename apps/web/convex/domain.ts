@@ -956,6 +956,201 @@ function utcIso(timestamp: number): string {
   return new Date(timestamp).toISOString();
 }
 
+/** Who settles a platform invoice: an operator confirming a manual payment, or a verified card charge. */
+export type InvoiceSettlementPayer =
+  | { kind: "admin"; admin: PlatformAdminContext }
+  | {
+    kind: "card";
+    provider: "polar";
+    orderId: string;
+    correlationId: string;
+    /** What the card was charged, in the charge currency's minor units (USD cents). */
+    chargedCurrency: string;
+    chargedAmountMinor: number;
+    taxAmountMinor: number;
+  };
+
+const CARD_SETTLEMENT_ACTOR = { actorPublicId: "system:polar", actorName: "Polar card payments" } as const;
+
+/**
+ * Settles an unpaid platform invoice: paid, the gym active, its paid term
+ * moved forward (never back), a first payment starting the term, a
+ * self-requested upgrade applied, the payment support request resolved, an
+ * immutable audit event and the paid email with the invoice PDF.
+ *
+ * The one place that does this, for RIVET staff confirming a CliQ or bank
+ * transfer (`platform.invoice.payment`) and for a verified card charge from
+ * the Polar webhook (`convex/polar.ts`). Callers validate the invoice's
+ * state and their own inputs first.
+ */
+export async function settlePlatformInvoicePayment(ctx: MutationCtx, input: {
+  record: Doc<"domainRecords">;
+  payer: InvoiceSettlementPayer;
+  reference: string;
+  reason: string;
+  paidTimestamp: number;
+  /** ISO instant of the settlement. */
+  now: string;
+}): Promise<Data> {
+  const { record, payer, reference, reason, now } = input;
+  const correlationId = payer.kind === "admin" ? payer.admin.correlationId : payer.correlationId;
+  const invoiceId = record.publicId;
+  const audit = async (event: Parameters<typeof insertPlatformAudit>[2]) => {
+    if (payer.kind === "admin") return await insertPlatformAudit(ctx, payer.admin, event);
+    await ctx.db.insert("platformAuditEvents", {
+      publicId: crypto.randomUUID(),
+      ...CARD_SETTLEMENT_ACTOR,
+      action: event.action,
+      entityType: event.entityType,
+      entityPublicId: event.entityPublicId,
+      entityLabel: event.entityLabel,
+      summary: event.summary,
+      ...(event.reason ? { reason: event.reason } : {}),
+      ...(event.before ? { before: event.before } : {}),
+      ...(event.after ? { after: event.after } : {}),
+      correlationId,
+      occurredAt: Date.now(),
+    });
+  };
+  const current = data(record.data);
+  const claim = data(current.paymentClaim);
+  let updated: Data = {
+    ...current,
+    status: "paid",
+    paidAt: new Date(input.paidTimestamp).toISOString(),
+    paymentReference: reference,
+    // Details the gym sent from its payment page are now confirmed. A card
+    // charge does not confirm a transfer the gym also says it sent.
+    ...(payer.kind === "admin" && claim.status === "submitted" ? { paymentClaim: { ...claim, status: "confirmed", confirmedAt: now } } : {}),
+    ...(payer.kind === "card" ? {
+      paymentMethod: "card",
+      cardPayment: { provider: payer.provider, orderId: payer.orderId, currency: payer.chargedCurrency, amountMinor: payer.chargedAmountMinor, taxAmountMinor: payer.taxAmountMinor, paidAt: new Date(input.paidTimestamp).toISOString() },
+    } : {}),
+    updatedAt: now,
+  };
+
+  let activation: Awaited<ReturnType<typeof prepareUpgradeActivation>> | undefined;
+  if (workspacePlan(data(current.planChange).to)) {
+    const invoices = await ctx.db.query("domainRecords").withIndex("by_organization_type", q => q.eq("organizationId", record.organizationId).eq("entityType", "platformInvoice")).collect();
+    if (invoices.some(row => row._id !== record._id && replaceableSubscriptionInvoice(data(row.data)) && submittedPayment(data(row.data)))) {
+      domainError("CONFLICT", "Confirm or return the submitted payment before replacing its subscription invoice.", { correlationId });
+    }
+    const organization = await ctx.db.get(record.organizationId);
+    if (organization) activation = await prepareUpgradeActivation(ctx, organization, current, Date.now());
+  }
+
+  await ctx.db.patch(record._id, { data: updated, updatedAt: Date.now() });
+  const gymId = stringValue(current.gymId);
+  const listing = (await ctx.db.query("domainRecords").withIndex("by_entity_type", (q) => q.eq("entityType", "marketplaceGym")).collect()).find((row) => row.publicId === gymId);
+  const listingData = data(listing?.data);
+  const targetOrganizationId = optionalString(listingData.targetOrganizationId);
+  const organization = targetOrganizationId ? await ctx.db.query("organizations").withIndex("by_public_id", (q) => q.eq("publicId", targetOrganizationId)).unique() : null;
+  if (organization?.archivedAt) domainError("CONFLICT", "Archived gyms cannot be reactivated by recording a subscription payment.", { correlationId });
+  const periodEndTimestamp = validTimestamp(stringValue(current.periodEnd));
+  if (listing && organization && listing.organizationId === organization._id && organization.status !== "cancelled" && periodEndTimestamp !== undefined) {
+    const billing = billingInterval(current.billingInterval ?? organization.billingInterval);
+    // An upgrade the gym asked for from its subscription page takes effect
+    // when RIVET confirms its payment, and its new term starts then.
+    const upgradeTo = workspacePlan(data(current.planChange).to);
+    if (upgradeTo) await assertOrganizationFitsPlan(ctx, organization._id, applyAddOns(await effectivePlan(ctx, upgradeTo)), todayIn(organization.timezone || TZ_FALLBACK), correlationId);
+    // A gym's first payment opens its workspace, so its first paid term
+    // starts now rather than on the day the invoice was raised.
+    const firstTermStart = organization.status === "pending_payment" || upgradeTo ? Date.now() : undefined;
+    const firstTermEnd = activation ? Date.parse(activation.periodEnd) : firstTermStart === undefined ? undefined : termEnd(firstTermStart, billing);
+    if (firstTermStart !== undefined && firstTermEnd !== undefined) {
+      updated = { ...updated, periodStart: utcIso(firstTermStart), periodEnd: utcIso(firstTermEnd), ...(activation ? { upgradeActivation: activation } : {}) };
+      await ctx.db.patch(record._id, { data: updated, updatedAt: Date.now() });
+    }
+    // An upgrade starts a new term but not a new subscription.
+    const startedAt = (organization.status === "pending_payment" ? firstTermStart : undefined) ?? organization.subscriptionStartedAt ?? validTimestamp(stringValue(current.periodStart)) ?? Date.now();
+    // Paying a late or superseded invoice must never shorten a term the
+    // gym has already paid past, so the boundary only ever moves forward.
+    const nextBoundary = firstTermEnd ?? Math.max(periodEndTimestamp, organization.currentPeriodEndsAt ?? 0);
+    const previousPlan = workspacePlan(organization.subscriptionPlan);
+    await ctx.db.patch(organization._id, {
+      status: "active",
+      ...(upgradeTo ? { subscriptionPlan: upgradeTo, subscriptionAddOns: validateAddOns(undefined, upgradeTo), addOnsRevision: (organization.addOnsRevision ?? 0) + 1, addOnsEffectiveAt: Date.now() } : {}),
+      billingInterval: billing,
+      subscriptionStartedAt: startedAt,
+      trialEndsAt: undefined,
+      currentPeriodEndsAt: nextBoundary,
+      cancelledAt: undefined,
+      subscriptionStatusReason: reason,
+      updatedAt: Date.now(),
+    });
+    await ctx.db.patch(listing._id, {
+      data: {
+        ...listingData,
+        ...(upgradeTo ? { rivetPlan: upgradeTo } : {}),
+        subscriptionStatus: "active",
+        billingInterval: billing,
+        isPublic: true,
+        subscriptionStartedAt: utcIso(startedAt),
+        trialEndsAt: undefined,
+        currentPeriodEndsAt: utcIso(nextBoundary),
+        cancelledAt: undefined,
+        subscriptionStatusReason: reason,
+        lastActiveAt: now,
+      },
+      updatedAt: Date.now(),
+    });
+    if (upgradeTo) {
+      const entitlementBefore = await ctx.db.query("organizationEntitlements").withIndex("by_organization", (q) => q.eq("organizationId", organization._id)).unique();
+      await syncPlanEntitlement(ctx, organization._id, entitlementBefore, upgradeTo, await platformPlans(ctx), { planChanged: true, previousModulePlan: previousPlan });
+      // The new term replaces the one a waiting renewal invoice was for.
+      const invoiceRows = await ctx.db.query("domainRecords").withIndex("by_organization_type", (q) => q.eq("organizationId", organization._id).eq("entityType", "platformInvoice")).collect();
+      for (const row of invoiceRows) {
+        const invoice = data(row.data);
+        if (row.publicId === invoiceId || !replaceableSubscriptionInvoice(invoice)) continue;
+        await ctx.db.patch(row._id, { data: { ...invoice, status: "void", voidedAt: now, updatedAt: now }, updatedAt: Date.now() });
+        await audit({ action: "invoice.void", entityType: "platform_invoice", entityPublicId: row.publicId, entityLabel: row.publicId, summary: "Voided a subscription invoice replaced by a plan upgrade", reason, before: { status: invoice.status }, after: { status: "void" } });
+      }
+      await audit({
+        action: "gym.plan.upgrade",
+        entityType: "platform_gym",
+        entityPublicId: listing.publicId,
+        entityLabel: organization.name,
+        summary: `Upgraded ${organization.name} to ${upgradeTo} after confirming ${invoiceId}`,
+        reason,
+        before: { plan: previousPlan, currentPeriodEndsAt: organization.currentPeriodEndsAt },
+        after: { plan: upgradeTo, currentPeriodEndsAt: nextBoundary, upgradeActivation: activation },
+      });
+    }
+  }
+  // The support request that tracks this payment follows it.
+  await settlePaymentRequest(ctx, updated, now);
+  await audit({
+    action: payer.kind === "admin" ? "invoice.manual_payment" : "invoice.card_payment",
+    entityType: "platform_invoice",
+    entityPublicId: invoiceId,
+    entityLabel: invoiceId,
+    summary: payer.kind === "admin" ? "Recorded an offline payment against platform invoice" : "Card payment received through Polar for platform invoice",
+    reason,
+    before: { status: current.status, paidAt: current.paidAt, paymentReference: current.paymentReference, pastDueAt: current.pastDueAt, voidedAt: current.voidedAt },
+    after: {
+      status: updated.status, paidAt: updated.paidAt, paymentReference: updated.paymentReference, pastDueAt: updated.pastDueAt, voidedAt: updated.voidedAt,
+      ...(payer.kind === "card" ? { paymentMethod: "card", cardPayment: updated.cardPayment } : {}),
+    },
+  });
+  const recipient = await platformGymOwnerRecipient(ctx, stringValue(current.gymId));
+  const notice = recipient ? recipientLanguage(undefined, recipient.organization) : undefined;
+  if (recipient && notice) await queueOperationalEmail(ctx, {
+    organizationId: recipient.organization._id,
+    kind: "platform_invoice_paid",
+    templateVersion: "platform-invoice-paid-v2",
+    ...notice,
+    facts: platformInvoiceFacts(invoiceId, updated),
+    recipientReference: publicUserId(recipient.user),
+    recipientEmail: recipient.user.email,
+    // A card charge is keyed by its order, so a redelivered webhook can never send a second email.
+    dedupeKey: payer.kind === "admin" ? `platform.invoice.payment:${invoiceId}:${now}` : `polar.order.paid:${invoiceId}:${payer.orderId}`,
+    // The invoice travels with the notice, as the paperwork it is, in the
+    // same language, with where to pay as set in the console.
+    attachments: [platformInvoiceAttachment(invoiceId, updated, invoiceCustomer(recipient.organization, recipient.user), { locale: notice.language, timeZone: recipient.organization.timezone, paymentDetails: (await commercialSettings(ctx)).paymentDetails })],
+  });
+  return updated;
+}
+
 function dateParts(value: string): [number, number, number] {
   const [year, month, day] = value.slice(0, 10).split("-").map(Number);
   return [year || 1970, month || 1, day || 1];
@@ -10473,6 +10668,17 @@ async function mutationData(ctx: MutationCtx, operation: string, input: Data, re
     let summary: string;
     let reason: string | undefined;
 
+    if (operation === "platform.invoice.payment") {
+      if (!["open", "past_due", "failed"].includes(status)) domainError("VALIDATION_ERROR", "Only an unpaid invoice can be marked paid.", { correlationId: admin.correlationId });
+      requireReason(input.reason, admin.correlationId);
+      const reference = stringValue(input.reference).trim();
+      if (!reference) domainError("VALIDATION_ERROR", "A manual payment reference is required.", { correlationId: admin.correlationId, fieldErrors: { reference: ["Required"] } });
+      const paidTimestamp = input.paidAt === undefined ? Date.now() : validTimestamp(stringValue(input.paidAt));
+      if (paidTimestamp === undefined) domainError("VALIDATION_ERROR", "Payment date is invalid.", { correlationId: admin.correlationId });
+      const settled = await settlePlatformInvoicePayment(ctx, { record, payer: { kind: "admin", admin }, reference, reason: input.reason.trim(), paidTimestamp, now });
+      return { id: record.publicId, ...settled };
+    }
+
     if (operation === "platform.invoice.issue") {
       if (status !== "draft") domainError("VALIDATION_ERROR", "Only draft invoices can be issued.", { correlationId: admin.correlationId });
       updated = { ...current, status: "open", issuedAt: now, date: now, updatedAt: now };
@@ -10485,26 +10691,6 @@ async function mutationData(ctx: MutationCtx, operation: string, input: Data, re
       updated = { ...current, status: "past_due", pastDueAt: now, updatedAt: now };
       action = "invoice.mark_past_due";
       summary = "Marked platform invoice past due";
-    } else if (operation === "platform.invoice.payment") {
-      if (!["open", "past_due", "failed"].includes(status)) domainError("VALIDATION_ERROR", "Only an unpaid invoice can be marked paid.", { correlationId: admin.correlationId });
-      requireReason(input.reason, admin.correlationId);
-      reason = input.reason.trim();
-      const reference = stringValue(input.reference).trim();
-      if (!reference) domainError("VALIDATION_ERROR", "A manual payment reference is required.", { correlationId: admin.correlationId, fieldErrors: { reference: ["Required"] } });
-      const paidTimestamp = input.paidAt === undefined ? Date.now() : validTimestamp(stringValue(input.paidAt));
-      if (paidTimestamp === undefined) domainError("VALIDATION_ERROR", "Payment date is invalid.", { correlationId: admin.correlationId });
-      const claim = data(current.paymentClaim);
-      updated = {
-        ...current,
-        status: "paid",
-        paidAt: new Date(paidTimestamp).toISOString(),
-        paymentReference: reference,
-        // Details the gym sent from its payment page are now confirmed.
-        ...(claim.status === "submitted" ? { paymentClaim: { ...claim, status: "confirmed", confirmedAt: now } } : {}),
-        updatedAt: now,
-      };
-      action = "invoice.manual_payment";
-      summary = "Recorded an offline payment against platform invoice";
     } else {
       if (status === "paid" || status === "void") domainError("VALIDATION_ERROR", "Paid or void invoices cannot be voided.", { correlationId: admin.correlationId });
       requireReason(input.reason, admin.correlationId);
@@ -10515,98 +10701,7 @@ async function mutationData(ctx: MutationCtx, operation: string, input: Data, re
       summary = "Voided platform invoice";
     }
 
-    let activation: Awaited<ReturnType<typeof prepareUpgradeActivation>> | undefined;
-    if (operation === "platform.invoice.payment" && workspacePlan(data(current.planChange).to)) {
-      const invoices = await ctx.db.query("domainRecords").withIndex("by_organization_type", q => q.eq("organizationId", record.organizationId).eq("entityType", "platformInvoice")).collect();
-      if (invoices.some(row => row._id !== record._id && replaceableSubscriptionInvoice(data(row.data)) && submittedPayment(data(row.data)))) {
-        domainError("CONFLICT", "Confirm or return the submitted payment before replacing its subscription invoice.", { correlationId: admin.correlationId });
-      }
-      const organization = await ctx.db.get(record.organizationId);
-      if (organization) activation = await prepareUpgradeActivation(ctx, organization, current, Date.now());
-    }
-
     await ctx.db.patch(record._id, { data: updated, updatedAt: Date.now() });
-    if (operation === "platform.invoice.payment") {
-      const gymId = stringValue(current.gymId);
-      const listing = (await ctx.db.query("domainRecords").withIndex("by_entity_type", (q) => q.eq("entityType", "marketplaceGym")).collect()).find((row) => row.publicId === gymId);
-      const listingData = data(listing?.data);
-      const targetOrganizationId = optionalString(listingData.targetOrganizationId);
-      const organization = targetOrganizationId ? await ctx.db.query("organizations").withIndex("by_public_id", (q) => q.eq("publicId", targetOrganizationId)).unique() : null;
-      if (organization?.archivedAt) domainError("CONFLICT", "Archived gyms cannot be reactivated by recording a subscription payment.", { correlationId: admin.correlationId });
-      const periodEndTimestamp = validTimestamp(stringValue(current.periodEnd));
-      if (listing && organization && listing.organizationId === organization._id && organization.status !== "cancelled" && periodEndTimestamp !== undefined) {
-        const billing = billingInterval(current.billingInterval ?? organization.billingInterval);
-        // An upgrade the gym asked for from its subscription page takes effect
-        // when RIVET confirms its payment, and its new term starts then.
-        const upgradeTo = workspacePlan(data(current.planChange).to);
-        if (upgradeTo) await assertOrganizationFitsPlan(ctx, organization._id, applyAddOns(await effectivePlan(ctx, upgradeTo)), todayIn(organization.timezone || TZ_FALLBACK), admin.correlationId);
-        // A gym's first payment opens its workspace, so its first paid term
-        // starts now rather than on the day the invoice was raised.
-        const firstTermStart = organization.status === "pending_payment" || upgradeTo ? Date.now() : undefined;
-        const firstTermEnd = activation ? Date.parse(activation.periodEnd) : firstTermStart === undefined ? undefined : termEnd(firstTermStart, billing);
-        if (firstTermStart !== undefined && firstTermEnd !== undefined) {
-          updated = { ...updated, periodStart: utcIso(firstTermStart), periodEnd: utcIso(firstTermEnd), ...(activation ? { upgradeActivation: activation } : {}) };
-          await ctx.db.patch(record._id, { data: updated, updatedAt: Date.now() });
-        }
-        // An upgrade starts a new term but not a new subscription.
-        const startedAt = (organization.status === "pending_payment" ? firstTermStart : undefined) ?? organization.subscriptionStartedAt ?? validTimestamp(stringValue(current.periodStart)) ?? Date.now();
-        // Paying a late or superseded invoice must never shorten a term the
-        // gym has already paid past, so the boundary only ever moves forward.
-        const nextBoundary = firstTermEnd ?? Math.max(periodEndTimestamp, organization.currentPeriodEndsAt ?? 0);
-        const previousPlan = workspacePlan(organization.subscriptionPlan);
-        await ctx.db.patch(organization._id, {
-          status: "active",
-          ...(upgradeTo ? { subscriptionPlan: upgradeTo, subscriptionAddOns: validateAddOns(undefined, upgradeTo), addOnsRevision: (organization.addOnsRevision ?? 0) + 1, addOnsEffectiveAt: Date.now() } : {}),
-          billingInterval: billing,
-          subscriptionStartedAt: startedAt,
-          trialEndsAt: undefined,
-          currentPeriodEndsAt: nextBoundary,
-          cancelledAt: undefined,
-          subscriptionStatusReason: reason,
-          updatedAt: Date.now(),
-        });
-        await ctx.db.patch(listing._id, {
-          data: {
-            ...listingData,
-            ...(upgradeTo ? { rivetPlan: upgradeTo } : {}),
-            subscriptionStatus: "active",
-            billingInterval: billing,
-            isPublic: true,
-            subscriptionStartedAt: utcIso(startedAt),
-            trialEndsAt: undefined,
-            currentPeriodEndsAt: utcIso(nextBoundary),
-            cancelledAt: undefined,
-            subscriptionStatusReason: reason,
-            lastActiveAt: now,
-          },
-          updatedAt: Date.now(),
-        });
-        if (upgradeTo) {
-          const entitlementBefore = await ctx.db.query("organizationEntitlements").withIndex("by_organization", (q) => q.eq("organizationId", organization._id)).unique();
-          await syncPlanEntitlement(ctx, organization._id, entitlementBefore, upgradeTo, await platformPlans(ctx), { planChanged: true, previousModulePlan: previousPlan });
-          // The new term replaces the one a waiting renewal invoice was for.
-          const invoiceRows = await ctx.db.query("domainRecords").withIndex("by_organization_type", (q) => q.eq("organizationId", organization._id).eq("entityType", "platformInvoice")).collect();
-          for (const row of invoiceRows) {
-            const invoice = data(row.data);
-            if (row.publicId === invoiceId || !replaceableSubscriptionInvoice(invoice)) continue;
-            await ctx.db.patch(row._id, { data: { ...invoice, status: "void", voidedAt: now, updatedAt: now }, updatedAt: Date.now() });
-            await insertPlatformAudit(ctx, admin, { action: "invoice.void", entityType: "platform_invoice", entityPublicId: row.publicId, entityLabel: row.publicId, summary: "Voided a subscription invoice replaced by a plan upgrade", reason, before: { status: invoice.status }, after: { status: "void" } });
-          }
-          await insertPlatformAudit(ctx, admin, {
-            action: "gym.plan.upgrade",
-            entityType: "platform_gym",
-            entityPublicId: listing.publicId,
-            entityLabel: organization.name,
-            summary: `Upgraded ${organization.name} to ${upgradeTo} after confirming ${invoiceId}`,
-            reason,
-            before: { plan: previousPlan, currentPeriodEndsAt: organization.currentPeriodEndsAt },
-            after: { plan: upgradeTo, currentPeriodEndsAt: nextBoundary, upgradeActivation: activation },
-          });
-        }
-      }
-      // The support request that tracks this payment follows it.
-      await settlePaymentRequest(ctx, updated, now);
-    }
     await insertPlatformAudit(ctx, admin, {
       action,
       entityType: "platform_invoice",
@@ -10617,13 +10712,13 @@ async function mutationData(ctx: MutationCtx, operation: string, input: Data, re
       before: { status: current.status, paidAt: current.paidAt, paymentReference: current.paymentReference, pastDueAt: current.pastDueAt, voidedAt: current.voidedAt },
       after: { status: updated.status, paidAt: updated.paidAt, paymentReference: updated.paymentReference, pastDueAt: updated.pastDueAt, voidedAt: updated.voidedAt },
     });
-    if (["platform.invoice.issue", "platform.invoice.past_due", "platform.invoice.payment"].includes(operation)) {
+    if (["platform.invoice.issue", "platform.invoice.past_due"].includes(operation)) {
       const recipient = await platformGymOwnerRecipient(ctx, stringValue(current.gymId));
       const notice = recipient ? recipientLanguage(undefined, recipient.organization) : undefined;
       if (recipient && notice) await queueOperationalEmail(ctx, {
         organizationId: recipient.organization._id,
-        kind: operation === "platform.invoice.issue" ? "platform_invoice_issued" : operation === "platform.invoice.past_due" ? "platform_invoice_past_due" : "platform_invoice_paid",
-        templateVersion: operation === "platform.invoice.issue" ? "platform-invoice-issued-v2" : operation === "platform.invoice.past_due" ? "platform-invoice-past-due-v2" : "platform-invoice-paid-v2",
+        kind: operation === "platform.invoice.issue" ? "platform_invoice_issued" : "platform_invoice_past_due",
+        templateVersion: operation === "platform.invoice.issue" ? "platform-invoice-issued-v2" : "platform-invoice-past-due-v2",
         ...notice,
         facts: platformInvoiceFacts(invoiceId, updated),
         recipientReference: publicUserId(recipient.user),

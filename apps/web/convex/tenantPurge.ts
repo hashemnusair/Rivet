@@ -83,6 +83,7 @@ export const TENANT_TABLES: ReadonlyArray<{ table: TableNames; index?: string; s
   { table: "operationalNotifications", scan: true },
   { table: "operationalEmailDeliveries", index: "by_organization_created" },
   { table: "operationalEmailQuotaUsage", index: "by_organization_month" },
+  { table: "paymentProviderEvents", index: "by_organization" },
   { table: "subscriptionAgreements", index: "by_organization" },
   { table: "operationalEmailSettings", index: "by_organization" },
   { table: "renewalDeliveries", index: "by_organization" },

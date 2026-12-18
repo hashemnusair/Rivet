@@ -7,7 +7,7 @@ declare global { interface ImportMeta { glob(pattern: string): Record<string, ()
 const modules = import.meta.glob("./**/*.ts");
 const operation = (name: string, input: Record<string, unknown> = {}) => ({ operation: name, input, correlationId: `cor-test-${name}` });
 
-async function seed(t: TestConvex<typeof schema>, options: { interval: "monthly" | "annual"; status: "trial" | "active"; boundary: number }) {
+async function seed(t: TestConvex<typeof schema>, options: { interval: "monthly" | "annual"; status: "trial" | "active"; boundary: number; card?: { state: "active" | "ending" | "failed" | "ended"; periodEndsAt?: number } }) {
   await t.run(async (ctx) => {
     const now = options.boundary - 10 * 86_400_000;
     const organization = await ctx.db.insert("organizations", {
@@ -19,6 +19,7 @@ async function seed(t: TestConvex<typeof schema>, options: { interval: "monthly"
       billingInterval: options.interval,
       subscriptionStartedAt: options.status === "trial" ? options.boundary - 30 * 86_400_000 : options.boundary - 31 * 86_400_000,
       ...(options.status === "trial" ? { trialEndsAt: options.boundary } : { currentPeriodEndsAt: options.boundary }),
+      ...(options.card ? { cardAutoPay: options.card.state, polarCustomerId: "polar-customer", polarSubscriptionId: "polar-sub", ...(options.card.periodEndsAt !== undefined ? { cardAutoPayPeriodEndsAt: options.card.periodEndsAt } : {}) } : {}),
       timezone: "UTC",
       currency: "JOD",
       createdAt: now,
@@ -77,7 +78,11 @@ describe("subscription reconciliation lifecycle", () => {
     expect(state.emails).toHaveLength(0);
   });
 
-  it("raises the invoice three days early, gives the agreement's 14 days to pay, then notice, then suspends", async () => {
+  // Before the 10-days-in-advance rule this was the normal timeline. It is now
+  // the transitional case: a gym already inside the issue window (or coming
+  // off card auto-pay) still gets the agreement's full 14 days, so its
+  // invoice falls due after the renewal date and every clock runs from there.
+  it("an invoice raised only three days early still gives the agreement's 14 days to pay, then notice, then suspends", async () => {
     const t = convexTest(schema, modules);
     const boundary = Date.parse("2026-08-31T12:00:00.000Z");
     await seed(t, { interval: "monthly", status: "trial", boundary });
@@ -92,6 +97,8 @@ describe("subscription reconciliation lifecycle", () => {
     const invoice = await t.run(async (ctx) => (await ctx.db.query("domainRecords").withIndex("by_entity_type", (q) => q.eq("entityType", "platformInvoice")).unique())!);
     // Raised three days before the term, payable within fourteen days of that.
     const dueAt = boundary - 3 * 86_400_000 + 14 * 86_400_000;
+    // Reminders count down to the due date, not to the renewal date.
+    await t.mutation(internal.subscriptionReconciliation.reconcile, { now: dueAt - 7 * 86_400_000 });
     expect(invoice.data).toMatchObject({ status: "open", billingInterval: "monthly", cycleKey: expect.stringContaining("monthly"), dueAt: new Date(dueAt).toISOString() });
 
     // The term boundary alone is not a default: the gym still has its 14 days.
@@ -147,4 +154,117 @@ describe("subscription reconciliation lifecycle", () => {
     expect(state.invoice?.data).toMatchObject({ status: "paid", billingInterval: "annual" });
     expect(state.organization).toMatchObject({ status: "active", billingInterval: "annual", currentPeriodEndsAt: Date.parse("2027-09-30T12:00:00.000Z") });
   });
+
+  it("raises a manual renewal 24 days ahead, due 10 days before the renewal date, and the gym only falls behind when its term ends", async () => {
+    const t = convexTest(schema, modules);
+    const day = 86_400_000;
+    const boundary = Date.parse("2026-08-31T12:00:00.000Z");
+    await seed(t, { interval: "monthly", status: "active", boundary });
+    const organization = async () => await t.run(async (ctx) => await ctx.db.query("organizations").withIndex("by_public_id", (q) => q.eq("publicId", "org-reconcile")).unique());
+    const invoiceRow = async () => await t.run(async (ctx) => await ctx.db.query("domainRecords").withIndex("by_entity_type", (q) => q.eq("entityType", "platformInvoice")).unique());
+
+    expect(await t.mutation(internal.subscriptionReconciliation.reconcile, { now: boundary - 24 * day - 1 })).toMatchObject({ invoicesCreated: 0 });
+    expect(await t.mutation(internal.subscriptionReconciliation.reconcile, { now: boundary - 24 * day })).toMatchObject({ invoicesCreated: 1 });
+    const invoice = (await invoiceRow())!;
+    expect(invoice.data).toMatchObject({ status: "open", issuedAt: new Date(boundary - 24 * day).toISOString(), dueAt: new Date(boundary - 10 * day).toISOString(), periodStart: new Date(boundary).toISOString() });
+
+    // What the payment page shows: the pay-by date, the renewal date and the rule.
+    const owner = t.withIdentity({ subject: "clerk-owner-reconcile" });
+    const checkout = await owner.query(api.domain.query, operation("billing.checkout", { organizationId: "org-reconcile" })) as { accessEndsAt?: string; paymentRules?: Record<string, unknown>; card?: { available: boolean; reason?: string } };
+    expect(checkout.paymentRules).toEqual({ paymentTermDays: 14, manualAdvanceDays: 10, cardGraceDays: 3, payBy: new Date(boundary - 10 * day).toISOString(), renewalDate: new Date(boundary).toISOString() });
+    // Access is never promised to end earlier than the old rule: 21 days after the paid term.
+    expect(checkout.accessEndsAt).toBe(new Date(boundary + 21 * day).toISOString());
+    expect(checkout.card).toMatchObject({ available: false, reason: "not_configured" });
+
+    await t.mutation(internal.subscriptionReconciliation.reconcile, { now: boundary - 17 * day });
+    const reminders = await t.run(async (ctx) => (await ctx.db.query("operationalEmailDeliveries").collect()).filter((row) => row.kind === "platform_invoice_reminder").map((row) => row.dedupeKey));
+    expect(reminders).toEqual([expect.stringMatching(/:7d$/)]);
+
+    // Due 10 days early: the invoice is overdue, the gym is not.
+    expect(await t.mutation(internal.subscriptionReconciliation.reconcile, { now: boundary - 10 * day })).toMatchObject({ markedPastDue: 1, suspended: 0 });
+    expect((await invoiceRow())!.data).toMatchObject({ status: "past_due" });
+    expect(await organization()).toMatchObject({ status: "active" });
+    const listing = async () => (await t.run(async (ctx) => await ctx.db.query("domainRecords").withIndex("by_entity_type", (q) => q.eq("entityType", "marketplaceGym")).unique()))!.data as Record<string, unknown>;
+    expect((await listing()).subscriptionStatus).toBe("active");
+    await t.mutation(internal.subscriptionReconciliation.reconcile, { now: boundary - 1 });
+    expect(await organization()).toMatchObject({ status: "active" });
+
+    // The paid term has ended: now the gym itself is past due.
+    expect(await t.query(internal.subscriptionReconciliation.preview, { now: boundary })).toMatchObject({ organizationsToMarkPastDue: 1, invoicesToMarkPastDue: 0 });
+    await t.mutation(internal.subscriptionReconciliation.reconcile, { now: boundary });
+    expect(await organization()).toMatchObject({ status: "past_due" });
+    expect((await listing()).subscriptionStatus).toBe("overdue");
+    const gymAudit = await t.run(async (ctx) => (await ctx.db.query("platformAuditEvents").collect()).find((event) => event.action === "subscription.past_due"));
+    expect(gymAudit).toMatchObject({ actorPublicId: "system:subscription-reconciliation", before: expect.objectContaining({ organizationStatus: "active", invoiceStatus: "past_due" }), after: expect.objectContaining({ organizationStatus: "past_due", subscriptionStatus: "overdue" }) });
+    const invoiceAudit = await t.run(async (ctx) => (await ctx.db.query("platformAuditEvents").collect()).find((event) => event.action === "subscription.invoice.past_due"));
+    expect(invoiceAudit).toMatchObject({ after: expect.objectContaining({ invoiceStatus: "past_due", organizationStatus: "active" }) });
+
+    // Suspension stays 21 days after the renewal date, exactly as before the rule.
+    expect(await t.mutation(internal.subscriptionReconciliation.reconcile, { now: boundary + 21 * day - 1 })).toMatchObject({ suspended: 0 });
+    expect(await t.mutation(internal.subscriptionReconciliation.reconcile, { now: boundary + 21 * day })).toMatchObject({ suspended: 1 });
+    expect(await organization()).toMatchObject({ status: "suspended" });
+  });
+
+  it("keeps the dates of an invoice raised before the rule", async () => {
+    const t = convexTest(schema, modules);
+    const day = 86_400_000;
+    const boundary = Date.parse("2026-08-31T12:00:00.000Z");
+    await seed(t, { interval: "monthly", status: "active", boundary });
+    await t.run(async (ctx) => {
+      const organization = (await ctx.db.query("organizations").withIndex("by_public_id", (q) => q.eq("publicId", "org-reconcile")).unique())!;
+      await ctx.db.insert("domainRecords", { organizationId: organization._id, entityType: "platformInvoice", publicId: "INV-OLD", createdAt: boundary - 14 * day, updatedAt: boundary - 14 * day, data: { id: "INV-OLD", gym: "Reconcile Gym", amountMinor: 199_000, currency: "JOD", status: "open", issuedAt: new Date(boundary - 14 * day).toISOString(), dueAt: new Date(boundary).toISOString(), periodStart: new Date(boundary).toISOString(), periodEnd: new Date(boundary + 30 * day).toISOString(), cycleKey: `subscription:org-reconcile:monthly:${boundary}`, billingInterval: "monthly" } });
+    });
+    expect(await t.mutation(internal.subscriptionReconciliation.reconcile, { now: boundary - 10 * day })).toMatchObject({ invoicesCreated: 0, markedPastDue: 0 });
+    const invoice = await t.run(async (ctx) => await ctx.db.query("domainRecords").withIndex("by_entity_type", (q) => q.eq("entityType", "platformInvoice")).unique());
+    expect(invoice?.data).toMatchObject({ status: "open", dueAt: new Date(boundary).toISOString() });
+  });
+
+  it("leaves an active card auto-pay cycle to the card provider, then falls back to a normal invoice with 14 days", async () => {
+    const t = convexTest(schema, modules);
+    const day = 86_400_000;
+    const boundary = Date.parse("2026-08-31T12:00:00.000Z");
+    await seed(t, { interval: "monthly", status: "active", boundary, card: { state: "active", periodEndsAt: boundary - 20 * day } });
+    const invoices = async () => await t.run(async (ctx) => await ctx.db.query("domainRecords").withIndex("by_entity_type", (q) => q.eq("entityType", "platformInvoice")).collect());
+    const organization = async () => await t.run(async (ctx) => await ctx.db.query("organizations").withIndex("by_public_id", (q) => q.eq("publicId", "org-reconcile")).unique());
+
+    for (const now of [boundary - 24 * day, boundary - 10 * day, boundary, boundary + 3 * day - 1]) {
+      expect(await t.mutation(internal.subscriptionReconciliation.reconcile, { now })).toMatchObject({ invoicesCreated: 0, markedPastDue: 0, suspended: 0 });
+    }
+    expect(await t.query(internal.subscriptionReconciliation.preview, { now: boundary })).toMatchObject({ organizationsHeldForCard: 1, invoicesToCreate: 0 });
+    expect(await invoices()).toHaveLength(0);
+    expect(await t.run(async (ctx) => (await ctx.db.query("operationalEmailDeliveries").collect()).length)).toBe(0);
+    expect(await organization()).toMatchObject({ status: "active" });
+
+    // The charge did not arrive within the grace: a normal invoice with the agreement's 14 days.
+    const fallback = boundary + 3 * day;
+    expect(await t.mutation(internal.subscriptionReconciliation.reconcile, { now: fallback })).toMatchObject({ invoicesCreated: 1 });
+    expect((await invoices())[0]!.data).toMatchObject({ status: "open", dueAt: new Date(fallback + 14 * day).toISOString() });
+    await t.mutation(internal.subscriptionReconciliation.reconcile, { now: fallback + 14 * day - 1 });
+    expect(await organization()).toMatchObject({ status: "active" });
+    await t.mutation(internal.subscriptionReconciliation.reconcile, { now: fallback + 14 * day });
+    expect(await organization()).toMatchObject({ status: "past_due" });
+    expect(await t.mutation(internal.subscriptionReconciliation.reconcile, { now: fallback + 35 * day - 1 })).toMatchObject({ suspended: 0 });
+    expect(await t.mutation(internal.subscriptionReconciliation.reconcile, { now: fallback + 35 * day })).toMatchObject({ suspended: 1 });
+  });
+
+  it("waits for the card provider's own later period end before falling back", async () => {
+    const t = convexTest(schema, modules);
+    const day = 86_400_000;
+    const boundary = Date.parse("2026-08-31T12:00:00.000Z");
+    await seed(t, { interval: "monthly", status: "active", boundary, card: { state: "active", periodEndsAt: boundary + 5 * day } });
+    expect(await t.mutation(internal.subscriptionReconciliation.reconcile, { now: boundary + 8 * day - 1 })).toMatchObject({ invoicesCreated: 0 });
+    expect(await t.mutation(internal.subscriptionReconciliation.reconcile, { now: boundary + 8 * day })).toMatchObject({ invoicesCreated: 1 });
+  });
+
+  for (const state of ["ending", "failed", "ended"] as const) {
+    it(`treats card auto-pay that is ${state} as manual straight away`, async () => {
+      const t = convexTest(schema, modules);
+      const day = 86_400_000;
+      const boundary = Date.parse("2026-08-31T12:00:00.000Z");
+      await seed(t, { interval: "monthly", status: "active", boundary, card: { state } });
+      expect(await t.mutation(internal.subscriptionReconciliation.reconcile, { now: boundary - 24 * day })).toMatchObject({ invoicesCreated: 1 });
+      const invoice = await t.run(async (ctx) => await ctx.db.query("domainRecords").withIndex("by_entity_type", (q) => q.eq("entityType", "platformInvoice")).unique());
+      expect(invoice?.data).toMatchObject({ dueAt: new Date(boundary - 10 * day).toISOString() });
+    });
+  }
 });

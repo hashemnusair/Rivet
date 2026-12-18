@@ -5,7 +5,9 @@ import type { MutationCtx, QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { domainError, publicOrganizationId, publicUserId, requireBillingActor, requirePlatformAdmin, requireReason, type ActorContext, type RequestArgs } from "./security";
 import { gymMonthlyPriceMinor, termPriceMinor } from "./planCatalogue";
-import { DAY_MS, PAYMENT_TERM_DAYS, SUSPENSION_AFTER_DUE_DAYS, fundedSubscriptionValue, upgradeActivation, termChange, termEnd, type BillingInterval, type OutgoingTerm } from "./subscriptionTerm";
+import { CARD_RENEWAL_GRACE_DAYS, DAY_MS, MANUAL_PAYMENT_ADVANCE_DAYS, PAYMENT_TERM_DAYS, fundedSubscriptionValue, invoiceAccessEndsAt, upgradeActivation, termChange, termEnd, type BillingInterval, type OutgoingTerm } from "./subscriptionTerm";
+import { CARD_CHARGE_CURRENCY_CODE, JOD_FILS_PER_USD, cardCheckoutAvailability, polarConfig, type CardUnavailableReason } from "./polarModel";
+import { loadPlanPrices, recurringTermMinor } from "./renewalInvoice";
 import { pendingOnboardingFee } from "./onboardingBilling";
 import {
   DEFAULT_WEBSITE_PLACES,
@@ -354,16 +356,54 @@ function pendingPlanChange(rows: Doc<"domainRecords">[]): Doc<"domainRecords"> |
   return rows.find((row) => UNPAID_STATUSES.includes(text(record(row.data).status)) && isPlanChange(record(row.data)));
 }
 
-async function checkoutView(ctx: ReadContext, actor: ActorContext): Promise<Data> {
-  const organization = await ctx.db.get(actor.organization._id);
-  if (!organization) domainError("NOT_FOUND", "Gym not found.", { correlationId: actor.correlationId });
-  const { paymentDetails } = await commercialSettings(ctx);
+/**
+ * Card auto-pay for this gym and the invoice on its payment page: whether a
+ * card checkout can start (and what it would charge), and the auto-pay state
+ * the provider last reported. The availability rule itself lives in
+ * `polarModel.cardCheckoutAvailability`.
+ */
+export async function cardPaymentView(ctx: ReadContext, organization: Doc<"organizations">, row: Doc<"domainRecords"> | undefined, allowed: boolean): Promise<Data & { available: boolean; reason?: CardUnavailableReason; amountCents?: number }> {
+  const config = polarConfig(process.env);
+  const recurring = recurringTermMinor(organization, await loadPlanPrices(ctx));
+  const availability = cardCheckoutAvailability({
+    configured: config.checkoutReady,
+    canPay: allowed,
+    organizationStatus: organization.status,
+    cardAutoPay: organization.cardAutoPay,
+    invoice: row ? record(row.data) : undefined,
+    recurringTermMinor: recurring,
+  });
+  return {
+    available: availability.available,
+    ...(availability.available ? { invoiceId: row?.publicId, amountCents: availability.amountCents, chargeCurrency: CARD_CHARGE_CURRENCY_CODE, jodFilsPerUsd: JOD_FILS_PER_USD } : { reason: availability.reason }),
+    ...(organization.cardAutoPay ? { autoPay: organization.cardAutoPay } : {}),
+    ...(organization.cardAutoPayPeriodEndsAt !== undefined && (organization.cardAutoPay === "active" || organization.cardAutoPay === "ending") ? { nextChargeAt: iso(organization.cardAutoPayPeriodEndsAt) } : {}),
+    // The provider's portal is where the card is changed or auto-renew stopped.
+    canManage: config.accessToken !== undefined && allowed && Boolean(organization.polarCustomerId) && organization.cardAutoPay !== undefined && organization.cardAutoPay !== "ended",
+  };
+}
+
+/** The invoice the payment page shows: the one the gym should pay next. */
+export async function checkoutInvoiceRow(ctx: ReadContext, organization: Doc<"organizations">): Promise<Doc<"domainRecords"> | undefined> {
   const rows = await organizationInvoices(ctx, organization._id);
   // The upgrade the owner just asked for comes first while the gym is in good
   // standing (a waiting renewal is replaced by it once RIVET confirms the
   // payment); a gym behind on its renewal pays that first.
-  const row = (organization.status === "active" ? pendingPlanChange(rows) : undefined) ?? nextUnpaidInvoice(rows) ?? pendingPlanChange(rows);
-  const dueAt = row && !isPlanChange(record(row.data)) ? timestamp(record(row.data).dueAt) : undefined;
+  return (organization.status === "active" ? pendingPlanChange(rows) : undefined) ?? nextUnpaidInvoice(rows) ?? pendingPlanChange(rows);
+}
+
+export function canPayPlatformInvoices(actor: ActorContext): boolean {
+  return canPay(actor);
+}
+
+async function checkoutView(ctx: ReadContext, actor: ActorContext): Promise<Data> {
+  const organization = await ctx.db.get(actor.organization._id);
+  if (!organization) domainError("NOT_FOUND", "Gym not found.", { correlationId: actor.correlationId });
+  const { paymentDetails } = await commercialSettings(ctx);
+  const row = await checkoutInvoiceRow(ctx, organization);
+  const invoice = row ? record(row.data) : undefined;
+  const renewal = invoice !== undefined && !isPlanChange(invoice) && text(invoice.cycleKey).startsWith("subscription:");
+  const accessEndsAt = invoice && !isPlanChange(invoice) ? invoiceAccessEndsAt(invoice) : undefined;
   return {
     gym: {
       id: publicOrganizationId(organization),
@@ -379,11 +419,23 @@ async function checkoutView(ctx: ReadContext, actor: ActorContext): Promise<Data
     canPay: canPay(actor),
     canRequestCorrection: actor.role === "owner",
     // A gym that has never paid has nothing to lose; a paying gym is told
-    // the day its access stops if this invoice stays unpaid.
-    ...(dueAt !== undefined && organization.status !== "pending_payment" && organization.status !== "suspended" ? { accessEndsAt: iso(dueAt + SUSPENSION_AFTER_DUE_DAYS * DAY_MS) } : {}),
+    // the day its access stops if this invoice stays unpaid. For a renewal
+    // that counts from the end of the paid term, never from the earlier
+    // manual pay-by date.
+    ...(accessEndsAt !== undefined && organization.status !== "pending_payment" && organization.status !== "suspended" ? { accessEndsAt: iso(accessEndsAt) } : {}),
+    // What the page needs to explain the payment rules in plain words.
+    paymentRules: {
+      paymentTermDays: PAYMENT_TERM_DAYS,
+      manualAdvanceDays: MANUAL_PAYMENT_ADVANCE_DAYS,
+      cardGraceDays: CARD_RENEWAL_GRACE_DAYS,
+      ...(invoice && typeof invoice.dueAt === "string" ? { payBy: invoice.dueAt } : {}),
+      ...(renewal && typeof invoice.periodStart === "string" ? { renewalDate: invoice.periodStart } : {}),
+    },
+    card: await cardPaymentView(ctx, organization, row, canPay(actor)),
   };
 }
 
+/** Methods a gym may claim from its payment page. Card is never claimed: only the provider's verified webhook settles it. */
 const PAYMENT_METHODS = ["cliq", "bank_transfer"] as const;
 
 async function submitPayment(ctx: MutationCtx, input: Data, request: RequestArgs): Promise<Data> {
@@ -998,14 +1050,14 @@ export async function billingNotice(ctx: ReadContext, organization: Doc<"organiz
   if (!unpaid) return undefined;
   const invoice = record(unpaid.data);
   const claim = record(invoice.paymentClaim);
-  const dueAt = timestamp(invoice.dueAt);
   return {
     state: claim.status === "submitted" ? "payment_sent" : lastDay ? "last_day" : "overdue",
     periodEndsAt: iso(end),
     invoiceId: unpaid.publicId,
     amountMinor: typeof invoice.amountMinor === "number" ? invoice.amountMinor : undefined,
     currency: text(invoice.currency) || "JOD",
-    accessEndsAt: iso((dueAt ?? end) + SUSPENSION_AFTER_DUE_DAYS * DAY_MS),
+    // Never earlier than the end of the paid term plus the suspension window.
+    accessEndsAt: iso(invoiceAccessEndsAt(invoice, end) ?? end),
     ...(claim.status === "rejected" ? { paymentReturned: true } : {}),
   };
 }

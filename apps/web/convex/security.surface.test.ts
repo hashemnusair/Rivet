@@ -31,6 +31,8 @@ const INTENTIONALLY_PUBLIC: Record<string, string> = {
   "invitations.ts:send": "runs internal prepare, which requires an actor with users.manage",
   "media.ts:finalizeUpload": "runs internal authorizeFinalize, which requires an actor with the media permission",
   "platformProvisioningAction.ts:provision": "runs internal begin, which requires a platform administrator",
+  "polar.ts:startCardCheckout": "runs internal checkoutContext, which calls requireBillingActor and the owner/settings.manage payment check before Polar is called; internal recordCheckoutStarted re-checks the actor",
+  "polar.ts:openCardPortal": "runs internal portalContext, which calls requireBillingActor and the owner/settings.manage payment check before Polar is called",
   "users.ts:ensureCurrent": "ensureUserRecord reads ctx.auth.getUserIdentity and refuses unauthenticated callers",
 };
 

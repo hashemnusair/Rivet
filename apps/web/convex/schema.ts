@@ -196,6 +196,15 @@ export default defineSchema({
     currentPeriodEndsAt: v.optional(v.number()),
     cancelledAt: v.optional(v.number()),
     subscriptionStatusReason: v.optional(v.string()),
+    // Card auto-pay through Polar (convex/polar.ts). Set only from verified
+    // provider webhooks. `cardAutoPayPeriodEndsAt` is the provider's own
+    // period end; `cardAutoPayProviderUpdatedAt` orders out-of-order events.
+    polarCustomerId: v.optional(v.string()),
+    polarSubscriptionId: v.optional(v.string()),
+    cardAutoPay: v.optional(v.union(v.literal("active"), v.literal("ending"), v.literal("failed"), v.literal("ended"))),
+    cardAutoPayPeriodEndsAt: v.optional(v.number()),
+    cardAutoPayProviderUpdatedAt: v.optional(v.number()),
+    cardAutoPayUpdatedAt: v.optional(v.number()),
     // Platform archive markers are authoritative lifecycle facts. Archiving
     // suspends access but intentionally leaves all tenant records intact.
     archivedAt: v.optional(v.number()),
@@ -1387,6 +1396,26 @@ export default defineSchema({
     createdAt: v.number(),
     updatedAt: v.number(),
   }).index("by_organization", ["organizationId"]),
+
+  // One row per verified payment-provider webhook delivery, keyed by the
+  // provider's delivery id so a redelivery is never applied twice. Holds the
+  // outcome and the ids needed to trace it, never the payload itself.
+  paymentProviderEvents: defineTable({
+    provider: v.literal("polar"),
+    webhookId: v.string(),
+    eventType: v.string(),
+    receivedAt: v.number(),
+    outcome: v.union(v.literal("applied"), v.literal("ignored"), v.literal("rejected")),
+    /** Short machine reason for an ignored or rejected event, such as `amount_mismatch`. */
+    detail: v.optional(v.string()),
+    /** The provider object the event was about: an order or subscription id. */
+    providerObjectId: v.optional(v.string()),
+    organizationId: v.optional(v.id("organizations")),
+    invoicePublicId: v.optional(v.string()),
+  })
+    .index("by_provider_webhook_id", ["provider", "webhookId"])
+    .index("by_provider_object", ["provider", "providerObjectId"])
+    .index("by_organization", ["organizationId"]),
 
   operationalEmailWebhookEvents: defineTable({
     webhookId: v.string(),

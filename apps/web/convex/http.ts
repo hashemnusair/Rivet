@@ -2,6 +2,8 @@ import { httpRouter } from "convex/server";
 import { Webhook } from "svix";
 import { internal } from "./_generated/api";
 import { httpAction } from "./_generated/server";
+import { parsePolarEvent, POLAR_ENV } from "./polarModel";
+import { polarSigningKeys, verifyStandardWebhook } from "./webhookSignature";
 
 type ResendEvent = {
   type?: string;
@@ -44,6 +46,41 @@ http.route({
       bounceType: event.data?.bounce?.type,
     });
     return new Response("ok", { status: 200 });
+  }),
+});
+
+/**
+ * Polar (card auto-pay). Standard Webhooks signature over the raw body with
+ * a five-minute timestamp tolerance; only then are the few fields RIVET
+ * needs handed to one idempotent mutation (`polar.applyWebhookEvent`).
+ * Answers 503 until `POLAR_WEBHOOK_SECRET` is set, like the Resend route.
+ * A thrown mutation answers 500 so Polar delivers the event again.
+ */
+http.route({
+  path: "/webhooks/polar",
+  method: "POST",
+  handler: httpAction(async (ctx, request) => {
+    const secret = process.env[POLAR_ENV.webhookSecret]?.trim();
+    if (!secret) return new Response("Webhook is not configured", { status: 503 });
+    const headers = {
+      id: request.headers.get("webhook-id") ?? "",
+      timestamp: request.headers.get("webhook-timestamp") ?? "",
+      signature: request.headers.get("webhook-signature") ?? "",
+    };
+    if (!headers.id || !headers.timestamp || !headers.signature) return new Response("Missing signature", { status: 400 });
+    const payload = await request.text();
+    const body = verifyStandardWebhook(payload, headers, polarSigningKeys(secret));
+    if (body === undefined) return new Response("Invalid signature", { status: 403 });
+    const event = parsePolarEvent(body);
+    if (!event) return new Response("Invalid event", { status: 400 });
+    const result = await ctx.runMutation(internal.polar.applyWebhookEvent, {
+      webhookId: headers.id.slice(0, 200),
+      eventType: event.type,
+      receivedAt: Date.now(),
+      ...(event.kind === "order" ? { order: event.order } : {}),
+      ...(event.kind === "subscription" ? { subscription: event.subscription } : {}),
+    });
+    return new Response(result.outcome, { status: 200 });
   }),
 });
 

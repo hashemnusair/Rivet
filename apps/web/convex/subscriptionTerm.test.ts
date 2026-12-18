@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addCalendarMonths, daysBetween, DAY_MS, PAYMENT_TERM_DAYS, SUSPENSION_AFTER_DUE_DAYS, termChange, termEnd, termStart } from "./subscriptionTerm";
+import { addCalendarMonths, CARD_RENEWAL_GRACE_DAYS, cardAutoPayHolds, daysBetween, DAY_MS, INVOICE_LEAD_DAYS, invoiceAccessEndsAt, MANUAL_PAYMENT_ADVANCE_DAYS, manualRenewalDueAt, PAYMENT_TERM_DAYS, renewalEnforcementFrom, renewalInvoiceDue, renewalReminderDay, renewalSuspensionAt, SUSPENSION_AFTER_DUE_DAYS, termChange, termEnd, termStart } from "./subscriptionTerm";
 
 const NOW = Date.parse("2026-09-04T12:00:00.000Z");
 const GROWTH = 149_000;
@@ -82,5 +82,85 @@ describe("a change of plan or cadence mid-term", () => {
     expect(elapsed).toMatchObject({ creditMinor: 0, creditDays: 0, amountMinor: GROWTH });
     const fresh = termChange({ now: NOW, interval: "monthly", monthlyPriceMinor: GROWTH });
     expect(fresh).toMatchObject({ creditMinor: 0, creditDays: 0, amountMinor: GROWTH, subtotalMinor: GROWTH });
+  });
+});
+
+describe("manual payments are due ten days before the renewal date", () => {
+  const boundary = Date.parse("2026-12-31T12:00:00.000Z");
+
+  it("issues 24 days ahead so the 10-day advance still leaves the agreement's 14 days", () => {
+    expect(MANUAL_PAYMENT_ADVANCE_DAYS).toBe(10);
+    expect(INVOICE_LEAD_DAYS).toBe(PAYMENT_TERM_DAYS + MANUAL_PAYMENT_ADVANCE_DAYS);
+    expect(INVOICE_LEAD_DAYS).toBe(24);
+    expect(renewalInvoiceDue(boundary, boundary - 24 * DAY_MS - 1)).toBe(false);
+    expect(renewalInvoiceDue(boundary, boundary - 24 * DAY_MS)).toBe(true);
+  });
+
+  it("is due 10 days before the renewal date when issued on time", () => {
+    const issuedAt = boundary - 24 * DAY_MS;
+    expect(manualRenewalDueAt({ boundary, issuedAt })).toBe(boundary - 10 * DAY_MS);
+    expect(manualRenewalDueAt({ boundary, issuedAt }) - issuedAt).toBe(14 * DAY_MS);
+  });
+
+  it("never gives less than 14 days to an invoice issued late, and never makes it due before the advance date", () => {
+    // Inside the window when the rule shipped: still before the renewal date.
+    expect(manualRenewalDueAt({ boundary, issuedAt: boundary - 20 * DAY_MS })).toBe(boundary - 6 * DAY_MS);
+    expect(manualRenewalDueAt({ boundary, issuedAt: boundary - 14 * DAY_MS })).toBe(boundary);
+    // Fewer than 14 days left: the agreement wins and the due date passes the renewal date.
+    expect(manualRenewalDueAt({ boundary, issuedAt: boundary - 3 * DAY_MS })).toBe(boundary + 11 * DAY_MS);
+    // Coming off card auto-pay after the renewal date: 14 days from today.
+    expect(manualRenewalDueAt({ boundary, issuedAt: boundary + 3 * DAY_MS })).toBe(boundary + 17 * DAY_MS);
+    // Issued very early (an operator raised it by hand): still the advance date.
+    expect(manualRenewalDueAt({ boundary, issuedAt: boundary - 40 * DAY_MS })).toBe(boundary - 10 * DAY_MS);
+  });
+
+  it("only counts against the gym once its paid term has ended", () => {
+    const dueAt = boundary - 10 * DAY_MS;
+    expect(renewalEnforcementFrom({ boundary, dueAt })).toBe(boundary);
+    expect(renewalSuspensionAt({ boundary, dueAt })).toBe(boundary + SUSPENSION_AFTER_DUE_DAYS * DAY_MS);
+    // A late invoice keeps today's clock: from its own due date.
+    expect(renewalEnforcementFrom({ boundary, dueAt: boundary + 11 * DAY_MS })).toBe(boundary + 11 * DAY_MS);
+  });
+
+  it("tells the gym an access date that never moves earlier than the old rule's", () => {
+    const early = { cycleKey: "subscription:org:monthly:1", periodStart: new Date(boundary).toISOString(), dueAt: new Date(boundary - 10 * DAY_MS).toISOString() };
+    expect(invoiceAccessEndsAt(early)).toBe(boundary + 21 * DAY_MS);
+    const late = { ...early, dueAt: new Date(boundary + 11 * DAY_MS).toISOString() };
+    expect(invoiceAccessEndsAt(late)).toBe(boundary + 32 * DAY_MS);
+    // Any other invoice counts from its due date, as before.
+    expect(invoiceAccessEndsAt({ cycleKey: "first:org", dueAt: new Date(boundary).toISOString() })).toBe(boundary + 21 * DAY_MS);
+    // The workspace notice passes the term end as the fallback boundary.
+    expect(invoiceAccessEndsAt({ dueAt: new Date(boundary - 10 * DAY_MS).toISOString() }, boundary)).toBe(boundary + 21 * DAY_MS);
+  });
+
+  it("reminds 7, 3 and 1 days before the due date", () => {
+    const dueAt = boundary - 10 * DAY_MS;
+    expect(renewalReminderDay(dueAt, dueAt - 8 * DAY_MS)).toBeUndefined();
+    expect(renewalReminderDay(dueAt, dueAt - 7 * DAY_MS)).toBe(7);
+    expect(renewalReminderDay(dueAt, dueAt - 2 * DAY_MS)).toBe(3);
+    expect(renewalReminderDay(dueAt, dueAt - DAY_MS)).toBe(1);
+    expect(renewalReminderDay(dueAt, dueAt)).toBeUndefined();
+  });
+});
+
+describe("card auto-pay holds the renewal for the card provider", () => {
+  const boundary = Date.parse("2026-12-31T12:00:00.000Z");
+
+  it("holds only while auto-pay is active, until the grace after the renewal date", () => {
+    expect(CARD_RENEWAL_GRACE_DAYS).toBe(3);
+    expect(cardAutoPayHolds({ state: "active", boundary, now: boundary - 24 * DAY_MS })).toBe(true);
+    expect(cardAutoPayHolds({ state: "active", boundary, now: boundary + 3 * DAY_MS - 1 })).toBe(true);
+    expect(cardAutoPayHolds({ state: "active", boundary, now: boundary + 3 * DAY_MS })).toBe(false);
+    for (const state of ["ending", "failed", "ended", undefined] as const) {
+      expect(cardAutoPayHolds({ state, boundary, now: boundary - 24 * DAY_MS })).toBe(false);
+    }
+  });
+
+  it("waits for the provider's own period end when it is later than the renewal date", () => {
+    const providerPeriodEndsAt = boundary + 5 * DAY_MS;
+    expect(cardAutoPayHolds({ state: "active", boundary, providerPeriodEndsAt, now: boundary + 7 * DAY_MS })).toBe(true);
+    expect(cardAutoPayHolds({ state: "active", boundary, providerPeriodEndsAt, now: boundary + 8 * DAY_MS })).toBe(false);
+    // An earlier provider period never shortens the hold.
+    expect(cardAutoPayHolds({ state: "active", boundary, providerPeriodEndsAt: boundary - 20 * DAY_MS, now: boundary + DAY_MS })).toBe(true);
   });
 });

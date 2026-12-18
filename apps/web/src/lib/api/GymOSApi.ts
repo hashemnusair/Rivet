@@ -452,9 +452,68 @@ export interface PlatformBillingInvoice {
   upgradeActivation?: import("../../../convex/subscriptionTerm").UpgradeActivation;
   /** The support request that follows this payment, for a gym that can open its workspace. */
   supportCaseId?: string;
+  /** Set when a verified card charge paid the invoice; manual payments leave it unset (see `paymentClaim.method`). */
+  paymentMethod?: "card";
+  /** The card charge that paid the invoice. Charged in USD at the peg; `amountMinor` is cents and includes any tax Polar added. */
+  cardPayment?: PlatformCardPayment;
+  /** The last card checkout the owner opened for this invoice. Opening one is not paying. */
+  cardCheckout?: { provider: "polar"; checkoutId: string; currency: string; amountMinor: number; startedAt: string; startedBy?: string };
+  /** Raised by a card renewal rather than the renewal job. */
+  issuedBy?: "card_auto_pay";
 }
 
+/** Methods a gym can claim from the payment page. Card is never claimed; only the provider's verified webhook settles it. */
 export type PlatformPaymentMethod = "cliq" | "bank_transfer";
+/** How an invoice was paid, as invoices, PDFs and the platform console show it. */
+export type PlatformInvoicePaymentMethod = PlatformPaymentMethod | "card";
+
+export interface PlatformCardPayment {
+  provider: "polar";
+  /** Polar order id; also the invoice's `paymentReference`. */
+  orderId: string;
+  currency: string;
+  amountMinor: number;
+  taxAmountMinor: number;
+  paidAt: string;
+}
+
+/** Card auto-pay as RIVET last heard it from the provider. */
+export type CardAutoPayState = import("../../../convex/subscriptionTerm").CardAutoPayState;
+export type CardUnavailableReason = import("../../../convex/polarModel").CardUnavailableReason;
+
+/** The payment rules the payment page explains in plain words. */
+export interface BillingPaymentRules {
+  /** Days the agreement gives to pay an invoice (14). */
+  paymentTermDays: number;
+  /** CliQ and bank transfer must be paid this many days before the renewal date (10). */
+  manualAdvanceDays: number;
+  /** Days RIVET waits after the renewal date for a card renewal before sending a normal invoice (3). */
+  cardGraceDays: number;
+  /** The invoice's pay-by date (its due date). */
+  payBy?: string;
+  /** The renewal date the invoice pays for: set for renewal invoices only. */
+  renewalDate?: string;
+}
+
+/** Card auto-pay on the payment page. */
+export interface BillingCardPayment {
+  /** A card checkout can start for the invoice shown, now. */
+  available: boolean;
+  /** Why not, when not available. */
+  reason?: CardUnavailableReason;
+  /** The invoice card would pay. Set when available. */
+  invoiceId?: string;
+  /** What the card is charged per term, in `chargeCurrency` minor units (USD cents), before any tax Polar adds. Set when available. */
+  amountCents?: number;
+  chargeCurrency?: "USD";
+  /** The peg used: fils per US dollar (709 = 0.709 JOD per USD). Set when available. */
+  jodFilsPerUsd?: number;
+  autoPay?: CardAutoPayState;
+  /** The provider's next charge date, while auto-pay is active or ending. */
+  nextChargeAt?: string;
+  /** The owner can open the provider's portal to change the card or stop auto-renew. */
+  canManage: boolean;
+}
 
 export interface PaymentClaim {
   submissionId?: string;
@@ -502,6 +561,8 @@ export interface BillingCheckout {
   canRequestCorrection?: boolean;
   /** When a paying gym's access stops if this invoice stays unpaid. */
   accessEndsAt?: string;
+  paymentRules?: BillingPaymentRules;
+  card?: BillingCardPayment;
 }
 
 /** One bigger plan a gym can move to, priced for today. */
@@ -1231,6 +1292,15 @@ export interface GymOSApi {
   getBillingCheckout(organizationId?: string): Promise<BillingCheckout>;
   submitPlatformPayment(input: SubmitPlatformPaymentInput): Promise<BillingCheckout>;
   requestPaymentCorrection(input: { invoiceId: string; reason: string; organizationId?: string }): Promise<BillingCheckout>;
+  /**
+   * Owner only. Opens a card checkout for the renewal invoice on the payment
+   * page (`BillingCheckout.card.available`); send the browser to the URL.
+   * Coming back from it proves nothing: the payment page updates when the
+   * provider's webhook settles the invoice.
+   */
+  startCardAutoPay(input: { invoiceId: string; organizationId?: string }): Promise<{ checkoutUrl: string }>;
+  /** Owner only, while `BillingCheckout.card.canManage`: the provider's portal to change the card or stop auto-renew. */
+  openCardPortal(input?: { organizationId?: string }): Promise<{ portalUrl: string }>;
   getBillingPlans(): Promise<BillingPlans>;
   /** Asks to move up to a bigger plan; returns the payment page for the new invoice. */
   requestPlanChange(input: { plan: PlatformSaasPlan["name"]; organizationId?: string }): Promise<BillingCheckout>;

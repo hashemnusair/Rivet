@@ -106,6 +106,7 @@ export interface ConvexTransport {
   action(reference: typeof api.aiActions.prepare, args: { operation: "extract_note" | "interpret_revision" | "interpret_filters"; input: Record<string, unknown>; organizationId?: string; activeBranchId?: string; correlationId: string }): Promise<unknown>;
   action(reference: typeof api.aiChat.respond, args: { messageId: string; organizationId?: string; activeBranchId?: string; correlationId: string }): Promise<unknown>;
   action(reference: typeof api.media.finalizeUpload, args: { organizationId: string; activeBranchId?: string; correlationId: string; ownerType: T.MediaAssetOwnerType; ownerPublicId: string; altText?: string; storageId: string }): Promise<unknown>;
+  action(reference: typeof api.polar.startCardCheckout | typeof api.polar.openCardPortal, args: { input: Record<string, unknown>; organizationId?: string; correlationId: string }): Promise<unknown>;
 }
 
 function correlationId(): string {
@@ -286,6 +287,18 @@ export class ConvexGymOSApi implements GymOSApi {
     try {
       if (!this.transport || !this.organizationId) throw ApiError.of(ERR.CONFIGURATION, "Select a gym workspace before inviting staff.");
       const result = await this.transport.action(reference, { input: input as Record<string, unknown>, organizationId: this.organizationId, correlationId: correlationId() });
+      return result as T;
+    } catch (error) {
+      throw error instanceof ApiError ? error : errorFromConvex(error);
+    }
+  }
+
+  /** Billing actions take the gym from the input, as billing operations do, so the payment page can name its gym. */
+  private async billingAction<T>(reference: typeof api.polar.startCardCheckout | typeof api.polar.openCardPortal, input: { organizationId?: string }): Promise<T> {
+    try {
+      if (!this.transport) throw ApiError.of(ERR.CONFIGURATION, "Convex is not configured for this deployment.");
+      const organizationId = input.organizationId ?? this.organizationId;
+      const result = await this.transport.action(reference, { input: input as Record<string, unknown>, ...(organizationId ? { organizationId } : {}), correlationId: correlationId() });
       return result as T;
     } catch (error) {
       throw error instanceof ApiError ? error : errorFromConvex(error);
@@ -562,6 +575,8 @@ export class ConvexGymOSApi implements GymOSApi {
   getBillingCheckout(organizationId?: string): Promise<BillingCheckout> { return this.query("billing.checkout", { organizationId }); }
   submitPlatformPayment(input: SubmitPlatformPaymentInput): Promise<BillingCheckout> { return this.mutate("billing.payment.submit", input); }
   requestPaymentCorrection(input: { invoiceId: string; reason: string; organizationId?: string }): Promise<BillingCheckout> { return this.mutate("billing.payment.correction_request", input); }
+  startCardAutoPay(input: { invoiceId: string; organizationId?: string }): Promise<{ checkoutUrl: string }> { return this.billingAction(api.polar.startCardCheckout, input); }
+  openCardPortal(input: { organizationId?: string } = {}): Promise<{ portalUrl: string }> { return this.billingAction(api.polar.openCardPortal, input); }
   getBillingPlans(): Promise<BillingPlans> { return this.query("billing.plans"); }
   requestPlanChange(input: { plan: PlatformSaasPlan["name"]; organizationId?: string }): Promise<BillingCheckout> { return this.mutate("billing.plan_change.request", input); }
   cancelPlanChange(input: { invoiceId: string }): Promise<BillingPlans> { return this.mutate("billing.plan_change.cancel", input); }

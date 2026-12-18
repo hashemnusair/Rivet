@@ -54,13 +54,114 @@ export const SUSPENSION_NOTICE_DAYS = 7;
 /** Days after the due date at which access may be suspended. */
 export const SUSPENSION_AFTER_DUE_DAYS = OVERDUE_BEFORE_NOTICE_DAYS + SUSPENSION_NOTICE_DAYS;
 /**
- * A renewal invoice is raised this many days before the term it covers
- * begins. Fourteen days, the agreement's payment term, puts the due date on
- * the last day of the paid term, so a gym that pays on time never runs late.
+ * Manual methods (CliQ, bank transfer: every gym that is not on card
+ * auto-pay) must be paid this many days before the renewal date, so RIVET
+ * has time to match the transfer before the paid term ends.
+ *
+ * ASSUMPTION awaiting the owner's confirmation (docs/19): "CliQ having to be
+ * paid 10 days in advance" read as "the renewal invoice is due 10 days
+ * before the renewal date". The agreement's 14 days to pay still hold
+ * because the invoice is issued `INVOICE_LEAD_DAYS` (14 + 10) days ahead.
  */
-export const INVOICE_LEAD_DAYS = 14;
-/** Days before a term ends on which an unpaid renewal invoice is reminded by email. */
+export const MANUAL_PAYMENT_ADVANCE_DAYS = 10;
+/**
+ * A renewal invoice is raised this many days before the term it covers
+ * begins: the agreement's payment term plus the manual-payment advance, so
+ * the due date lands `MANUAL_PAYMENT_ADVANCE_DAYS` before the renewal date
+ * and the gym still has the full `PAYMENT_TERM_DAYS` to pay.
+ */
+export const INVOICE_LEAD_DAYS = PAYMENT_TERM_DAYS + MANUAL_PAYMENT_ADVANCE_DAYS;
+/** Days before an unpaid renewal invoice's due date on which it is reminded by email. */
 export const RENEWAL_REMINDER_DAYS = [7, 3, 1] as const;
+/**
+ * A gym on card auto-pay is charged by the card provider. RIVET waits this
+ * many days after the renewal date (or after the provider's own period end,
+ * whichever is later) for the charge before it falls back to the manual
+ * rules: a normal invoice with the full payment term.
+ *
+ * ASSUMPTION awaiting the owner's confirmation (docs/19).
+ */
+export const CARD_RENEWAL_GRACE_DAYS = 3;
+
+/** Is it time to raise the renewal invoice for a term that starts at `boundary`? */
+export function renewalInvoiceDue(boundary: number, now: number): boolean {
+  return now >= boundary - INVOICE_LEAD_DAYS * DAY_MS;
+}
+
+/**
+ * The due date of a new manual renewal invoice issued at `issuedAt` for the
+ * term that starts at `boundary`.
+ *
+ * - Issued on time (24 days ahead): due `MANUAL_PAYMENT_ADVANCE_DAYS` before
+ *   the renewal date, exactly `PAYMENT_TERM_DAYS` after issue.
+ * - Issued later (a gym already inside the window when the rule shipped, or
+ *   one coming off card auto-pay): never less than the agreement's
+ *   `PAYMENT_TERM_DAYS`, never earlier than the advance date. While at least
+ *   14 days remain before the renewal date this is also never after it; when
+ *   fewer remain the agreement's 14 days win and the due date passes the
+ *   renewal date, as it did before this rule.
+ */
+export function manualRenewalDueAt(input: { boundary: number; issuedAt: number }): number {
+  return Math.max(input.issuedAt + PAYMENT_TERM_DAYS * DAY_MS, input.boundary - MANUAL_PAYMENT_ADVANCE_DAYS * DAY_MS);
+}
+
+/**
+ * The instant from which an unpaid renewal counts against the gym itself
+ * (gym `past_due`, listing overdue, suspension clock): never while its paid
+ * term is still running, so the later of the renewal date and the invoice's
+ * due date. The invoice alone may fall past due earlier, at its due date.
+ */
+export function renewalEnforcementFrom(input: { boundary: number; dueAt: number }): number {
+  return Math.max(input.boundary, input.dueAt);
+}
+
+/** The first day access may be suspended for an unpaid renewal. */
+export function renewalSuspensionAt(input: { boundary: number; dueAt: number }): number {
+  return renewalEnforcementFrom(input) + SUSPENSION_AFTER_DUE_DAYS * DAY_MS;
+}
+
+/**
+ * The first day access may stop if this invoice stays unpaid, as the gym is
+ * told. A renewal invoice (cycle key `subscription:`) counts from the later
+ * of its term start and its due date; any other invoice from its due date.
+ */
+export function invoiceAccessEndsAt(invoice: { dueAt?: unknown; periodStart?: unknown; cycleKey?: unknown }, fallbackBoundary?: number): number | undefined {
+  const dueAt = typeof invoice.dueAt === "string" ? Date.parse(invoice.dueAt) : Number.NaN;
+  const start = typeof invoice.periodStart === "string" ? Date.parse(invoice.periodStart) : Number.NaN;
+  const renewal = typeof invoice.cycleKey === "string" && invoice.cycleKey.startsWith("subscription:");
+  const due = Number.isFinite(dueAt) ? dueAt : fallbackBoundary;
+  if (due === undefined) return undefined;
+  const boundary = renewal && Number.isFinite(start) ? start : fallbackBoundary;
+  return boundary === undefined ? due + SUSPENSION_AFTER_DUE_DAYS * DAY_MS : renewalSuspensionAt({ boundary, dueAt: due });
+}
+
+/**
+ * The reminder due now for an invoice due at `dueAt`: the latest of the 7, 3
+ * and 1 day marks already passed. A job that starts late sends only the
+ * nearest one rather than all three at once.
+ */
+export function renewalReminderDay(dueAt: number, now: number): number | undefined {
+  if (now >= dueAt) return undefined;
+  const passed = RENEWAL_REMINDER_DAYS.filter((days) => now >= dueAt - days * DAY_MS);
+  return passed.length > 0 ? Math.min(...passed) : undefined;
+}
+
+/** Card auto-pay as RIVET records it from the provider's subscription events. */
+export type CardAutoPayState = "active" | "ending" | "failed" | "ended";
+
+/**
+ * Whether the hourly job must leave this cycle to the card provider: no
+ * early invoice, no reminders, no past-due marking. Only an `active` card
+ * subscription holds, and only until the grace after the later of the
+ * renewal date and the provider's own period end. `ending` (will not renew),
+ * `failed` (past due at the provider) and `ended` fall back to the manual
+ * rules straight away.
+ */
+export function cardAutoPayHolds(input: { state?: CardAutoPayState; boundary: number; providerPeriodEndsAt?: number; now: number }): boolean {
+  if (input.state !== "active") return false;
+  const expected = Math.max(input.boundary, input.providerPeriodEndsAt ?? input.boundary);
+  return input.now < expected + CARD_RENEWAL_GRACE_DAYS * DAY_MS;
+}
 
 /** The outgoing term a change interrupts, when the gym has paid for one. */
 export interface OutgoingTerm {
