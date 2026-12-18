@@ -2,9 +2,12 @@
 
 ## Landing polish: pin, photo pager, menu focus, journey follows the scroll · 18 December 2026
 
-Branch `claude/landing-polish`, committed and pushed, not merged or deployed.
-Frontend only: no copy, translation, login, plan or backend change. Requested
-by Hashem as four fixes to the public home (`/` and `/ar`).
+On `main` since 18 December 2026, fast-forwarded from `claude/landing-polish`
+at Hashem's request to release it to rivetjo.com. A push to `main` deploys the
+web build to Production; no Convex release is needed. The deployment outcome
+is in the chat receipt. Frontend only: no copy, translation, login, plan or
+backend change. Requested by Hashem as four fixes to the public home (`/` and
+`/ar`).
 
 - **Pin marker** (`base.css` `.selector`). The red line and ring beside every
   section label was two pseudo-elements with a border ring that rendered
@@ -43,15 +46,25 @@ by Hashem as four fixes to the public home (`/` and `/ar`).
 swipes, development build): before, 114 touch moves were cancelled, 3 scripted
 jumps of up to 372px in one frame; after, none cancelled, no scripted scroll,
 largest frame movement 56px, no long frames in two of three runs (one 175ms
-frame in the first run did not reproduce). Focus ring checked in Playwright
-WebKit (iPhone 14) and Chromium (Pixel 7). Not checked on a real phone or in a
-production build.
+frame in the first run did not reproduce). Those figures are from a
+development build in emulation. Not checked on a real phone.
 
-**Checks**: `tsc --noEmit`, `pnpm lint`, landing unit tests (17), and
-`e2e/landing.spec.ts` + `e2e/landing-layout.spec.ts` (22) and
-`e2e/page-motion.spec.ts` (7 passed, 2 skipped) against the local mock dev
-server. `landing.spec.ts` replaces the wheel-step test with one for native
-scrolling and bar fill, and asserts the quiet and keyboard focus states.
+**Checks** (release gate, 18 December 2026, on top of `main` at `0e612108`):
+`pnpm typecheck`, `pnpm convex:typecheck`, `pnpm lint`, `pnpm test` (3,078
+passed, 3 skipped) and `pnpm build` (server bundle check passed). Against the
+built mock preview bundle: the runbook's public-site specs (56 passed), the
+whole browser suite (295 passed, 14 skipped, 1 failed) and a read-only smoke
+of the pager, pin, menu focus and journey in Chromium desktop, Chromium
+Pixel 7 and WebKit iPhone 14 in both languages. `landing.spec.ts` replaces
+the wheel-step test with one for native scrolling and bar fill, and asserts
+the quiet and keyboard focus states.
+
+The one failure is `e2e/workflow-pass-7.spec.ts:169` on macOS only and is not
+from this change: the macOS 390px reference of the signed agreement
+(`pass-7-onboarding-agreement-390.png`, last refreshed 30 September) predates
+the Beta badge added on 16 December, when only the Linux references were
+refreshed. CI compares the Linux reference and passes. The macOS reference
+still needs a reviewed refresh.
 
 **Assumption**: replacing gesture stepping with native scrolling was chosen to
 meet "the scroll doesn't feel smooth"; one stage now takes 42svh of scrolling
