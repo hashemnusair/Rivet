@@ -11,6 +11,7 @@ import { RestrictedAccessNav } from "./restricted-access-nav";
 import { useEffect, useState } from "react";
 import { InvoiceLines } from "@/features/billing/invoice-lines";
 import { PaymentProgress, type PaymentOutcome } from "@/features/billing/payment-progress";
+import { CardAutoPayStatus, CardPayOption, CardReturnNote, cardReturnFrom, type CardReturn } from "@/features/billing/card-payment";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { Input, Textarea } from "@/components/ui/input";
@@ -32,6 +33,7 @@ import { loginHref } from "@/lib/routing/host-routing";
 import { useHostRouter as useRouter } from "@/lib/routing/use-host-router";
 import { cn } from "@/lib/utils/cn";
 import { paymentNoteReference } from "../../../convex/firstPayment";
+import { DAY_MS } from "../../../convex/subscriptionTerm";
 
 /** Today on the gym's calendar, YYYY-MM-DD, for the latest date a payment can be. */
 function localToday(timeZone: string): string {
@@ -96,10 +98,34 @@ export function CheckoutLoading() {
 
 /** The payment page's content for a signed-in gym: the invoice and how to pay it. */
 export function BillingCheckoutContent({ fullAccess, organizationId }: { fullAccess: boolean; organizationId?: string }) {
-  const query = useApiQuery(organizationId ? [...qk.billingCheckout, organizationId] : qk.billingCheckout, (api) => api.getBillingCheckout(organizationId));
+  const cardReturn = useCardReturn();
+  const query = useApiQuery(organizationId ? [...qk.billingCheckout, organizationId] : qk.billingCheckout, (api) => api.getBillingCheckout(organizationId), {
+    // Back from the card provider: the payment is confirmed by the provider's
+    // message to RIVET, not by coming back. Look again until the invoice is paid.
+    refetchInterval: (current) => cardReturn === "returned" && current.state.data?.invoice ? CARD_CONFIRM_POLL_MS : false,
+  });
   if (query.isLoading) return <CheckoutLoading />;
   if (query.isError || !query.data) return <QueryErrorState error={query.error} onRetry={() => void query.refetch()} />;
-  return <Checkout checkout={query.data} fullAccess={fullAccess} />;
+  return <Checkout checkout={query.data} fullAccess={fullAccess} cardReturn={cardReturn} />;
+}
+
+const CARD_CONFIRM_POLL_MS = 5_000;
+/** Query values the card provider adds when it sends the owner back. */
+const CARD_RETURN_PARAMS = ["card", "checkout_id"];
+
+/** Reads `?card=` once, then takes the provider's values out of the address so a reload does not repeat the note. */
+function useCardReturn(): CardReturn | undefined {
+  const params = useSearchParams();
+  const [cardReturn] = useState(() => cardReturnFrom(params.get("card")));
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (!CARD_RETURN_PARAMS.some((name) => url.searchParams.has(name))) return;
+    // The preview's local checkout marker also names the invoice.
+    if (url.searchParams.get("card") === "mock-checkout") url.searchParams.delete("invoice");
+    for (const name of CARD_RETURN_PARAMS) url.searchParams.delete(name);
+    window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+  }, []);
+  return cardReturn;
 }
 
 function BillingHeader({ gymName, fullAccess }: { gymName?: string; fullAccess: boolean }) {
@@ -144,7 +170,7 @@ function BillingHeader({ gymName, fullAccess }: { gymName?: string; fullAccess: 
   );
 }
 
-function Checkout({ checkout, fullAccess }: { checkout: BillingCheckout; fullAccess: boolean }) {
+function Checkout({ checkout, fullAccess, cardReturn }: { checkout: BillingCheckout; fullAccess: boolean; cardReturn?: CardReturn }) {
   const { t, isolate, isolateLtr } = useLocale();
   const f = useFormat();
   const { gym, invoice } = checkout;
@@ -158,15 +184,20 @@ function Checkout({ checkout, fullAccess }: { checkout: BillingCheckout; fullAcc
 
   if (!invoice) {
     return (
-      <StatePanel
-        title={t("commerce.checkout.nothingToPay.title")}
-        description={t("commerce.checkout.nothingToPay.body")}
-        action={fullAccess ? <Button asChild variant="secondary"><Link href="/dashboard">{t("commerce.checkout.backToDashboard")}</Link></Button> : undefined}
-      />
+      <div className="grid gap-6">
+        <StatePanel
+          title={t("commerce.checkout.nothingToPay.title")}
+          description={t("commerce.checkout.nothingToPay.body")}
+          action={fullAccess ? <Button asChild variant="secondary"><Link href="/dashboard">{t("commerce.checkout.backToDashboard")}</Link></Button> : undefined}
+        />
+        <CardAutoPayStatus card={checkout.card} organizationId={checkout.gym.id} />
+      </div>
     );
   }
 
   const claim = invoice.paymentClaim;
+  // While a card payment is being confirmed, offering card again invites a second charge.
+  const offerCard = Boolean(checkout.card?.available) && cardReturn !== "returned";
   return (
     <div>
       <h1 className="max-w-2xl text-[clamp(1.7rem,3.4vw,2.4rem)] font-semibold leading-tight tracking-[-0.02em]">{t(`commerce.checkout.title.${kind}`, { plan: isolate(upgradeTo ?? "") })}</h1>
@@ -174,6 +205,8 @@ function Checkout({ checkout, fullAccess }: { checkout: BillingCheckout; fullAcc
 
       <div className="mt-10 grid gap-8 lg:grid-cols-[minmax(0,1fr)_22rem] lg:items-start">
         <div className="grid gap-8">
+          {cardReturn ? <CardReturnNote state={cardReturn} /> : null}
+          <CardAutoPayStatus card={checkout.card} organizationId={checkout.gym.id} />
           {claim?.status === "submitted" ? (
             <ClaimSent checkout={checkout} outcome={outcome} fullAccess={fullAccess} />
           ) : !checkout.canPay ? (
@@ -187,6 +220,12 @@ function Checkout({ checkout, fullAccess }: { checkout: BillingCheckout; fullAcc
                 </div>
               ) : null}
               {upgradeTo ? <RefreshUpgradeQuote plan={upgradeTo} organizationId={checkout.gym.id} /> : null}
+              {offerCard ? (
+                <>
+                  <CardPayOption checkout={checkout} />
+                  <p className="-mb-4 text-[15px] font-semibold text-ink-2">{t("commerce.card.orManual")}</p>
+                </>
+              ) : null}
               <PaymentInstructions checkout={checkout} />
               <ClaimForm checkout={checkout} />
             </>
@@ -266,6 +305,7 @@ function PaymentInstructions({ checkout }: { checkout: BillingCheckout }) {
     <section aria-labelledby="pay-step-1">
       <StepHeading number={1}><span id="pay-step-1">{t("commerce.checkout.step1")}</span></StepHeading>
       <p className="mt-2 text-[14px] leading-relaxed text-ink-2">{t("commerce.checkout.step1Body", { id: isolateLtr(paymentNoteReference(checkout.invoice?.id ?? "")) })}</p>
+      <ManualPaymentRule rules={checkout.paymentRules} />
       {hasCliq || hasBank ? (
         <div className="mt-4 grid gap-4 sm:grid-cols-2">
           {hasCliq ? (
@@ -296,6 +336,25 @@ function PaymentInstructions({ checkout }: { checkout: BillingCheckout }) {
       {details.note ? <p className="mt-3 text-[13px] leading-relaxed text-ink-2" dir="auto">{details.note}</p> : null}
     </section>
   );
+}
+
+/**
+ * The pay-by date for CliQ and bank transfer, said in plain words, for a
+ * renewal invoice. The numbers and dates come from the server's rules.
+ */
+function ManualPaymentRule({ rules }: { rules?: BillingCheckout["paymentRules"] }) {
+  const { t } = useLocale();
+  const f = useFormat();
+  if (!rules?.payBy || !rules.renewalDate) return null;
+  const payBy = f.date(rules.payBy);
+  const renewal = f.date(rules.renewalDate);
+  // An invoice raised late keeps the agreement's days to pay, so its pay-by
+  // date is not the usual number of days before the renewal date.
+  const daysBefore = Math.round((Date.parse(rules.renewalDate) - Date.parse(rules.payBy)) / DAY_MS);
+  const text = daysBefore === rules.manualAdvanceDays && daysBefore > 0
+    ? t("commerce.checkout.rules.manual", { count: daysBefore, formatted: f.number(daysBefore), payBy, renewal })
+    : t("commerce.checkout.rules.manualOther", { payBy, renewal });
+  return <p data-testid="manual-payment-rule" className="mt-3 rounded-md border border-line bg-sunken px-4 py-3 text-[13.5px] leading-relaxed text-ink-2">{text}</p>;
 }
 
 type FormErrors = Partial<Record<"method" | "reference" | "payerName" | "paidOn", string>>;

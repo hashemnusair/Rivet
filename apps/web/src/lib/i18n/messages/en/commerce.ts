@@ -86,10 +86,38 @@ export const commerce = {
       title: "We could not match your payment",
       body: "{reason} Check the details and send them again.",
     },
+    rules: {
+      manual: plural({
+        one: "CliQ and bank transfers must reach RIVET by {payBy}, {formatted} day before your renewal date ({renewal}). This gives us time to confirm them.",
+        other: "CliQ and bank transfers must reach RIVET by {payBy}, {formatted} days before your renewal date ({renewal}). This gives us time to confirm them.",
+      }),
+      manualOther: "Pay by CliQ or bank transfer by {payBy}. Your paid term ends on {renewal}.",
+    },
   },
   methods: {
     cliq: "CliQ",
     bank_transfer: "bank transfer",
+    card: "card",
+  },
+  card: {
+    title: "Pay by card",
+    amount: "You pay {usd} now. That is the same as {jod}. Cards are charged in US dollars.",
+    tax: "{provider}, our payment partner, adds any tax on its payment page, before you pay.",
+    renews: "After that, your card is charged {usd} every {cadence}, counted from today, until you stop it. You can stop it at any time with Manage card.",
+    leave: "You finish the payment on {provider}'s secure page.",
+    pay: "Pay {usd} by card",
+    orManual: "Or pay by CliQ or bank transfer",
+    returned: "We are confirming your card payment. This page updates by itself when it is done. Do not pay again.",
+    cancelled: "Card payment cancelled. Nothing was charged.",
+    status: {
+      title: "Card auto-pay",
+      active: "Your card pays your RIVET invoices automatically.",
+      next: "Next charge: {date}.",
+      ending: "Card auto-pay stops on {date}. After that, pay by CliQ or bank transfer.",
+      endingNoDate: "Card auto-pay is set to stop. After that, pay by CliQ or bank transfer.",
+      failed: "Your last card payment did not go through. Update your card with Manage card, or pay by CliQ or bank transfer.",
+    },
+    manage: "Manage card",
   },
   lines: {
     subscription: "{plan} plan, {cadence}",

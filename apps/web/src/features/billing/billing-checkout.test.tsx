@@ -7,9 +7,13 @@ import type { PlatformBillingInvoice } from "@/lib/api/GymOSApi";
 import type { MockGymOSApi } from "@/lib/mock/MockGymOSApi";
 import { LocaleProvider } from "@/lib/i18n/provider";
 import { BillingCheckoutContent } from "./billing-checkout";
+import { cardNavigation } from "./card-payment";
+import { DAY_MS } from "../../../convex/subscriptionTerm";
+import { filsToUsdCents } from "../../../convex/polarModel";
 
 const routerMock = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn(), prefetch: vi.fn() }));
-vi.mock("next/navigation", () => ({ useRouter: () => routerMock, usePathname: () => "/billing", useSearchParams: () => new URLSearchParams(), useParams: () => ({}) }));
+const navigation = vi.hoisted(() => ({ search: "" }));
+vi.mock("next/navigation", () => ({ useRouter: () => routerMock, usePathname: () => "/billing", useSearchParams: () => new URLSearchParams(navigation.search), useParams: () => ({}) }));
 vi.mock("@clerk/nextjs", () => ({ useClerk: () => ({ signOut: vi.fn() }), useAuth: () => ({ isLoaded: true, isSignedIn: false }) }));
 
 // Radix radio cards measure themselves; jsdom has no ResizeObserver.
@@ -20,7 +24,7 @@ class ResizeObserverMock {
 }
 vi.stubGlobal("ResizeObserver", ResizeObserverMock);
 
-afterEach(() => { resetApiForTests(); vi.clearAllMocks(); });
+afterEach(() => { resetApiForTests(); vi.clearAllMocks(); vi.restoreAllMocks(); navigation.search = ""; window.history.replaceState(null, "", "/"); });
 
 const FIRST_INVOICE: PlatformBillingInvoice = {
   id: "INV-first",
@@ -161,4 +165,145 @@ it("refreshes the quote for the displayed organization rather than the bound wor
   await user.click(await screen.findByRole("button", { name: "Refresh upgrade quote" }));
   expect(refresh).toHaveBeenCalledWith({ plan: "Pro", organizationId: "other-billing-gym" });
   expect(await screen.findByRole("complementary", { name: /Invoice INV-refreshed/ })).toBeInTheDocument();
+});
+
+/** A paying gym whose renewal invoice was raised by the renewal job: due 10 days before the renewal date. */
+const RENEWAL_AT = Date.parse("2027-03-01T08:00:00.000Z");
+async function withRenewal(api: MockGymOSApi, card = true) {
+  const internal = api as unknown as { db: { organization: { id: string; status: string; billingInterval?: string; trialEndsAt?: string; currentPeriodEndsAt?: string } }; platformInvoices: PlatformBillingInvoice[] };
+  internal.platformInvoices = internal.platformInvoices.filter((invoice) => !invoice.cycleKey?.startsWith("subscription:"));
+  Object.assign(internal.db.organization, { status: "active", billingInterval: "monthly", trialEndsAt: undefined, currentPeriodEndsAt: new Date(RENEWAL_AT).toISOString() });
+  api.setMockCardPaymentsEnabled(card);
+  await api.reconcilePlatformSubscriptions(RENEWAL_AT - 24 * DAY_MS);
+}
+
+function renewalInvoice(api: MockGymOSApi): PlatformBillingInvoice {
+  return (api as unknown as { platformInvoices: PlatformBillingInvoice[] }).platformInvoices.find((invoice) => invoice.cycleKey?.startsWith("subscription:"))!;
+}
+
+describe("paying a renewal", () => {
+  it("explains the CliQ and bank transfer pay-by date from the server's rules, and shows nothing about cards when card payments are off", async () => {
+    await renderPage("owner", (api) => withRenewal(api, false));
+    const rule = await screen.findByTestId("manual-payment-rule");
+    expect(rule).toHaveTextContent(/CliQ and bank transfers must reach RIVET by 19 Feb 2027, 10 days before your renewal date \(1 Mar 2027\)\. This gives us time to confirm them\./);
+    expect(screen.queryByTestId("card-pay-option")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("card-auto-pay")).not.toBeInTheDocument();
+    expect(screen.queryByText(/card/i)).not.toBeInTheDocument();
+    // The manual claim form is unchanged.
+    expect(screen.getByRole("button", { name: "Send payment details" })).toBeInTheDocument();
+  });
+
+  it("uses whatever advance the server sets, and plain dates when an invoice was raised late", async () => {
+    await renderPage("owner", async (api) => {
+      await withRenewal(api, false);
+      const base = await api.getBillingCheckout();
+      vi.spyOn(api, "getBillingCheckout").mockResolvedValue({ ...base, paymentRules: { ...base.paymentRules!, manualAdvanceDays: 7, payBy: new Date(RENEWAL_AT - 7 * DAY_MS).toISOString() } });
+    });
+    expect(await screen.findByTestId("manual-payment-rule")).toHaveTextContent(/by 22 Feb 2027, 7 days before your renewal date/);
+    resetApiForTests();
+    document.body.innerHTML = "";
+    await renderPage("owner", async (api) => {
+      await withRenewal(api, false);
+      const base = await api.getBillingCheckout();
+      vi.spyOn(api, "getBillingCheckout").mockResolvedValue({ ...base, paymentRules: { ...base.paymentRules!, payBy: new Date(RENEWAL_AT - 2 * DAY_MS).toISOString() } });
+    });
+    expect(await screen.findByTestId("manual-payment-rule")).toHaveTextContent("Pay by CliQ or bank transfer by 27 Feb 2027. Your paid term ends on 1 Mar 2027.");
+  });
+
+  it("offers card with the US dollar amount, its dinar value, tax and auto-renewal stated, then leaves for the provider once", async () => {
+    const go = vi.spyOn(cardNavigation, "go").mockImplementation(() => {});
+    const { api, user } = await renderPage("owner", withRenewal);
+    const option = await screen.findByTestId("card-pay-option");
+    const invoice = renewalInvoice(api);
+    const cents = filsToUsdCents(invoice.amountMinor ?? 0);
+    const usd = `USD ${(cents / 100).toFixed(2)}`;
+    expect(option).toHaveTextContent(`You pay ${usd} now. That is the same as`);
+    expect(option).toHaveTextContent(/Cards are charged in US dollars\./);
+    expect(option).toHaveTextContent("Polar, our payment partner, adds any tax on its payment page, before you pay.");
+    expect(option).toHaveTextContent(`After that, your card is charged ${usd} every month, counted from today, until you stop it.`);
+    // CliQ and bank transfer stay on offer beside the card.
+    expect(screen.getByText("Or pay by CliQ or bank transfer")).toBeInTheDocument();
+    expect(screen.getByTestId("manual-payment-rule")).toBeInTheDocument();
+
+    const pay = within(option).getByRole("button", { name: /^Pay .+ by card$/ });
+    expect(pay).toHaveTextContent(`Pay ${usd} by card`);
+    await user.click(pay);
+    await waitFor(() => expect(go).toHaveBeenCalledWith(`/billing?card=mock-checkout&invoice=${encodeURIComponent(invoice.id)}`));
+    expect(pay).toBeDisabled();
+    await user.click(pay);
+    expect(go).toHaveBeenCalledTimes(1);
+    // Opening the checkout is not paying.
+    expect(renewalInvoice(api).status).toBe("open");
+  });
+
+  it("shows why a card checkout could not start and lets the owner try again", async () => {
+    const go = vi.spyOn(cardNavigation, "go").mockImplementation(() => {});
+    const { api, user } = await renderPage("owner", withRenewal);
+    const option = await screen.findByTestId("card-pay-option");
+    vi.spyOn(api, "startCardAutoPay").mockRejectedValueOnce(Object.assign(new Error("Card payment is not available for this invoice. Pay by CliQ or bank transfer."), {}));
+    await user.click(within(option).getByRole("button", { name: /by card/ }));
+    expect(await within(option).findByRole("alert")).toBeInTheDocument();
+    expect(go).not.toHaveBeenCalled();
+    expect(within(option).getByRole("button", { name: /by card/ })).toBeEnabled();
+  });
+
+  it("says the card payment is being confirmed on return, never that it is paid, and updates when the invoice is paid", async () => {
+    navigation.search = "card=returned&checkout_id=chk_123";
+    window.history.replaceState(null, "", "/billing?card=returned&checkout_id=chk_123");
+    const { api } = await renderPage("owner", withRenewal);
+    expect(await screen.findByTestId("card-return")).toHaveTextContent("We are confirming your card payment. This page updates by itself when it is done. Do not pay again.");
+    expect(screen.getByRole("complementary", { name: /Invoice/ })).toBeInTheDocument();
+    // No second card checkout while the first is being confirmed.
+    expect(screen.queryByTestId("card-pay-option")).not.toBeInTheDocument();
+    expect(window.location.search).toBe("");
+
+    await api.simulateCardOutcome({ outcome: "paid", invoiceId: renewalInvoice(api).id });
+    expect(await screen.findByText("Nothing to pay right now", undefined, { timeout: 8_000 })).toBeInTheDocument();
+    expect(screen.getByTestId("card-auto-pay")).toHaveAttribute("data-state", "active");
+  }, 15_000);
+
+  it("says nothing was charged when the owner cancels at the provider, and keeps card on offer", async () => {
+    navigation.search = "card=cancelled";
+    window.history.replaceState(null, "", "/billing?card=cancelled");
+    await renderPage("owner", withRenewal);
+    expect(await screen.findByTestId("card-return")).toHaveTextContent("Card payment cancelled. Nothing was charged.");
+    expect(screen.getByTestId("card-pay-option")).toBeInTheDocument();
+    expect(window.location.search).toBe("");
+  });
+
+  it("shows card auto-pay with the next charge date and opens the provider's portal", async () => {
+    const go = vi.spyOn(cardNavigation, "go").mockImplementation(() => {});
+    const { user } = await renderPage("owner", async (api) => {
+      await withRenewal(api);
+      await api.simulateCardOutcome({ outcome: "paid", invoiceId: renewalInvoice(api).id });
+      await api.simulateCardOutcome({ outcome: "active", periodEndsAt: "2027-04-01T08:00:00.000Z" });
+    });
+    const status = await screen.findByTestId("card-auto-pay");
+    expect(status).toHaveTextContent("Your card pays your RIVET invoices automatically. Next charge: 1 Apr 2027.");
+    await user.click(within(status).getByRole("button", { name: "Manage card" }));
+    await waitFor(() => expect(go).toHaveBeenCalledWith("/billing?card=mock-portal"));
+  });
+
+  it("warns when the card failed and falls back to CliQ and bank transfer", async () => {
+    await renderPage("owner", async (api) => {
+      api.setMockCardPaymentsEnabled(true);
+      await api.simulateCardOutcome({ outcome: "failed" });
+      await withRenewal(api);
+    });
+    const status = await screen.findByTestId("card-auto-pay");
+    expect(status).toHaveTextContent("Your last card payment did not go through. Update your card with Manage card, or pay by CliQ or bank transfer.");
+    expect(within(status).getByRole("button", { name: "Manage card" })).toBeInTheDocument();
+    expect(screen.queryByTestId("card-pay-option")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Send payment details" })).toBeInTheDocument();
+  });
+
+  it("states the card offer and rule in Arabic", async () => {
+    const user = userEvent.setup();
+    const result = await renderWithApp(<LocaleProvider initialLocale="ar"><Deferred><BillingCheckoutContent fullAccess /></Deferred></LocaleProvider>, { role: "owner" });
+    await withRenewal(result.api);
+    await user.click(screen.getByRole("button", { name: "Show page" }));
+    expect(await screen.findByTestId("manual-payment-rule")).toHaveTextContent(/قبل 10 أيام من موعد التجديد/);
+    expect(screen.getByTestId("card-pay-option")).toHaveTextContent(/بالدولار الأمريكي/);
+    expect(screen.getByRole("button", { name: /بالبطاقة/ })).toBeInTheDocument();
+  });
 });

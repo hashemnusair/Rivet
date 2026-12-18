@@ -4,6 +4,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithApp, resetApiForTests } from "@/test/harness";
 import { SubscriptionSection } from "./subscription-section";
+import { cardNavigation } from "@/features/billing/card-payment";
 
 // Counts when the PDF renderer module is first loaded.
 const renderer = vi.hoisted(() => ({ loads: 0 }));
@@ -131,5 +132,27 @@ describe("subscription and invoices", () => {
     expect(screen.queryByTestId("cancel-request")).not.toBeInTheDocument();
     await expect(api.requestSubscriptionCancel({ reason: "Not mine to ask" })).rejects.toMatchObject({ code: "FORBIDDEN" });
     await expect(api.withdrawSubscriptionCancel()).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
+  it("shows nothing about cards unless the gym pays by card", async () => {
+    await renderWithApp(<SubscriptionSection />, { role: "owner" });
+    await screen.findAllByTestId("subscription-invoice-row");
+    expect(screen.queryByTestId("card-auto-pay")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Manage card" })).not.toBeInTheDocument();
+  });
+
+  it("shows card auto-pay, when it stops, and the way to manage the card", async () => {
+    const user = userEvent.setup();
+    const go = vi.spyOn(cardNavigation, "go").mockImplementation(() => {});
+    const { api } = await renderWithApp(<Deferred><SubscriptionSection /></Deferred>, { role: "owner" });
+    api.setMockCardPaymentsEnabled(true);
+    await api.simulateCardOutcome({ outcome: "ending", periodEndsAt: "2027-04-01T08:00:00.000Z" });
+    await user.click(screen.getByRole("button", { name: "Show page" }));
+    const status = await screen.findByTestId("card-auto-pay");
+    expect(status).toHaveAttribute("data-state", "ending");
+    expect(status).toHaveTextContent("Card auto-pay stops on 1 Apr 2027. After that, pay by CliQ or bank transfer.");
+    await user.click(within(status).getByRole("button", { name: "Manage card" }));
+    await waitFor(() => expect(go).toHaveBeenCalledWith("/billing?card=mock-portal"));
+    go.mockRestore();
   });
 });

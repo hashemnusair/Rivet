@@ -13,6 +13,7 @@ import { useApiMutation, useApiQuery } from "@/lib/hooks/use-api";
 import type { PlatformBillingInvoice } from "@/lib/api/GymOSApi";
 import { cn } from "@/lib/utils/cn";
 import { ChangePlanDialog } from "@/features/billing/change-plan-dialog";
+import { CardAutoPayStatus } from "@/features/billing/card-payment";
 import { useApp } from "@/lib/providers/app-providers";
 import { useExperience } from "@/lib/providers/experience-provider";
 import { useFormat } from "@/lib/i18n/format";
@@ -136,6 +137,15 @@ function PendingUpgrade({ invoice }: { invoice: PlatformBillingInvoice }) {
   );
 }
 
+/** The gym's card auto-pay, for the people who can pay. Nothing shows unless the gym pays by card. */
+function CardAutoPaySettings() {
+  const { session } = useApp();
+  const canPay = Boolean(session && (session.roles[0] === "owner" || session.permissions.includes("settings.manage")));
+  const checkout = useApiQuery(qk.billingCheckout, (api) => api.getBillingCheckout(), { enabled: canPay }).data;
+  if (!canPay || !checkout) return null;
+  return <CardAutoPayStatus card={checkout.card} organizationId={checkout.gym.id} />;
+}
+
 /**
  * The owner's way to ask RIVET to cancel. It sends a request and changes
  * nothing else: RIVET staff cancel in the console after talking to the gym.
@@ -246,6 +256,7 @@ export function SubscriptionSection() {
   return (
     <SettingsSection title={t("settingsCore.text183")} description={DESCRIPTION} testId={invoices.length ? "subscription-invoices" : undefined}>
       <SubscriptionSummary />
+      <CardAutoPaySettings />
       {invoices.some((invoice) => ["open", "past_due", "failed"].includes(invoice.status) && !invoice.planChange) ? (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-warning/30 bg-warning-bg px-4 py-3">
           <p className="text-[13.5px] font-medium">{t("commerce.settings.unpaid")}</p>
