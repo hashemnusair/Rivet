@@ -6514,6 +6514,11 @@ async function queryData(ctx: QueryCtx, operation: string, input: Data, request:
           pendingOnboardingFeeMinor: setupAlreadyPaid ? 0 : sameTenantOrganization?.onboardingFeeMinor ?? 0,
           // The owner's open request to cancel, for RIVET staff only.
           cancelRequest: sameTenantOrganization ? await openCancelRequest(ctx, sameTenantOrganization._id) : undefined,
+          // Card auto-pay as RIVET last heard it from the provider, for RIVET staff only.
+          cardAutoPay: sameTenantOrganization?.cardAutoPay ? {
+            state: sameTenantOrganization.cardAutoPay,
+            ...(sameTenantOrganization.cardAutoPayPeriodEndsAt !== undefined && (sameTenantOrganization.cardAutoPay === "active" || sameTenantOrganization.cardAutoPay === "ending") ? { nextChargeAt: new Date(sameTenantOrganization.cardAutoPayPeriodEndsAt).toISOString() } : {}),
+          } : undefined,
         } as Data,
         provisioned: Boolean(sameTenantOrganization),
         organizationId: sameTenantOrganization ? String(sameTenantOrganization._id) : undefined,

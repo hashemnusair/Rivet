@@ -215,4 +215,22 @@ describe("BillingPage", () => {
     expect(await screen.findByRole("menuitem", { name: "Void invoice" })).toBeInTheDocument();
     expect(screen.queryByRole("menuitem", { name: "Mark paid" })).not.toBeInTheDocument();
   });
+
+  it("says how each paid invoice was paid, with the card charge and the provider's order reference", () => {
+    state.snapshot = snapshot([
+      invoice({ id: "INV-card", status: "paid", paidAt: "2026-08-21T08:00:00.000Z", paymentMethod: "card", paymentReference: "ord_123", cardPayment: { provider: "polar", orderId: "ord_123", currency: "USD", amountMinor: 22_250, taxAmountMinor: 1_100, paidAt: "2026-08-21T08:00:00.000Z" } }),
+      invoice({ id: "INV-cliq", status: "paid", paidAt: "2026-08-22T08:00:00.000Z", paymentClaim: { status: "confirmed", method: "cliq", reference: "CLIQ-1", payerName: "Rana", paidOn: "2026-08-22", amountMinor: 149_000, submittedAt: "2026-08-22T08:00:00.000Z" } }),
+      invoice({ id: "INV-returned", status: "paid", paidAt: "2026-08-23T08:00:00.000Z", paymentClaim: { status: "rejected", method: "bank_transfer", reference: "TRX-1", payerName: "Rana", paidOn: "2026-08-22", amountMinor: 149_000, submittedAt: "2026-08-22T08:00:00.000Z" } }),
+    ]);
+    render(<BillingPage />);
+    fireEvent.click(screen.getByRole("button", { name: /^All/ }));
+    const rows = screen.getAllByTestId("invoice-paid-with");
+    expect(rows).toHaveLength(2);
+    const card = rows.find((row) => /By card/.test(row.textContent ?? ""))!;
+    expect(card).toHaveTextContent(/Charged USD 222\.50/);
+    expect(card).toHaveTextContent("Polar order ord_123");
+    expect(rows.some((row) => row.textContent === "By CliQ")).toBe(true);
+    // The record-payment form never offers card: only the provider's verified charge settles by card.
+    expect(screen.queryByRole("menuitem", { name: /card/i })).not.toBeInTheDocument();
+  });
 });

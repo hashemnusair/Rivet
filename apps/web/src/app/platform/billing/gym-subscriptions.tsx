@@ -19,6 +19,13 @@ import { useApiMutation } from "@/lib/hooks/use-api";
 import { money } from "@/lib/utils/money";
 import { ChangeGymPlanDialog } from "./change-gym-plan-dialog";
 
+/** A gym's card auto-pay in a few words, as RIVET last heard it from the provider. */
+function cardAutoPayLabel(card: NonNullable<MarketplaceGym["cardAutoPay"]>, t: ReturnType<typeof useT>, date: (value: string) => string): string {
+  if (card.state === "active") return card.nextChargeAt ? t("platformFinance.subscriptions.cardAutoPay.activeNext", { date: date(card.nextChargeAt) }) : t("platformFinance.subscriptions.cardAutoPay.active");
+  if (card.state === "ending") return card.nextChargeAt ? t("platformFinance.subscriptions.cardAutoPay.ending", { date: date(card.nextChargeAt) }) : t("platformFinance.subscriptions.cardAutoPay.endingNoDate");
+  return t(`platformFinance.subscriptions.cardAutoPay.${card.state}`);
+}
+
 type StatusAction = { gym: MarketplaceGym; kind: "suspend" | "cancel" | "reactivate" };
 const NEXT_STATUS = { suspend: "suspended", cancel: "cancelled", reactivate: "active" } as const;
 
@@ -71,7 +78,7 @@ export function GymSubscriptions({ gyms, focusedGymId }: {
                 <TableRow key={gym.id} id={`platform-gym-${gym.id}`} className={cn(focusedGymId === gym.id && "bg-sunken/60")}>
                   <TableCell className="ps-4 sm:ps-5"><Link href={`/platform/gyms/${gym.id}`} className="text-[13px] font-semibold underline-offset-4 hover:underline">{gym.name}</Link></TableCell>
                   <TableCell className="text-[13px] text-ink-2"><bdi dir="ltr">{gym.rivetPlan}</bdi> · {gym.billingInterval === "annual" ? t("platformFinance.wizard.annual") : t("platformFinance.wizard.monthly")}{gym.rivetPlan === "Enterprise" && gym.quotedPriceMinor ? <span className="block text-[12.5px] text-ink-3">{t("platformFinance.subscriptions.perMonth", { amount: isolateLtr(f.money(money(gym.quotedPriceMinor, "JOD"))) })}</span> : null}</TableCell>
-                  <TableCell><SubscriptionStatusBadge status={gym.subscriptionStatus} />{gym.cancelRequest ? <span className="mt-1 block text-[12.5px] font-medium text-danger" data-testid="gym-cancel-asked">{t("platformFinance.subscriptions.cancelAsked", { date: isolate(f.date(gym.cancelRequest.requestedAt)) })}</span> : null}</TableCell>
+                  <TableCell><SubscriptionStatusBadge status={gym.subscriptionStatus} />{gym.cancelRequest ? <span className="mt-1 block text-[12.5px] font-medium text-danger" data-testid="gym-cancel-asked">{t("platformFinance.subscriptions.cancelAsked", { date: isolate(f.date(gym.cancelRequest.requestedAt)) })}</span> : null}{gym.cardAutoPay ? <span className={cn("mt-1 block text-[12.5px]", gym.cardAutoPay.state === "failed" ? "font-medium text-danger" : "text-ink-2")} data-testid="gym-card-auto-pay" data-state={gym.cardAutoPay.state}>{cardAutoPayLabel(gym.cardAutoPay, t, (value) => isolate(f.date(value)))}</span> : null}</TableCell>
                   <TableCell className="whitespace-nowrap text-[12.5px] text-ink-2">{gym.subscriptionStatus === "trial" && gym.trialEndsAt ? t("platformFinance.subscriptions.trialEnds", { date: f.date(gym.trialEndsAt) }) : gym.currentPeriodEndsAt ? f.date(gym.currentPeriodEndsAt) : t("platformFinance.subscriptions.notRecorded")}</TableCell>
                   <TableCell className="pe-4 sm:pe-5">
                     <div className="flex justify-end">

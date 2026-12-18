@@ -11,7 +11,7 @@ import { cn } from "@/lib/utils/cn";
 import { POLAR_TAX_BEHAVIOR } from "../../../convex/polarModel";
 
 /** The card payment provider's name, shown as a brand in both languages. */
-const CARD_PROVIDER = "Polar";
+export const CARD_PROVIDER = "Polar";
 
 /** Leaves RIVET for the provider's page. A seam so tests can watch it. */
 export const cardNavigation = { go: (url: string) => window.location.assign(url) };

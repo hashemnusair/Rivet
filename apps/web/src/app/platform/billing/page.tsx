@@ -4,6 +4,7 @@ import { useLocale, useT, type TFunction } from "@/lib/i18n/provider";
 import { useFormat, useFormattingTimeZone } from "@/lib/i18n/format";
 
 import { invoicePdfIntent, openInvoicePdf, usePaymentDetailsLoader } from "@/features/billing/invoice-pdf";
+import { CARD_PROVIDER } from "@/features/billing/card-payment";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
@@ -209,7 +210,7 @@ function InvoiceRow({ invoice, focused, onAction }: { invoice: PlatformBillingIn
       </TableCell>
       <TableCell className="text-[12.5px] text-ink-2">{invoiceKind(invoice, t, isolate)}</TableCell>
       <TableCell className="text-end text-[13px] font-semibold tabular">{amount}</TableCell>
-      <TableCell className="whitespace-nowrap text-[12.5px] text-ink-2">{date}</TableCell>
+      <TableCell className="whitespace-nowrap text-[12.5px] text-ink-2">{date}{invoice.status === "paid" ? <PaidWith invoice={invoice} /> : null}</TableCell>
       <TableCell>{waiting ? <Badge variant="warning">{t("platformFinance.billingPage.waiting")}</Badge> : <InvoiceStatusBadge status={invoice.status} />}</TableCell>
       <TableCell className="pe-4 sm:pe-5">
         <div className="flex justify-end gap-1">
@@ -228,6 +229,24 @@ function InvoiceRow({ invoice, focused, onAction }: { invoice: PlatformBillingIn
         </div>
       </TableCell>
     </TableRow>
+  );
+}
+
+/** How a paid invoice was paid: the gym's own claim for CliQ and bank transfer, or the verified card charge. */
+function PaidWith({ invoice }: { invoice: PlatformBillingInvoice }) {
+  const t = useT();
+  const { isolateLtr } = useLocale();
+  const f = useFormat(useFormattingTimeZone());
+  const card = invoice.paymentMethod === "card" ? invoice.cardPayment : undefined;
+  // A claim RIVET sent back says nothing about how the invoice was finally paid.
+  const method = invoice.paymentMethod ?? (invoice.paymentClaim?.status === "confirmed" ? invoice.paymentClaim.method : undefined);
+  if (!method) return null;
+  return (
+    <span className="mt-0.5 block text-[11.5px] text-ink-3" data-testid="invoice-paid-with">
+      {t(`platformFinance.billingPage.paidBy.${method}`)}
+      {card ? <> · {t("platformFinance.billingPage.cardCharge", { amount: isolateLtr(f.money(money(card.amountMinor, card.currency))) })}</> : null}
+      {card ? <span className="block font-mono" title={card.orderId}>{t("platformFinance.billingPage.cardOrder", { provider: CARD_PROVIDER, reference: isolateLtr(card.orderId) })}</span> : null}
+    </span>
   );
 }
 

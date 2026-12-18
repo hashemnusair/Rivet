@@ -185,4 +185,18 @@ describe("Gym subscriptions section", () => {
 
     expect(state.api.updatePlatformGym).toHaveBeenCalledWith({ gymId: "gym-suspended", status: "active", reason: "Paid by bank transfer." });
   });
+
+  it("shows each gym's card auto-pay as RIVET last heard it, and nothing for gyms that pay by transfer", () => {
+    render(<GymSubscriptions gyms={[
+      gym({}),
+      gym({ id: "gym-card", name: "Card Gym", cardAutoPay: { state: "active", nextChargeAt: "2026-12-15T10:00:00.000Z" } }),
+      gym({ id: "gym-ending", name: "Ending Gym", cardAutoPay: { state: "ending", nextChargeAt: "2027-01-10T10:00:00.000Z" } }),
+      gym({ id: "gym-failed", name: "Failed Gym", cardAutoPay: { state: "failed" } }),
+    ]} />);
+    expect(screen.getAllByTestId("gym-card-auto-pay")).toHaveLength(3);
+    expect(screen.getByRole("row", { name: /Forge Fitness/ })).not.toHaveTextContent(/card/i);
+    expect(screen.getByRole("row", { name: /Card Gym/ })).toHaveTextContent("Card auto-pay on · next charge 15 Dec 2026");
+    expect(screen.getByRole("row", { name: /Ending Gym/ })).toHaveTextContent("Card auto-pay stops 10 Jan 2027");
+    expect(screen.getByRole("row", { name: /Failed Gym/ })).toHaveTextContent("Card payment failed");
+  });
 });
