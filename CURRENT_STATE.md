@@ -1,5 +1,20 @@
 # GymOS / RIVET current implementation state
 
+## Pre-launch review · 19 December 2026
+
+Read-only review of the whole product, the last full pass before launch.
+Nothing in the product was changed by it. Seven area reviews plus an
+adversarial verification of every Launch blocker and Fix-before-launch finding
+are in `docs/launch-review/2026-12-19/` (start with `README.md`: 100 findings,
+2 Launch blockers, 58 Fix before launch, 17 Simplification, 23 After launch,
+and one list of 39 owner questions). Each finding carries file and line, the
+scenario, the proposed change, size and how to verify, so a later agent can
+pick it up directly. Limits: code and docs only; no browser run, no test run,
+no Production inspection.
+
+The failed-card wording below was released the same day (backend then `main`
+at `2c9badeb`).
+
 ## Failed card renewal wording · 19 December 2026
 
 Branch `card-failed-wording`, committed, not pushed, merged or deployed.
