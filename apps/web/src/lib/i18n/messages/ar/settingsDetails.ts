@@ -331,6 +331,7 @@ export const settingsDetails: typeof English = {
   "viewInvoice": "عرض الفاتورة {number}",
   "ownerContact": "{name} (مالك النادي)",
   "paymentNotMatchedEmail": "لم تتم مطابقة دفعة RIVET",
+  "cardPaymentFailedEmail": "فشل الدفع بالبطاقة إلى RIVET",
   "unitDays": "أيام",
   "unitMinutes": "دقائق",
   "unitHours": "ساعات",

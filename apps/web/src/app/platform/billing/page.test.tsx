@@ -233,4 +233,13 @@ describe("BillingPage", () => {
     // The record-payment form never offers card: only the provider's verified charge settles by card.
     expect(screen.queryByRole("menuitem", { name: /card/i })).not.toBeInTheDocument();
   });
+
+  it("shows the dollar price, the foreign currency fee and tax of a card charge", () => {
+    state.snapshot = snapshot([
+      invoice({ id: "INV-card2", status: "paid", paidAt: "2026-12-31T08:00:00.000Z", paymentMethod: "card", paymentReference: "ord_456", cardPayment: { provider: "polar", orderId: "ord_456", currency: "USD", amountMinor: 29_450, taxAmountMinor: 1_400, baseAmountMinor: 27_500, feeAmountMinor: 550, paidAt: "2026-12-31T08:00:00.000Z" } }),
+    ]);
+    render(<BillingPage />);
+    fireEvent.click(screen.getByRole("button", { name: /^All/ }));
+    expect(screen.getByTestId("invoice-card-breakdown")).toHaveTextContent("USD 275.00 + USD 5.50 foreign currency fee + USD 14.00 tax");
+  });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addCalendarMonths, CARD_RENEWAL_GRACE_DAYS, cardAutoPayHolds, daysBetween, DAY_MS, INVOICE_LEAD_DAYS, invoiceAccessEndsAt, MANUAL_PAYMENT_ADVANCE_DAYS, manualRenewalDueAt, PAYMENT_TERM_DAYS, renewalEnforcementFrom, renewalInvoiceDue, renewalReminderDay, renewalSuspensionAt, SUSPENSION_AFTER_DUE_DAYS, termChange, termEnd, termStart } from "./subscriptionTerm";
+import { addCalendarMonths, CARD_PAYMENT_LOCKOUT_DAYS, cardEndedManualDueAt, cardLockoutAt, cardRenewalStage, daysBetween, DAY_MS, INVOICE_LEAD_DAYS, invoiceAccessEndsAt, MANUAL_PAYMENT_ADVANCE_DAYS, manualRenewalDueAt, PAYMENT_TERM_DAYS, renewalEnforcementFrom, renewalInvoiceDue, renewalReminderDay, renewalSuspensionAt, SUSPENSION_AFTER_DUE_DAYS, termChange, termEnd, termStart } from "./subscriptionTerm";
 
 const NOW = Date.parse("2026-09-04T12:00:00.000Z");
 const GROWTH = 149_000;
@@ -143,24 +143,47 @@ describe("manual payments are due ten days before the renewal date", () => {
   });
 });
 
-describe("card auto-pay holds the renewal for the card provider", () => {
+describe("card renewals: charged on the renewal date, access stops 3 days later if unpaid", () => {
   const boundary = Date.parse("2026-12-31T12:00:00.000Z");
 
-  it("holds only while auto-pay is active, until the grace after the renewal date", () => {
-    expect(CARD_RENEWAL_GRACE_DAYS).toBe(3);
-    expect(cardAutoPayHolds({ state: "active", boundary, now: boundary - 24 * DAY_MS })).toBe(true);
-    expect(cardAutoPayHolds({ state: "active", boundary, now: boundary + 3 * DAY_MS - 1 })).toBe(true);
-    expect(cardAutoPayHolds({ state: "active", boundary, now: boundary + 3 * DAY_MS })).toBe(false);
-    for (const state of ["ending", "failed", "ended", undefined] as const) {
-      expect(cardAutoPayHolds({ state, boundary, now: boundary - 24 * DAY_MS })).toBe(false);
+  it("stops access 3 days after the renewal date", () => {
+    expect(CARD_PAYMENT_LOCKOUT_DAYS).toBe(3);
+    expect(cardLockoutAt({ boundary })).toBe(boundary + 3 * DAY_MS);
+  });
+
+  it("counts from the provider's charge when it comes up to a day after the renewal date, never later", () => {
+    expect(cardLockoutAt({ boundary, providerPeriodEndsAt: boundary + 6 * 3_600_000 })).toBe(boundary + 6 * 3_600_000 + 3 * DAY_MS);
+    expect(cardLockoutAt({ boundary, providerPeriodEndsAt: boundary + 5 * DAY_MS })).toBe(boundary + 3 * DAY_MS);
+    expect(cardLockoutAt({ boundary, providerPeriodEndsAt: boundary - 20 * DAY_MS })).toBe(boundary + 3 * DAY_MS);
+  });
+
+  it("holds the renewal for the card until the lockout day, then locks out", () => {
+    for (const state of ["scheduled", "active"] as const) {
+      expect(cardRenewalStage({ state, boundary, now: boundary - 24 * DAY_MS })).toBe("hold");
+      expect(cardRenewalStage({ state, boundary, now: boundary + 3 * DAY_MS - 1 })).toBe("hold");
+      expect(cardRenewalStage({ state, boundary, now: boundary + 3 * DAY_MS })).toBe("lockout");
     }
   });
 
-  it("waits for the provider's own period end when it is later than the renewal date", () => {
-    const providerPeriodEndsAt = boundary + 5 * DAY_MS;
-    expect(cardAutoPayHolds({ state: "active", boundary, providerPeriodEndsAt, now: boundary + 7 * DAY_MS })).toBe(true);
-    expect(cardAutoPayHolds({ state: "active", boundary, providerPeriodEndsAt, now: boundary + 8 * DAY_MS })).toBe(false);
-    // An earlier provider period never shortens the hold.
-    expect(cardAutoPayHolds({ state: "active", boundary, providerPeriodEndsAt: boundary - 20 * DAY_MS, now: boundary + DAY_MS })).toBe(true);
+  it("gives a failed charge until the lockout day, for that renewal only", () => {
+    expect(cardRenewalStage({ state: "failed", failedBoundary: boundary, boundary, now: boundary + DAY_MS })).toBe("failed");
+    expect(cardRenewalStage({ state: "failed", failedBoundary: boundary, boundary, now: boundary + 3 * DAY_MS })).toBe("lockout");
+    // An old failure (the renewal was paid another way since) does not count.
+    expect(cardRenewalStage({ state: "failed", failedBoundary: boundary - 30 * DAY_MS, boundary, now: boundary - DAY_MS })).toBe("manual");
+  });
+
+  it("leaves every gym without card auto-pay, and one that stopped it, on the manual rules", () => {
+    for (const state of ["ending", "ended", undefined] as const) {
+      expect(cardRenewalStage({ state, boundary, now: boundary + 10 * DAY_MS })).toBe("manual");
+    }
+  });
+
+  it("gives a gym that stopped card auto-pay the manual due date, at least 14 days from today", () => {
+    // Stopped 30 days ahead: the normal 10-days-ahead date.
+    expect(cardEndedManualDueAt({ boundary, now: boundary - 30 * DAY_MS })).toBe(boundary - 10 * DAY_MS);
+    // Stopped 5 days ahead: never less than 14 days to pay.
+    expect(cardEndedManualDueAt({ boundary, now: boundary - 5 * DAY_MS })).toBe(boundary + 9 * DAY_MS);
+    // Never earlier than a due date the invoice already had.
+    expect(cardEndedManualDueAt({ boundary, previousDueAt: boundary + 20 * DAY_MS, now: boundary - 30 * DAY_MS })).toBe(boundary + 20 * DAY_MS);
   });
 });

@@ -10,6 +10,8 @@ import { AUTOMATION_LIMITS, PLAN_COUNT_LIMITS, TEXT_LIMITS, freeTextLimit } from
 import { MEMBER_GENDERS, MEMBER_LANGUAGES, MEMBER_UPDATE_FIELDS, PLAN_BRANCH_ACCESS, PLAN_KINDS, PLAN_STATUSES, PLAN_UPDATE_FIELDS, pickFields } from "../src/lib/domain/update-fields";
 import { DAY_PASS_GOAL, DAY_PASS_LIMITS, DAY_PASS_PAYMENT_METHODS, DAY_PASS_PLAN, TRIAL_OFFER_KINDS, dayPassAwaitsPayment, dayPassPaymentMethods, isDayPassBooking, publicTrialOfferOf, trialOfferOf } from "../src/lib/domain/day-pass";
 import { ConvexError, v } from "convex/values";
+import { makeFunctionReference } from "convex/server";
+import { polarConfig } from "./polarModel";
 import { mutation as convexMutation, query as convexQuery, type MutationCtx, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import {
@@ -279,7 +281,7 @@ const ENTRY_PASS_PREFIX = "rivet-pass";
 const ENTRY_PASS_TTL_MS = 15 * 60_000;
 const MARKETING_WORDING_VERSION = "2026-08-explicit-consent-v2";
 const GYM_CONTROLLED_OPERATIONAL_EMAIL_KINDS = ["trial_request_confirmation", "trial_status", "payment_receipt", "support_acknowledgement", "support_reply", "support_resolved", "renewal_reminder", "membership_expiry", "pt_booking_confirmation", "pt_booking_reminder", "pt_booking_update", "pt_low_balance", "pt_package_paid"] as const;
-const MANDATORY_PLATFORM_EMAIL_KINDS = ["platform_invoice_issued", "platform_invoice_reminder", "platform_invoice_paid", "platform_invoice_past_due", "platform_payment_returned", "platform_subscription_suspended", "platform_subscription_cancelled", "subscription_agreement_signed", "subscription_agreement_countersigned", "subscription_agreement_copy"] as const;
+const MANDATORY_PLATFORM_EMAIL_KINDS = ["platform_invoice_issued", "platform_invoice_reminder", "platform_invoice_paid", "platform_invoice_past_due", "platform_payment_returned", "platform_card_payment_failed", "platform_subscription_suspended", "platform_subscription_cancelled", "subscription_agreement_signed", "subscription_agreement_countersigned", "subscription_agreement_copy"] as const;
 
 function data(value: unknown): Data {
   return value && typeof value === "object" && !Array.isArray(value) ? (value as Data) : {};
@@ -968,6 +970,11 @@ export type InvoiceSettlementPayer =
     chargedCurrency: string;
     chargedAmountMinor: number;
     taxAmountMinor: number;
+    /** The dollar price and the 2% foreign currency fee, before tax, in cents. */
+    baseAmountMinor?: number;
+    feeAmountMinor?: number;
+    /** The card subscription that charged it; absent for a one-time card payment. */
+    subscriptionId?: string;
   };
 
 const CARD_SETTLEMENT_ACTOR = { actorPublicId: "system:polar", actorName: "Polar card payments" } as const;
@@ -1024,7 +1031,15 @@ export async function settlePlatformInvoicePayment(ctx: MutationCtx, input: {
     ...(payer.kind === "admin" && claim.status === "submitted" ? { paymentClaim: { ...claim, status: "confirmed", confirmedAt: now } } : {}),
     ...(payer.kind === "card" ? {
       paymentMethod: "card",
-      cardPayment: { provider: payer.provider, orderId: payer.orderId, currency: payer.chargedCurrency, amountMinor: payer.chargedAmountMinor, taxAmountMinor: payer.taxAmountMinor, paidAt: new Date(input.paidTimestamp).toISOString() },
+      cardPayment: {
+        provider: payer.provider, orderId: payer.orderId, currency: payer.chargedCurrency, amountMinor: payer.chargedAmountMinor, taxAmountMinor: payer.taxAmountMinor,
+        ...(payer.baseAmountMinor !== undefined ? { baseAmountMinor: payer.baseAmountMinor } : {}),
+        ...(payer.feeAmountMinor !== undefined ? { feeAmountMinor: payer.feeAmountMinor } : {}),
+        // The JOD invoice this card charge paid, for the record.
+        jodAmountMinor: typeof current.amountMinor === "number" ? current.amountMinor : undefined,
+        recurring: payer.subscriptionId !== undefined,
+        paidAt: new Date(input.paidTimestamp).toISOString(),
+      },
     } : {}),
     updatedAt: now,
   };
@@ -1116,6 +1131,12 @@ export async function settlePlatformInvoicePayment(ctx: MutationCtx, input: {
         after: { plan: upgradeTo, currentPeriodEndsAt: nextBoundary, upgradeActivation: activation },
       });
     }
+  }
+  // A gym on card auto-pay: a plan change, an upgrade's new term or a failed
+  // card term paid another way changes what Polar should charge, and when.
+  // The sync only calls Polar when something differs (convex/polar.ts).
+  if (organization && organization.polarSubscriptionId && organization.cardAutoPay && organization.cardAutoPay !== "ended" && polarConfig(process.env).accessToken) {
+    await ctx.scheduler.runAfter(0, makeFunctionReference<"action", { organizationId: Id<"organizations"> }>("polar:syncCardSubscription"), { organizationId: organization._id });
   }
   // The support request that tracks this payment follows it.
   await settlePaymentRequest(ctx, updated, now);
@@ -6517,7 +6538,9 @@ async function queryData(ctx: QueryCtx, operation: string, input: Data, request:
           // Card auto-pay as RIVET last heard it from the provider, for RIVET staff only.
           cardAutoPay: sameTenantOrganization?.cardAutoPay ? {
             state: sameTenantOrganization.cardAutoPay,
-            ...(sameTenantOrganization.cardAutoPayPeriodEndsAt !== undefined && (sameTenantOrganization.cardAutoPay === "active" || sameTenantOrganization.cardAutoPay === "ending") ? { nextChargeAt: new Date(sameTenantOrganization.cardAutoPayPeriodEndsAt).toISOString() } : {}),
+            ...(sameTenantOrganization.cardAutoPayPeriodEndsAt !== undefined && (sameTenantOrganization.cardAutoPay === "active" || sameTenantOrganization.cardAutoPay === "ending" || sameTenantOrganization.cardAutoPay === "scheduled") ? { nextChargeAt: new Date(sameTenantOrganization.cardAutoPayPeriodEndsAt).toISOString() } : {}),
+            ...(sameTenantOrganization.cardAutoPayAmountCents !== undefined ? { amountCents: sameTenantOrganization.cardAutoPayPendingAmountCents ?? sameTenantOrganization.cardAutoPayAmountCents } : {}),
+            ...(sameTenantOrganization.cardAutoPayEndedReason === "payment_failed" ? { endedReason: "payment_failed" } : {}),
           } : undefined,
         } as Data,
         provisioned: Boolean(sameTenantOrganization),
@@ -10124,6 +10147,10 @@ async function mutationData(ctx: MutationCtx, operation: string, input: Data, re
       await ctx.db.patch(organization._id, { subscriptionPlan: modulePlan, subscriptionAddOns: nextAddOns, ...(addOnsChanged ? { addOnsRevision: (organization.addOnsRevision ?? 0) + 1, addOnsEffectiveAt: Date.now() } : {}), billingInterval: interval, quotedPriceMinor: nextQuote, onboardingFeeMinor, subscriptionStatusReason: reason, updatedAt: nowMs });
       const correctedOrganization = await ctx.db.get(organization._id);
       if (!correctedOrganization) domainError("NOT_FOUND", "The linked organization no longer exists.", { correlationId: admin.correlationId });
+      // A gym on card auto-pay: its next card renewal charges the new price (convex/polar.ts).
+      if (correctedOrganization.polarSubscriptionId && correctedOrganization.cardAutoPay && correctedOrganization.cardAutoPay !== "ended" && polarConfig(process.env).accessToken) {
+        await ctx.scheduler.runAfter(0, makeFunctionReference<"action", { organizationId: Id<"organizations"> }>("polar:syncCardSubscription"), { organizationId: organization._id });
+      }
       const correctedEntitlement = await syncPlanEntitlement(ctx, organization._id, entitlementBefore, modulePlan, catalog, { planChanged: nextPlan !== organization.subscriptionPlan, previousModulePlan: workspacePlan(organization.subscriptionPlan) });
       const corrected = { ...current, rivetPlan: modulePlan, billingInterval: interval, subscriptionStatusReason: reason };
       await ctx.db.patch(record._id, { data: corrected, updatedAt: nowMs });

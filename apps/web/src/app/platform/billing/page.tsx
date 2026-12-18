@@ -245,6 +245,11 @@ function PaidWith({ invoice }: { invoice: PlatformBillingInvoice }) {
     <span className="mt-0.5 block text-[11.5px] text-ink-3" data-testid="invoice-paid-with">
       {t(`platformFinance.billingPage.paidBy.${method}`)}
       {card ? <> · {t("platformFinance.billingPage.cardCharge", { amount: isolateLtr(f.money(money(card.amountMinor, card.currency))) })}</> : null}
+      {card && card.baseAmountMinor !== undefined && card.feeAmountMinor !== undefined ? (
+        <span className="block" data-testid="invoice-card-breakdown">
+          {t("platformFinance.billingPage.cardBreakdown", { base: isolateLtr(f.money(money(card.baseAmountMinor, card.currency))), fee: isolateLtr(f.money(money(card.feeAmountMinor, card.currency))), tax: isolateLtr(f.money(money(card.taxAmountMinor, card.currency))) })}
+        </span>
+      ) : null}
       {card ? <span className="block font-mono" title={card.orderId}>{t("platformFinance.billingPage.cardOrder", { provider: CARD_PROVIDER, reference: isolateLtr(card.orderId) })}</span> : null}
     </span>
   );

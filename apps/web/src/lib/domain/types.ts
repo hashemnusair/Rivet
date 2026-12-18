@@ -1386,6 +1386,8 @@ export interface BillingNotice {
   accessEndsAt?: string;
   /** RIVET sent the last payment details back. */
   paymentReturned?: boolean;
+  /** The card charge for this renewal failed; `accessEndsAt` is 3 days after the renewal date. Older backends leave it unset. */
+  cardFailed?: boolean;
 }
 
 export interface SessionSubscription {

@@ -77,7 +77,14 @@ export interface MarketplaceGym {
   /** Platform-only: the owner's open request to cancel the RIVET subscription. */
   cancelRequest?: { id: string; requestedAt: string; requestedByName: string; reason: string };
   /** Platform-only: card auto-pay as RIVET last heard it from the card provider. */
-  cardAutoPay?: { state: import("../../../convex/subscriptionTerm").CardAutoPayState; nextChargeAt?: string };
+  cardAutoPay?: {
+    state: import("../../../convex/subscriptionTerm").CardAutoPayState;
+    nextChargeAt?: string;
+    /** What the next card charge is, in US cents before tax. Older backends leave it unset. */
+    amountCents?: number;
+    /** Card auto-pay ended because the renewal was not paid within 3 days of the renewal date. */
+    endedReason?: "payment_failed";
+  };
   cancelledAt?: string;
   subscriptionStatusReason?: string;
   /** Platform-only archive marker. Archived tenants remain auditable but are

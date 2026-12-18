@@ -369,6 +369,7 @@ export const platformConsole = {
       platformInvoicePaid: "Platform invoice paid",
       platformInvoicePastDue: "Platform invoice past due",
       platformPaymentReturned: "Platform payment sent back",
+      platformCardPaymentFailed: "Platform card payment failed",
       platformSubscriptionSuspended: "Platform subscription suspended",
       platformSubscriptionCancelled: "Platform subscription cancelled",
       ptPackagePaid: "Personal training package paid",

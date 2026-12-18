@@ -1,44 +1,61 @@
 /**
- * Card auto-pay for a gym's RIVET subscription through Polar.
+ * Card payments for a gym's RIVET subscription through Polar.
  *
  * - `startCardCheckout` (gym owner, same permission as sending payment
- *   details): opens a Polar checkout for the gym's plain renewal invoice and
+ *   details): opens a Polar checkout for the invoice on the payment page, or
+ *   saves the card for the next renewal date when nothing is owed, and
  *   returns its URL. The redirect back is never proof of payment.
- * - `openCardPortal`: a Polar customer-portal link to change the card or stop
- *   auto-renew.
- * - `applyWebhookEvent`: the only path that settles anything. `http.ts`
- *   verifies the signature and hands over the few fields RIVET needs; this
- *   mutation dedupes by delivery id and applies one event atomically.
+ * - `openCardPortal`: a Polar customer-portal link to change the card or
+ *   stop auto-pay.
+ * - `applyWebhookEvent`: the only path that settles anything or changes the
+ *   card auto-pay state. `http.ts` verifies the signature and hands over the
+ *   few fields RIVET needs; this mutation dedupes by delivery id and applies
+ *   one event atomically.
+ * - `syncCardSubscription`: keeps the Polar subscription in step with RIVET
+ *   (price after a plan change, renewal date after an upgrade or a late
+ *   payment, revoked after a lockout, a duplicate or a failed term paid
+ *   another way). Scheduled by the webhook, by settlements and by the hourly
+ *   job; it only calls Polar when something differs.
  *
  * Everything is inert until the environment is configured (`polarModel.ts`).
- * See docs/12 for the setup and docs/19 for the open owner decisions.
+ * See docs/12 for the setup and docs/19 for the owner decisions.
  */
 import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
-import { action, internalMutation, internalQuery, type MutationCtx } from "./_generated/server";
+import { action, internalAction, internalMutation, internalQuery, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { domainError, publicOrganizationId, publicUserId, requireBillingActor } from "./security";
 import { canPayPlatformInvoices, cardPaymentView, checkoutInvoiceRow } from "./platformCommerce";
 import { settlePlatformInvoicePayment } from "./domain";
 import { notifyPlatformAdmins } from "./notificationDelivery";
-import { intervalOf, loadPlanPrices, renewalCycleKey, renewalInvoiceData } from "./renewalInvoice";
+import { enqueueOperationalEmail } from "./operationalEmail";
+import { intervalOf, invoiceCardCharge, loadPlanPrices, recurringCardCharge, renewalCycleKey, renewalInvoiceData } from "./renewalInvoice";
 import { submittedPayment } from "./subscriptionInvoiceProtection";
+import { cardEndedManualDueAt, cardLockoutAt } from "./subscriptionTerm";
 import {
   CARD_CHARGE_CURRENCY_CODE,
   POLAR_API_VERSION,
   billingReturnUrls,
   cardAutoPayFromSubscription,
+  cardSubscriptionSyncPlan,
   checkoutRequestBody,
-  filsToUsdCents,
+  isLiveCardState,
   orderAmountMatches,
   polarConfig,
   polarProductFor,
+  recurringPriceKey,
+  recurringProductRequestBody,
+  type CardCharge,
+  type CardCheckoutMode,
+  type CardSyncPlan,
   type PolarOrderFacts,
   type PolarSubscriptionFacts,
 } from "./polarModel";
 
 const REQUEST_TIMEOUT_MS = 15_000;
 const SYSTEM_ACTOR = { actorPublicId: "system:polar", actorName: "Polar card payments" } as const;
+/** platformSettings row holding the recurring products RIVET created for changed prices. */
+const RECURRING_PRODUCTS_KEY = "polarRecurringProducts";
 
 const actionArgs = {
   input: v.any(),
@@ -47,6 +64,7 @@ const actionArgs = {
 };
 
 type Data = Record<string, unknown>;
+type ReadCtx = QueryCtx | MutationCtx;
 
 function record(value: unknown): Data {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Data : {};
@@ -54,6 +72,10 @@ function record(value: unknown): Data {
 
 function text(value: unknown, max = 200): string {
   return typeof value === "string" ? value.trim().slice(0, max) : "";
+}
+
+function iso(ms: number): string {
+  return new Date(ms).toISOString();
 }
 
 /** The billing workspace the request is for, as the billing operations read it. */
@@ -67,62 +89,101 @@ function externalError(message: string): never {
   throw new ConvexError({ code: "EXTERNAL_SERVICE_ERROR", message } as never);
 }
 
-async function polarPost(baseUrl: string, accessToken: string, path: string, body: Record<string, unknown>): Promise<Data> {
+class PolarRequestError extends Error {
+  constructor(readonly status: number | undefined, readonly path: string) {
+    super(`Polar ${path} failed${status ? ` with HTTP ${status}` : ""}.`);
+  }
+}
+
+async function polarRequest(baseUrl: string, accessToken: string, method: "POST" | "PATCH" | "DELETE", path: string, body?: Record<string, unknown>): Promise<Data> {
   let response: Response;
   try {
     response = await fetch(`${baseUrl}${path}`, {
-      method: "POST",
+      method,
       headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json", "Polar-Version": POLAR_API_VERSION },
-      body: JSON.stringify(body),
+      ...(body ? { body: JSON.stringify(body) } : {}),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
   } catch {
-    externalError("Card payments are not reachable right now. Try again in a few minutes, or pay by CliQ or bank transfer.");
+    throw new PolarRequestError(undefined, path);
   }
   if (!response.ok) {
     // The status only: Polar's error body can echo request details.
-    console.error(`[polar] POST ${path} failed with HTTP ${response.status}.`);
-    externalError("Card payments are not reachable right now. Try again in a few minutes, or pay by CliQ or bank transfer.");
+    console.error(`[polar] ${method} ${path.replace(/\/[0-9a-f-]{20,}/gi, "/:id")} failed with HTTP ${response.status}.`);
+    throw new PolarRequestError(response.status, path);
   }
   return record(await response.json().catch(() => ({})));
 }
 
-// ---------------------------------------------------------------- Starting card auto-pay
+async function polarPost(baseUrl: string, accessToken: string, path: string, body: Record<string, unknown>): Promise<Data> {
+  try {
+    return await polarRequest(baseUrl, accessToken, "POST", path, body);
+  } catch {
+    externalError("Card payments are not reachable right now. Try again in a few minutes, or pay by CliQ or bank transfer.");
+  }
+}
+
+async function organizationInvoices(ctx: ReadCtx, organizationId: Id<"organizations">): Promise<Doc<"domainRecords">[]> {
+  return await ctx.db.query("domainRecords").withIndex("by_organization_type", (q) => q.eq("organizationId", organizationId).eq("entityType", "platformInvoice")).collect();
+}
+
+function renewalBoundary(organization: Doc<"organizations">): number | undefined {
+  const boundary = organization.status === "trial" ? organization.trialEndsAt : organization.currentPeriodEndsAt ?? organization.trialEndsAt;
+  return boundary !== undefined && Number.isFinite(boundary) ? boundary : undefined;
+}
+
+// ---------------------------------------------------------------- Starting a card payment
 
 type CheckoutContext = {
   organizationId: Id<"organizations">;
   organizationPublicId: string;
-  invoiceId: string;
+  mode: CardCheckoutMode;
+  invoiceId?: string;
   cycleKey: string;
   productId: string;
-  amountCents: number;
+  charge: CardCharge;
+  trialDays: number;
   customerEmail?: string;
   customerName: string;
   locale: "en" | "ar";
 };
 
 export const checkoutContext = internalQuery({
-  args: { invoiceId: v.string(), organizationId: v.optional(v.string()), correlationId: v.optional(v.string()) },
+  args: { invoiceId: v.optional(v.string()), setup: v.optional(v.boolean()), organizationId: v.optional(v.string()), correlationId: v.optional(v.string()) },
   handler: async (ctx, args): Promise<CheckoutContext> => {
     const actor = await requireBillingActor(ctx, { organizationId: args.organizationId, correlationId: args.correlationId });
     if (!canPayPlatformInvoices(actor)) domainError("FORBIDDEN", "Only the gym owner can set up card payments.", { correlationId: actor.correlationId });
     const organization = await ctx.db.get(actor.organization._id);
     if (!organization) domainError("NOT_FOUND", "Gym not found.", { correlationId: actor.correlationId });
     const row = await checkoutInvoiceRow(ctx, organization);
+    const unpaid = row && ["open", "past_due", "failed"].includes(text(record(row.data).status));
     // Only the invoice the payment page offers, so card never pays a
     // different invoice than the one the owner is looking at.
-    if (!row || row.publicId !== args.invoiceId) domainError("CONFLICT", "This invoice cannot be paid by card. Refresh the payment page.", { correlationId: actor.correlationId });
-    const card = await cardPaymentView(ctx, organization, row, true);
-    if (!card.available || card.amountCents === undefined) domainError("CONFLICT", "Card payment is not available for this invoice. Pay by CliQ or bank transfer.", { correlationId: actor.correlationId, details: { reason: card.reason ?? "unavailable" } });
-    const productId = polarProductFor(polarConfig(process.env), intervalOf(organization.billingInterval));
+    if (args.setup ? unpaid : !row || row.publicId !== args.invoiceId) domainError("CONFLICT", "This invoice cannot be paid by card. Refresh the payment page.", { correlationId: actor.correlationId });
+    const card = await cardPaymentView(ctx, organization, args.setup ? undefined : row, true);
+    const mode = card.mode as CardCheckoutMode | undefined;
+    if (!card.available || !mode || card.amountCents === undefined || (args.setup ? mode !== "setup" : mode === "setup")) {
+      domainError("CONFLICT", "Card payment is not available for this invoice. Pay by CliQ or bank transfer.", { correlationId: actor.correlationId, details: { reason: card.reason ?? "unavailable" } });
+    }
+    const config = polarConfig(process.env);
+    const interval = intervalOf(organization.billingInterval);
+    const productId = mode === "one_time" ? config.productIds.oneTime : polarProductFor(config, interval);
     if (!productId) domainError("CONFLICT", "Card payment is not available for this invoice. Pay by CliQ or bank transfer.", { correlationId: actor.correlationId });
+    let cycleKey = text(record(row?.data).cycleKey, 500);
+    if (mode === "setup") {
+      const boundary = renewalBoundary(organization);
+      if (boundary === undefined) domainError("CONFLICT", "There is no renewal date to pay by card yet.", { correlationId: actor.correlationId });
+      cycleKey = renewalCycleKey(organization, interval, boundary);
+    }
     return {
       organizationId: organization._id,
       organizationPublicId: publicOrganizationId(organization),
-      invoiceId: row.publicId,
-      cycleKey: text(record(row.data).cycleKey, 500),
+      mode,
+      ...(mode === "setup" ? {} : { invoiceId: row!.publicId }),
+      cycleKey,
       productId,
-      amountCents: card.amountCents,
+      charge: { baseCents: Number(card.baseCents ?? card.amountCents), feeCents: Number(card.feeCents ?? 0), totalCents: card.amountCents, listPriced: card.listPriced === true },
+      trialDays: typeof card.trialDays === "number" ? card.trialDays : 0,
       ...(actor.user.email ? { customerEmail: actor.user.email } : {}),
       customerName: organization.name,
       locale: organization.defaultLanguage === "ar" ? "ar" : "en",
@@ -131,24 +192,43 @@ export const checkoutContext = internalQuery({
 });
 
 export const recordCheckoutStarted = internalMutation({
-  args: { invoiceId: v.string(), checkoutId: v.string(), amountCents: v.number(), organizationId: v.optional(v.string()), correlationId: v.optional(v.string()) },
+  args: {
+    invoiceId: v.optional(v.string()),
+    checkoutId: v.string(),
+    mode: v.string(),
+    baseCents: v.number(),
+    feeCents: v.number(),
+    amountCents: v.number(),
+    trialDays: v.number(),
+    organizationId: v.optional(v.string()),
+    correlationId: v.optional(v.string()),
+  },
   handler: async (ctx, args): Promise<void> => {
     const actor = await requireBillingActor(ctx, { organizationId: args.organizationId, correlationId: args.correlationId });
-    const row = await ctx.db.query("domainRecords").withIndex("by_entity_type_public_id", (q) => q.eq("entityType", "platformInvoice").eq("publicId", args.invoiceId)).unique();
-    if (!row || row.organizationId !== actor.organization._id) domainError("NOT_FOUND", "Invoice not found.", { correlationId: actor.correlationId });
     const now = Date.now();
-    const cardCheckout = { provider: "polar", checkoutId: args.checkoutId, currency: CARD_CHARGE_CURRENCY_CODE, amountMinor: args.amountCents, startedAt: new Date(now).toISOString(), startedBy: publicUserId(actor.user) };
-    await ctx.db.patch(row._id, { data: { ...record(row.data), cardCheckout, updatedAt: new Date(now).toISOString() }, updatedAt: now });
+    const cardCheckout = {
+      provider: "polar", checkoutId: args.checkoutId, mode: args.mode, currency: CARD_CHARGE_CURRENCY_CODE,
+      baseMinor: args.baseCents, feeMinor: args.feeCents, amountMinor: args.amountCents,
+      ...(args.trialDays > 0 ? { firstChargeAt: iso(now + args.trialDays * 86_400_000) } : {}),
+      startedAt: iso(now), startedBy: publicUserId(actor.user),
+    };
+    let entity = { type: "platform_gym", id: publicOrganizationId(actor.organization), label: actor.organization.name };
+    if (args.invoiceId) {
+      const row = await ctx.db.query("domainRecords").withIndex("by_entity_type_public_id", (q) => q.eq("entityType", "platformInvoice").eq("publicId", args.invoiceId!)).unique();
+      if (!row || row.organizationId !== actor.organization._id) domainError("NOT_FOUND", "Invoice not found.", { correlationId: actor.correlationId });
+      await ctx.db.patch(row._id, { data: { ...record(row.data), cardCheckout, updatedAt: iso(now) }, updatedAt: now });
+      entity = { type: "platform_invoice", id: row.publicId, label: row.publicId };
+    }
     await ctx.db.insert("platformAuditEvents", {
       publicId: crypto.randomUUID(),
       actorUserId: actor.user._id,
       actorPublicId: publicUserId(actor.user),
       actorName: actor.user.fullName,
       action: "invoice.card_checkout_started",
-      entityType: "platform_invoice",
-      entityPublicId: row.publicId,
-      entityLabel: row.publicId,
-      summary: `${actor.organization.name} opened card payment for ${row.publicId}`,
+      entityType: entity.type,
+      entityPublicId: entity.id,
+      entityLabel: entity.label,
+      summary: args.invoiceId ? `${actor.organization.name} opened card payment for ${args.invoiceId}` : `${actor.organization.name} opened card auto-pay for its next renewal`,
       after: cardCheckout,
       correlationId: actor.correlationId,
       occurredAt: now,
@@ -156,7 +236,11 @@ export const recordCheckoutStarted = internalMutation({
   },
 });
 
-/** Opens a Polar checkout for the gym's renewal invoice and returns where to send the owner. */
+/**
+ * Opens a Polar checkout and returns where to send the owner. With
+ * `input.setup`, saves the card for the next renewal date instead of paying
+ * an invoice.
+ */
 export const startCardCheckout = action({
   args: actionArgs,
   returns: v.object({ checkoutUrl: v.string() }),
@@ -164,15 +248,19 @@ export const startCardCheckout = action({
     const config = polarConfig(process.env);
     if (!config.checkoutReady || !config.accessToken) throw new ConvexError({ code: "CONFIGURATION_ERROR", message: "Card payments are not set up yet. Pay by CliQ or bank transfer." } as never);
     const request = billingRequest(args);
-    const invoiceId = text(record(args.input).invoiceId, 80);
-    const context: CheckoutContext = await ctx.runQuery(internal.polar.checkoutContext, { invoiceId, ...request });
+    const input = record(args.input);
+    const setup = input.setup === true;
+    const invoiceId = text(input.invoiceId, 80);
+    const context: CheckoutContext = await ctx.runQuery(internal.polar.checkoutContext, { ...(setup ? { setup: true } : { invoiceId }), ...request });
     const urls = billingReturnUrls(process.env.RIVET_SITE_URL ?? "https://www.rivetjo.com");
     const checkout = await polarPost(config.baseUrl, config.accessToken, "/checkouts/", checkoutRequestBody({
+      mode: context.mode,
       productId: context.productId,
-      amountCents: context.amountCents,
+      charge: context.charge,
       organizationPublicId: context.organizationPublicId,
-      invoiceId: context.invoiceId,
+      ...(context.invoiceId ? { invoiceId: context.invoiceId } : {}),
       cycleKey: context.cycleKey,
+      trialDays: context.trialDays,
       customerEmail: context.customerEmail,
       customerName: context.customerName,
       successUrl: urls.successUrl,
@@ -182,7 +270,11 @@ export const startCardCheckout = action({
     const checkoutUrl = text(checkout.url, 2_000);
     const checkoutId = text(checkout.id, 80);
     if (!checkoutUrl.startsWith("https://") || !checkoutId) externalError("Card payment could not be opened. Try again, or pay by CliQ or bank transfer.");
-    await ctx.runMutation(internal.polar.recordCheckoutStarted, { invoiceId: context.invoiceId, checkoutId, amountCents: context.amountCents, ...request });
+    await ctx.runMutation(internal.polar.recordCheckoutStarted, {
+      ...(context.invoiceId ? { invoiceId: context.invoiceId } : {}),
+      checkoutId, mode: context.mode, baseCents: context.charge.baseCents, feeCents: context.charge.feeCents, amountCents: context.charge.totalCents, trialDays: context.trialDays,
+      ...request,
+    });
     return { checkoutUrl };
   },
 });
@@ -200,7 +292,7 @@ export const portalContext = internalQuery({
   },
 });
 
-/** A short-lived Polar customer-portal link: change the card or stop auto-renew. */
+/** A short-lived Polar customer-portal link: change the card or stop auto-pay. */
 export const openCardPortal = action({
   args: actionArgs,
   returns: v.object({ portalUrl: v.string() }),
@@ -248,12 +340,15 @@ const subscriptionValidator = v.object({
   externalCustomerId: v.optional(v.string()),
   productId: v.optional(v.string()),
   metadataOrganizationId: v.optional(v.string()),
+  metadataInvoiceId: v.optional(v.string()),
+  metadataCycleKey: v.optional(v.string()),
   currency: v.string(),
   amount: v.optional(v.number()),
   modifiedAt: v.number(),
 });
 
 type Outcome = { outcome: "applied" | "ignored" | "rejected" | "duplicate"; detail?: string };
+type EventBase = { webhookId: string; eventType: string; receivedAt: number };
 
 async function recordEvent(ctx: MutationCtx, input: { webhookId: string; eventType: string; receivedAt: number; outcome: "applied" | "ignored" | "rejected"; detail?: string; providerObjectId?: string; organizationId?: Id<"organizations">; invoicePublicId?: string }): Promise<Outcome> {
   await ctx.db.insert("paymentProviderEvents", { provider: "polar", ...input });
@@ -278,9 +373,16 @@ async function organizationByPublicId(ctx: MutationCtx, publicId: string | undef
   return await ctx.db.query("organizations").withIndex("by_public_id", (q) => q.eq("publicId", publicId)).unique();
 }
 
-function configuredProducts(): string[] {
+async function recurringProducts(ctx: ReadCtx): Promise<Record<string, string>> {
+  const row = await ctx.db.query("platformSettings").withIndex("by_key", (q) => q.eq("key", RECURRING_PRODUCTS_KEY)).unique();
+  const data = record(row?.data);
+  return Object.fromEntries(Object.entries(data).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
+}
+
+/** Products a subscription may be on: the two configured ones and those RIVET created for changed prices. */
+async function subscriptionProducts(ctx: ReadCtx): Promise<string[]> {
   const config = polarConfig(process.env);
-  return [config.productIds.monthly, config.productIds.annual].filter((id): id is string => Boolean(id));
+  return [config.productIds.monthly, config.productIds.annual, ...Object.values(await recurringProducts(ctx))].filter((id): id is string => Boolean(id));
 }
 
 async function orderAlreadyApplied(ctx: MutationCtx, orderId: string): Promise<boolean> {
@@ -292,14 +394,63 @@ async function invoiceByPublicId(ctx: MutationCtx, publicId: string): Promise<Do
   return await ctx.db.query("domainRecords").withIndex("by_entity_type_public_id", (q) => q.eq("entityType", "platformInvoice").eq("publicId", publicId)).unique();
 }
 
-const SETTLEABLE = ["draft", "open", "past_due", "failed"];
+async function ownerRecipient(ctx: MutationCtx, organizationId: Id<"organizations">): Promise<{ reference: string; email?: string } | null> {
+  const memberships = await ctx.db.query("organizationMemberships").withIndex("by_organization", (q) => q.eq("organizationId", organizationId)).collect();
+  const owner = memberships.find((membership) => membership.active && membership.role === "owner");
+  const user = owner ? await ctx.db.get(owner.userId) : null;
+  if (!user || user.status === "deactivated") return null;
+  return { reference: user.publicId ?? String(user._id), email: user.email };
+}
 
-async function applyOrder(ctx: MutationCtx, base: { webhookId: string; eventType: string; receivedAt: number }, order: PolarOrderFacts): Promise<Outcome> {
+/** Asks the sync action to bring the Polar subscription in step. Cheap when nothing differs. */
+export async function scheduleCardSync(ctx: MutationCtx, organizationId: Id<"organizations">, revokeSubscriptionId?: string): Promise<void> {
+  if (!polarConfig(process.env).accessToken) return;
+  await ctx.scheduler.runAfter(0, internal.polar.syncCardSubscription, { organizationId, ...(revokeSubscriptionId ? { revokeSubscriptionId } : {}) });
+}
+
+/**
+ * The renewal invoice for the term starting at `boundary`, raised now if the
+ * hourly job has not (a card gym gets none until its card is charged or
+ * fails). Same row shape and cycle key as the job's.
+ */
+export async function ensureCardCycleInvoice(ctx: MutationCtx, input: { organization: Doc<"organizations">; boundary: number; dueAt: number; now: number; issuedBy: string; reason: string; correlationId: string }): Promise<Doc<"domainRecords"> | null> {
+  const { organization, boundary, now } = input;
+  const interval = intervalOf(organization.billingInterval);
+  const cycleKey = renewalCycleKey(organization, interval, boundary);
+  const existing = (await organizationInvoices(ctx, organization._id)).find((row) => record(row.data).cycleKey === cycleKey);
+  if (existing) return existing;
+  const planPrices = await loadPlanPrices(ctx);
+  const listing = await ctx.db.query("domainRecords").withIndex("by_organization_type", (q) => q.eq("organizationId", organization._id).eq("entityType", "marketplaceGym")).first();
+  const invoiceId = `INV-${crypto.randomUUID()}`;
+  const invoice = renewalInvoiceData({ organization, listingPublicId: listing?.publicId, boundary, now, dueAt: input.dueAt, planPrices, onboardingFeeMinor: 0, invoiceId });
+  const createdAt = Date.parse(String(invoice.createdAt));
+  const id = await ctx.db.insert("domainRecords", { organizationId: organization._id, entityType: "platformInvoice", publicId: invoiceId, createdAt, updatedAt: createdAt, data: { ...invoice, issuedBy: input.issuedBy } });
+  await ctx.db.insert("platformAuditEvents", {
+    publicId: crypto.randomUUID(),
+    ...SYSTEM_ACTOR,
+    action: "subscription.invoice.created",
+    entityType: "platform_invoice",
+    entityPublicId: invoiceId,
+    entityLabel: invoiceId,
+    summary: `Renewal invoice ${invoiceId} raised for ${organization.name} ${input.issuedBy === "card_auto_pay" ? "by its card renewal" : "after its card payment failed"}.`,
+    reason: input.reason,
+    before: { invoiceStatus: null, cycleKey },
+    after: { invoiceId, invoiceStatus: "open", amountMinor: invoice.amountMinor, dueAt: invoice.dueAt, cycleKey },
+    correlationId: input.correlationId,
+    occurredAt: now,
+  });
+  return await ctx.db.get(id);
+}
+
+const SETTLEABLE = ["draft", "open", "past_due", "failed"];
+const ORDER_REASONS = ["purchase", "subscription_create", "subscription_cycle"];
+
+async function applyOrder(ctx: MutationCtx, base: EventBase, order: PolarOrderFacts): Promise<Outcome> {
   const event = { ...base, providerObjectId: order.id };
   if (!order.paid || order.status !== "paid") return await recordEvent(ctx, { ...event, outcome: "ignored", detail: "order_not_paid" });
-  const isInitial = order.billingReason === "subscription_create";
-  const isRenewal = order.billingReason === "subscription_cycle";
-  if (!isInitial && !isRenewal) return await recordEvent(ctx, { ...event, outcome: "ignored", detail: "unsupported_billing_reason" });
+  if (!ORDER_REASONS.includes(order.billingReason)) return await recordEvent(ctx, { ...event, outcome: "ignored", detail: "unsupported_billing_reason" });
+  const purchase = order.billingReason === "purchase";
+  const create = order.billingReason === "subscription_create";
   const organization = await organizationByPublicId(ctx, order.externalCustomerId ?? order.metadataOrganizationId);
   const reject = async (detail: string, extra: { organizationId?: Id<"organizations">; invoicePublicId?: string } = {}) => {
     await alertOperators(ctx, { webhookId: base.webhookId, detail, providerObjectId: order.id, organization });
@@ -308,13 +459,20 @@ async function applyOrder(ctx: MutationCtx, base: { webhookId: string; eventType
   if (!organization) return await reject("unknown_organization");
   const organizationId = organization._id;
   if (order.metadataOrganizationId && order.externalCustomerId && order.metadataOrganizationId !== order.externalCustomerId) return await reject("organization_mismatch", { organizationId });
-  if (!order.productId || !configuredProducts().includes(order.productId)) return await reject("unknown_product", { organizationId });
+  const config = polarConfig(process.env);
+  const productOk = purchase ? Boolean(order.productId) && order.productId === config.productIds.oneTime : Boolean(order.productId) && (await subscriptionProducts(ctx)).includes(order.productId!);
+  if (!productOk) return await reject("unknown_product", { organizationId });
   if (await orderAlreadyApplied(ctx, order.id)) return await recordEvent(ctx, { ...event, outcome: "ignored", detail: "order_already_applied", organizationId });
-  if (organization.archivedAt !== undefined || !["trial", "active", "past_due", "suspended"].includes(organization.status)) return await reject("gym_status", { organizationId });
+  // A trial's zero order: the card is saved, nothing is paid yet. The
+  // subscription event records the schedule.
+  if (create && order.subtotalAmount === 0 && order.netAmount === 0 && order.totalAmount === 0) {
+    return await recordEvent(ctx, { ...event, outcome: "ignored", detail: "trial_started", organizationId });
+  }
+  if (organization.archivedAt !== undefined || !["trial", "active", "past_due", "suspended", "pending_payment"].includes(organization.status)) return await reject("gym_status", { organizationId });
 
   let row: Doc<"domainRecords"> | null = null;
   const now = Date.now();
-  if (isInitial) {
+  if (purchase || create) {
     row = order.metadataInvoiceId ? await invoiceByPublicId(ctx, order.metadataInvoiceId) : null;
     if (!row || row.organizationId !== organizationId) return await reject("unknown_invoice", { organizationId });
     if (text(record(row.data).cycleKey, 500) !== order.metadataCycleKey) return await reject("cycle_mismatch", { organizationId, invoicePublicId: row.publicId });
@@ -322,38 +480,18 @@ async function applyOrder(ctx: MutationCtx, base: { webhookId: string; eventType
     if (!order.subscriptionId || order.subscriptionId !== organization.polarSubscriptionId) return await reject("subscription_mismatch", { organizationId });
     // The renewal pays the gym's next unpaid term, under the same cycle key
     // the hourly job uses, so the two can never raise the cycle twice.
-    const boundary = organization.status === "trial" ? organization.trialEndsAt : organization.currentPeriodEndsAt ?? organization.trialEndsAt;
+    const boundary = renewalBoundary(organization);
     if (boundary === undefined) return await reject("no_term", { organizationId });
-    const interval = intervalOf(organization.billingInterval);
-    const cycleKey = renewalCycleKey(organization, interval, boundary);
-    const rows = await ctx.db.query("domainRecords").withIndex("by_organization_type", (q) => q.eq("organizationId", organizationId).eq("entityType", "platformInvoice")).collect();
-    row = rows.find((candidate) => record(candidate.data).cycleKey === cycleKey) ?? null;
+    const cycleKey = renewalCycleKey(organization, intervalOf(organization.billingInterval), boundary);
+    row = (await organizationInvoices(ctx, organizationId)).find((candidate) => record(candidate.data).cycleKey === cycleKey) ?? null;
     if (!row) {
-      const planPrices = await loadPlanPrices(ctx);
-      const listing = await ctx.db.query("domainRecords").withIndex("by_organization_type", (q) => q.eq("organizationId", organizationId).eq("entityType", "marketplaceGym")).first();
-      const invoiceId = `INV-${crypto.randomUUID()}`;
-      const invoice = renewalInvoiceData({ organization, listingPublicId: listing?.publicId, boundary, now, dueAt: now, planPrices, onboardingFeeMinor: 0, invoiceId });
       // Check before writing: a charge for a price RIVET no longer bills
       // raises nothing and is left for an operator.
-      if (!orderAmountMatches(order, filsToUsdCents(invoice.amountMinor))) return await reject("amount_mismatch", { organizationId });
-      const createdAt = Date.parse(String(invoice.createdAt));
-      const id = await ctx.db.insert("domainRecords", { organizationId, entityType: "platformInvoice", publicId: invoiceId, createdAt, updatedAt: createdAt, data: { ...invoice, issuedBy: "card_auto_pay" } });
-      row = await ctx.db.get(id);
+      const planPrices = await loadPlanPrices(ctx);
+      const expected = recurringCardCharge(organization, planPrices);
+      if (!expected || !orderAmountMatches(order, expected.totalCents)) return await reject("amount_mismatch", { organizationId });
+      row = await ensureCardCycleInvoice(ctx, { organization, boundary, dueAt: now, now, issuedBy: "card_auto_pay", reason: `Polar renewal order ${order.id}.`, correlationId: `polar:${base.webhookId}` });
       if (!row) return await reject("invoice_write_failed", { organizationId });
-      await ctx.db.insert("platformAuditEvents", {
-        publicId: crypto.randomUUID(),
-        ...SYSTEM_ACTOR,
-        action: "subscription.invoice.created",
-        entityType: "platform_invoice",
-        entityPublicId: invoiceId,
-        entityLabel: invoiceId,
-        summary: `Renewal invoice ${invoiceId} raised for ${organization.name} by its card renewal.`,
-        reason: `Polar renewal order ${order.id}.`,
-        before: { invoiceStatus: null, cycleKey },
-        after: { invoiceId, invoiceStatus: "open", amountMinor: invoice.amountMinor, cycleKey },
-        correlationId: `polar:${base.webhookId}`,
-        occurredAt: now,
-      });
     }
   }
 
@@ -362,26 +500,39 @@ async function applyOrder(ctx: MutationCtx, base: { webhookId: string; eventType
   if (status === "paid") return await reject("invoice_already_paid", { organizationId, invoicePublicId: row.publicId });
   if (!SETTLEABLE.includes(status)) return await reject(`invoice_${status || "unknown"}`, { organizationId, invoicePublicId: row.publicId });
   if (invoice.currency !== undefined && invoice.currency !== "JOD") return await reject("invoice_currency", { organizationId, invoicePublicId: row.publicId });
-  const amountMinor = invoice.amountMinor;
-  if (typeof amountMinor !== "number" || !Number.isSafeInteger(amountMinor) || !orderAmountMatches(order, filsToUsdCents(amountMinor))) return await reject("amount_mismatch", { organizationId, invoicePublicId: row.publicId });
+  const expected = invoiceCardCharge(invoice, organization);
+  if (!expected || !orderAmountMatches(order, expected.totalCents)) {
+    // Money moved without matching RIVET's bill. Keep the gym out of the
+    // lockout while a person looks at it.
+    if (!purchase && !create) await ctx.db.patch(row._id, { data: { ...invoice, cardReview: { orderId: order.id, amountMinor: order.netAmount, currency: order.currency.toUpperCase(), reason: "amount_mismatch", at: iso(now) } }, updatedAt: now });
+    return await reject("amount_mismatch", { organizationId, invoicePublicId: row.publicId });
+  }
 
   const claimWaiting = submittedPayment(invoice);
   await settlePlatformInvoicePayment(ctx, {
     record: row,
-    payer: { kind: "card", provider: "polar", orderId: order.id, correlationId: `polar:${base.webhookId}`, chargedCurrency: CARD_CHARGE_CURRENCY_CODE, chargedAmountMinor: order.totalAmount, taxAmountMinor: order.taxAmount },
+    payer: {
+      kind: "card", provider: "polar", orderId: order.id, correlationId: `polar:${base.webhookId}`,
+      chargedCurrency: CARD_CHARGE_CURRENCY_CODE, chargedAmountMinor: order.totalAmount, taxAmountMinor: order.taxAmount,
+      baseAmountMinor: expected.baseCents, feeAmountMinor: expected.feeCents,
+      ...(order.subscriptionId && !purchase ? { subscriptionId: order.subscriptionId } : {}),
+    },
     reference: order.id,
-    reason: isInitial ? "Card payment received through Polar." : "Card renewal received through Polar.",
+    reason: purchase ? "One-time card payment received through Polar." : create ? "Card payment received through Polar." : "Card renewal received through Polar.",
     paidTimestamp: order.createdAt,
-    now: new Date(now).toISOString(),
+    now: iso(now),
   });
-  // Auto-pay starts with its first paid order; subscription events refine it.
   const latest = await ctx.db.get(organizationId);
   if (latest) {
+    const ownSubscription = !purchase && order.subscriptionId !== undefined;
+    const startsAutoPay = create && (latest.cardAutoPay === undefined || latest.cardAutoPay === "ended" || latest.polarSubscriptionId !== order.subscriptionId);
+    const recovers = !purchase && !create && (latest.cardAutoPay === "failed" || latest.cardAutoPay === "scheduled");
     await ctx.db.patch(organizationId, {
       polarCustomerId: order.customerId,
-      ...(order.subscriptionId ? { polarSubscriptionId: order.subscriptionId } : {}),
-      ...(isInitial && (latest.cardAutoPay === undefined || latest.cardAutoPay === "ended" || latest.polarSubscriptionId !== order.subscriptionId) ? { cardAutoPay: "active" as const } : {}),
-      ...(isRenewal && latest.cardAutoPay === "failed" ? { cardAutoPay: "active" as const } : {}),
+      ...(ownSubscription ? { polarSubscriptionId: order.subscriptionId } : {}),
+      ...(startsAutoPay || recovers ? { cardAutoPay: "active" as const, cardAutoPayEndedReason: undefined } : {}),
+      ...(startsAutoPay ? { cardAutoPayAmountCents: expected.totalCents } : {}),
+      ...(ownSubscription ? { cardAutoPayFailedBoundary: undefined } : {}),
       cardAutoPayUpdatedAt: now,
       updatedAt: now,
     });
@@ -389,42 +540,81 @@ async function applyOrder(ctx: MutationCtx, base: { webhookId: string; eventType
   if (claimWaiting) {
     await alertOperators(ctx, { webhookId: base.webhookId, detail: "card_paid_with_transfer_claim_waiting", providerObjectId: order.id, organization });
   }
+  await scheduleCardSync(ctx, organizationId);
   return await recordEvent(ctx, { ...event, outcome: "applied", organizationId, invoicePublicId: row.publicId });
 }
 
-async function applySubscription(ctx: MutationCtx, base: { webhookId: string; eventType: string; receivedAt: number }, subscription: PolarSubscriptionFacts): Promise<Outcome> {
+/** The renewal invoice a scheduled subscription will pay, as the checkout named it. */
+async function scheduledInvoice(ctx: MutationCtx, organizationId: Id<"organizations">, subscription: PolarSubscriptionFacts): Promise<Doc<"domainRecords"> | null> {
+  if (!subscription.metadataInvoiceId) return null;
+  const row = await invoiceByPublicId(ctx, subscription.metadataInvoiceId);
+  if (!row || row.organizationId !== organizationId) return null;
+  const invoice = record(row.data);
+  if (!SETTLEABLE.includes(text(invoice.status)) || text(invoice.cycleKey, 500) !== subscription.metadataCycleKey) return null;
+  return row;
+}
+
+async function applySubscription(ctx: MutationCtx, base: EventBase, subscription: PolarSubscriptionFacts): Promise<Outcome> {
   const event = { ...base, providerObjectId: subscription.id };
   const organization = await organizationByPublicId(ctx, subscription.externalCustomerId ?? subscription.metadataOrganizationId);
   if (!organization) return await recordEvent(ctx, { ...event, outcome: "ignored", detail: "unknown_organization" });
   const organizationId = organization._id;
-  if (!subscription.productId || !configuredProducts().includes(subscription.productId)) return await recordEvent(ctx, { ...event, outcome: "ignored", detail: "unknown_product", organizationId });
+  if (!subscription.productId || !(await subscriptionProducts(ctx)).includes(subscription.productId)) return await recordEvent(ctx, { ...event, outcome: "ignored", detail: "unknown_product", organizationId });
   const state = cardAutoPayFromSubscription(subscription, base.eventType);
   if (state === undefined) return await recordEvent(ctx, { ...event, outcome: "ignored", detail: `status_${subscription.status}`, organizationId });
   const current = organization.polarSubscriptionId;
   if (current && current !== subscription.id) {
-    // Another subscription than the one on record: only a new, live one
-    // replaces a subscription that has ended.
-    const replaces = (organization.cardAutoPay === undefined || organization.cardAutoPay === "ended") && state !== "ended";
+    if (isLiveCardState(organization.cardAutoPay) && isLiveCardState(state)) {
+      // Two checkouts finished for one gym. Keep the first; revoke this one
+      // so it never charges, and tell RIVET staff (it may already have).
+      await alertOperators(ctx, { webhookId: base.webhookId, detail: "duplicate_subscription", providerObjectId: subscription.id, organization });
+      await scheduleCardSync(ctx, organizationId, subscription.id);
+      return await recordEvent(ctx, { ...event, outcome: "ignored", detail: "duplicate_subscription", organizationId });
+    }
+    // Only a new, live subscription replaces one that has ended.
+    const replaces = !isLiveCardState(organization.cardAutoPay) && state !== "ended";
     if (!replaces) return await recordEvent(ctx, { ...event, outcome: "ignored", detail: "other_subscription", organizationId });
   } else if (current === subscription.id && subscription.modifiedAt < (organization.cardAutoPayProviderUpdatedAt ?? 0)) {
     return await recordEvent(ctx, { ...event, outcome: "ignored", detail: "stale_event", organizationId });
   }
+  // RIVET already ended this subscription (lockout or paid elsewhere): Polar's
+  // later events for it change nothing but the record of its end.
+  if (current === subscription.id && organization.cardAutoPayEndedReason && state !== "ended") {
+    return await recordEvent(ctx, { ...event, outcome: "ignored", detail: "ended_by_rivet", organizationId });
+  }
   const now = Date.now();
+  const previous = current === subscription.id ? organization.cardAutoPay : undefined;
+  const boundary = renewalBoundary(organization);
   const before = { cardAutoPay: organization.cardAutoPay ?? null, polarSubscriptionId: current ?? null, cardAutoPayPeriodEndsAt: organization.cardAutoPayPeriodEndsAt ?? null };
+  const failedNow = state === "failed" && previous !== "failed";
+  const failedBoundary = failedNow && boundary !== undefined ? boundary : organization.cardAutoPayFailedBoundary;
+  // RIVET's own reason (a lockout) stands; otherwise Polar ended it after a
+  // failed charge, or the owner stopped it.
+  const endedReason = current === subscription.id && organization.cardAutoPayEndedReason
+    ? organization.cardAutoPayEndedReason
+    : state === "ended" ? (previous === "failed" || (failedBoundary !== undefined && failedBoundary === boundary) ? "payment_failed" : "cancelled") : undefined;
+  const pendingAmount = organization.cardAutoPayPendingAmountCents;
   await ctx.db.patch(organizationId, {
     polarCustomerId: subscription.customerId,
     polarSubscriptionId: subscription.id,
     cardAutoPay: state,
     ...(subscription.currentPeriodEnd !== undefined ? { cardAutoPayPeriodEndsAt: subscription.currentPeriodEnd } : {}),
+    ...(subscription.amount !== undefined ? { cardAutoPayAmountCents: subscription.amount } : {}),
+    // Polar moved to the price RIVET asked for.
+    ...(pendingAmount !== undefined && subscription.amount === pendingAmount ? { cardAutoPayPendingAmountCents: undefined } : {}),
+    ...(failedNow && boundary !== undefined ? { cardAutoPayFailedBoundary: boundary } : {}),
+    cardAutoPayEndedReason: endedReason,
     cardAutoPayProviderUpdatedAt: subscription.modifiedAt,
     cardAutoPayUpdatedAt: now,
     updatedAt: now,
   });
+  const listing = await ctx.db.query("domainRecords").withIndex("by_organization_type", (q) => q.eq("organizationId", organizationId).eq("entityType", "marketplaceGym")).first();
+  const correlationId = `polar:${base.webhookId}`;
+  const audit = async (entry: { action: string; entityType: string; entityPublicId: string; entityLabel: string; summary: string; reason: string; before: unknown; after: unknown }) => {
+    await ctx.db.insert("platformAuditEvents", { publicId: crypto.randomUUID(), ...SYSTEM_ACTOR, ...entry, correlationId, occurredAt: now });
+  };
   if (before.cardAutoPay !== state || before.polarSubscriptionId !== subscription.id) {
-    const listing = await ctx.db.query("domainRecords").withIndex("by_organization_type", (q) => q.eq("organizationId", organizationId).eq("entityType", "marketplaceGym")).first();
-    await ctx.db.insert("platformAuditEvents", {
-      publicId: crypto.randomUUID(),
-      ...SYSTEM_ACTOR,
+    await audit({
       action: `subscription.card_auto_pay.${state}`,
       entityType: "platform_gym",
       entityPublicId: listing?.publicId ?? publicOrganizationId(organization),
@@ -432,10 +622,76 @@ async function applySubscription(ctx: MutationCtx, base: { webhookId: string; ev
       summary: `Card auto-pay for ${organization.name} is now ${state}.`,
       reason: `Polar ${base.eventType} for subscription ${subscription.id}.`,
       before,
-      after: { cardAutoPay: state, polarSubscriptionId: subscription.id, cardAutoPayPeriodEndsAt: subscription.currentPeriodEnd ?? null },
-      correlationId: `polar:${base.webhookId}`,
-      occurredAt: now,
+      after: { cardAutoPay: state, polarSubscriptionId: subscription.id, cardAutoPayPeriodEndsAt: subscription.currentPeriodEnd ?? null, ...(endedReason ? { endedReason } : {}) },
     });
+  }
+
+  // The card is saved and will be charged on the renewal date: the invoice
+  // stays open, but is no longer reminded or marked past due.
+  if (state === "scheduled" && previous !== "scheduled") {
+    const row = await scheduledInvoice(ctx, organizationId, subscription);
+    if (row && !record(row.data).cardSchedule) {
+      const invoice = record(row.data);
+      const charge = invoiceCardCharge(invoice, organization);
+      const chargeAt = subscription.currentPeriodEnd ?? Date.parse(text(invoice.periodStart));
+      const cardSchedule = {
+        provider: "polar", subscriptionId: subscription.id, chargeAt: iso(chargeAt), currency: CARD_CHARGE_CURRENCY_CODE,
+        ...(charge ? { baseMinor: charge.baseCents, feeMinor: charge.feeCents, amountMinor: charge.totalCents } : {}),
+        manualDueAt: text(invoice.dueAt), scheduledAt: iso(now),
+      };
+      await ctx.db.patch(row._id, { data: { ...invoice, cardSchedule, updatedAt: iso(now) }, updatedAt: now });
+      await audit({ action: "invoice.card_scheduled", entityType: "platform_invoice", entityPublicId: row.publicId, entityLabel: row.publicId, summary: `${organization.name}'s card will pay ${row.publicId} on its renewal date.`, reason: `Polar ${base.eventType} for subscription ${subscription.id}.`, before: { status: invoice.status, dueAt: invoice.dueAt }, after: { status: invoice.status, cardSchedule } });
+    }
+  }
+
+  // Stopped before its first charge (or the owner stopped renewals): the
+  // invoices it was going to pay go back to the manual rules, with the
+  // transitional due date when fewer than 24 days are left.
+  if ((state === "ending" || state === "ended") && state !== previous && endedReason !== "payment_failed") {
+    for (const row of await organizationInvoices(ctx, organizationId)) {
+      const invoice = record(row.data);
+      const schedule = record(invoice.cardSchedule);
+      if (schedule.subscriptionId !== subscription.id || !SETTLEABLE.includes(text(invoice.status))) continue;
+      const periodStart = Date.parse(text(invoice.periodStart));
+      if (state === "ending" && subscription.status !== "trialing") continue;
+      const previousDue = Date.parse(text(schedule.manualDueAt));
+      const dueAt = cardEndedManualDueAt({ boundary: Number.isFinite(periodStart) ? periodStart : now, ...(Number.isFinite(previousDue) ? { previousDueAt: previousDue } : {}), now });
+      const { cardSchedule: _cardSchedule, ...rest } = invoice;
+      void _cardSchedule;
+      const updated = { ...rest, status: "open", dueAt: iso(dueAt), cardScheduleEnded: { subscriptionId: subscription.id, endedAt: iso(now), reason: endedReason ?? "cancelled" }, updatedAt: iso(now) };
+      await ctx.db.patch(row._id, { data: updated, updatedAt: now });
+      await audit({ action: "invoice.card_schedule_ended", entityType: "platform_invoice", entityPublicId: row.publicId, entityLabel: row.publicId, summary: `${row.publicId} goes back to CliQ or bank transfer: card auto-pay was stopped before the renewal date.`, reason: `Polar ${base.eventType} for subscription ${subscription.id}.`, before: { status: invoice.status, dueAt: invoice.dueAt }, after: { status: "open", dueAt: updated.dueAt } });
+    }
+  }
+
+  // The renewal charge failed: the gym keeps working, gets an invoice it can
+  // pay any way, a warning, and the day its access stops.
+  if (failedNow && boundary !== undefined) {
+    const lockoutAt = cardLockoutAt({ boundary, providerPeriodEndsAt: organization.cardAutoPayPeriodEndsAt });
+    let row = await ensureCardCycleInvoice(ctx, { organization: { ...organization, polarSubscriptionId: subscription.id }, boundary, dueAt: lockoutAt, now, issuedBy: "card_payment_failed", reason: `Polar ${base.eventType} for subscription ${subscription.id}.`, correlationId });
+    // The invoice the card was scheduled to pay: no longer waiting for the
+    // card, and due on the day access stops.
+    if (row && SETTLEABLE.includes(text(record(row.data).status)) && text(record(row.data).dueAt) !== iso(lockoutAt)) {
+      const { cardSchedule: _cardSchedule, ...rest } = record(row.data);
+      void _cardSchedule;
+      await ctx.db.patch(row._id, { data: { ...rest, dueAt: iso(lockoutAt), cardFailed: { subscriptionId: subscription.id, failedAt: iso(now), lockoutAt: iso(lockoutAt) }, updatedAt: iso(now) }, updatedAt: now });
+      row = await ctx.db.get(row._id);
+    }
+    const recipient = await ownerRecipient(ctx, organizationId);
+    if (row && recipient) {
+      const invoice = record(row.data);
+      await enqueueOperationalEmail(ctx, {
+        organizationId,
+        kind: "platform_card_payment_failed",
+        templateVersion: "platform-card-payment-failed-v1",
+        recipientReference: recipient.reference,
+        recipientEmail: recipient.email,
+        relatedEntityType: "platform_invoice",
+        relatedEntityPublicId: row.publicId,
+        facts: { type: "invoice", invoiceNumber: row.publicId, amountMinor: Number(invoice.amountMinor ?? 0), currency: text(invoice.currency) || "JOD", periodStart: text(invoice.periodStart) || undefined, periodEnd: text(invoice.periodEnd) || undefined, dueAt: iso(lockoutAt) },
+        dedupeKey: `platform-card-payment-failed:${text(invoice.cycleKey, 500)}`,
+      });
+    }
   }
   return await recordEvent(ctx, { ...event, outcome: "applied", organizationId });
 }
@@ -462,5 +718,180 @@ export const applyWebhookEvent = internalMutation({
     if (args.eventType === "order.paid" && args.order) return await applyOrder(ctx, base, args.order);
     if (args.eventType.startsWith("subscription.") && args.subscription) return await applySubscription(ctx, base, args.subscription);
     return await recordEvent(ctx, { ...base, outcome: "ignored", detail: "unhandled_event" });
+  },
+});
+
+// ---------------------------------------------------------------- Keeping the Polar subscription in step
+
+type SyncContext = { subscriptionId?: string; state?: string; plan: CardSyncPlan; interval: "monthly" | "annual"; products: Record<string, string> };
+
+/** What the gym's Polar subscription should change, read in one consistent snapshot. */
+export async function cardSyncPlanFor(ctx: ReadCtx, organization: Doc<"organizations">, now: number): Promise<CardSyncPlan> {
+  const boundary = renewalBoundary(organization);
+  const expected = recurringCardCharge(organization, await loadPlanPrices(ctx));
+  let failedCyclePaidElsewhere = false;
+  if (organization.cardAutoPay === "failed" && organization.cardAutoPayFailedBoundary !== undefined) {
+    const cycleKey = renewalCycleKey(organization, intervalOf(organization.billingInterval), organization.cardAutoPayFailedBoundary);
+    const row = (await organizationInvoices(ctx, organization._id)).find((candidate) => record(candidate.data).cycleKey === cycleKey);
+    failedCyclePaidElsewhere = record(row?.data).status === "paid" || (boundary !== undefined && boundary > organization.cardAutoPayFailedBoundary);
+  }
+  return cardSubscriptionSyncPlan({
+    state: organization.cardAutoPay,
+    subscriptionId: organization.polarSubscriptionId,
+    organizationStatus: organization.status,
+    ...(boundary !== undefined ? { boundary } : {}),
+    ...(organization.cardAutoPayPeriodEndsAt !== undefined ? { providerPeriodEndsAt: organization.cardAutoPayPeriodEndsAt } : {}),
+    ...(organization.cardAutoPayAmountCents !== undefined ? { providerAmountCents: organization.cardAutoPayAmountCents } : {}),
+    ...(organization.cardAutoPayPendingAmountCents !== undefined ? { pendingAmountCents: organization.cardAutoPayPendingAmountCents } : {}),
+    ...(expected ? { expectedRecurringCents: expected.totalCents } : {}),
+    failedCyclePaidElsewhere,
+    endedByRivet: organization.cardAutoPayEndedReason === "payment_failed" && organization.cardAutoPay !== "ended",
+    now,
+  });
+}
+
+export function syncPlanIsEmpty(plan: CardSyncPlan): boolean {
+  return !plan.revoke && !plan.product && !plan.period;
+}
+
+export const syncContext = internalQuery({
+  args: { organizationId: v.id("organizations") },
+  handler: async (ctx, args): Promise<SyncContext> => {
+    const organization = await ctx.db.get(args.organizationId);
+    if (!organization) return { plan: {}, interval: "monthly", products: {} };
+    return {
+      ...(organization.polarSubscriptionId ? { subscriptionId: organization.polarSubscriptionId } : {}),
+      ...(organization.cardAutoPay ? { state: organization.cardAutoPay } : {}),
+      plan: await cardSyncPlanFor(ctx, organization, Date.now()),
+      interval: intervalOf(organization.billingInterval),
+      products: await recurringProducts(ctx),
+    };
+  },
+});
+
+export const recordSync = internalMutation({
+  args: {
+    organizationId: v.id("organizations"),
+    subscriptionId: v.string(),
+    revoked: v.optional(v.string()),
+    duplicate: v.optional(v.boolean()),
+    pendingAmountCents: v.optional(v.number()),
+    periodEndsAt: v.optional(v.number()),
+    createdProduct: v.optional(v.object({ key: v.string(), productId: v.string() })),
+    failure: v.optional(v.string()),
+  },
+  handler: async (ctx, args): Promise<void> => {
+    const organization = await ctx.db.get(args.organizationId);
+    if (!organization) return;
+    const now = Date.now();
+    if (args.createdProduct) {
+      const row = await ctx.db.query("platformSettings").withIndex("by_key", (q) => q.eq("key", RECURRING_PRODUCTS_KEY)).unique();
+      const data = { ...record(row?.data), [args.createdProduct.key]: args.createdProduct.productId };
+      if (row) await ctx.db.patch(row._id, { data, updatedAt: now });
+      else await ctx.db.insert("platformSettings", { key: RECURRING_PRODUCTS_KEY, data, updatedAt: now });
+    }
+    const ownSubscription = organization.polarSubscriptionId === args.subscriptionId;
+    if (ownSubscription && !args.duplicate) {
+      await ctx.db.patch(args.organizationId, {
+        ...(args.revoked ? { cardAutoPay: "ended" as const, cardAutoPayEndedReason: args.revoked } : {}),
+        ...(args.pendingAmountCents !== undefined ? { cardAutoPayPendingAmountCents: args.pendingAmountCents } : {}),
+        ...(args.periodEndsAt !== undefined ? { cardAutoPayPeriodEndsAt: args.periodEndsAt } : {}),
+        cardAutoPayUpdatedAt: now,
+        updatedAt: now,
+      });
+    }
+    const listing = await ctx.db.query("domainRecords").withIndex("by_organization_type", (q) => q.eq("organizationId", args.organizationId).eq("entityType", "marketplaceGym")).first();
+    const changed = { ...(args.revoked ? { revoked: args.revoked } : {}), ...(args.pendingAmountCents !== undefined ? { nextAmountCents: args.pendingAmountCents } : {}), ...(args.periodEndsAt !== undefined ? { nextChargeAt: iso(args.periodEndsAt) } : {}) };
+    if (args.failure) {
+      await notifyPlatformAdmins(ctx, {
+        kind: "platform_card_payment_attention",
+        title: "Card payment needs a look",
+        body: `${organization.name} · card auto-pay could not be updated in Polar (${args.failure}) · Polar ${args.subscriptionId}`,
+        href: "/platform/billing",
+        dedupeKey: `polar-sync:${args.subscriptionId}:${args.failure}:${new Date(now).toISOString().slice(0, 13)}`,
+      });
+    }
+    if (Object.keys(changed).length === 0 && !args.failure) return;
+    await ctx.db.insert("platformAuditEvents", {
+      publicId: crypto.randomUUID(),
+      ...SYSTEM_ACTOR,
+      action: args.failure ? "subscription.card_auto_pay.sync_failed" : args.revoked ? "subscription.card_auto_pay.revoked" : "subscription.card_auto_pay.updated",
+      entityType: "platform_gym",
+      entityPublicId: listing?.publicId ?? publicOrganizationId(organization),
+      entityLabel: organization.name,
+      summary: args.failure
+        ? `Polar card subscription ${args.subscriptionId} for ${organization.name} could not be updated.`
+        : args.revoked
+          ? `RIVET stopped Polar card subscription ${args.subscriptionId} for ${organization.name} (${args.revoked}).`
+          : `RIVET updated Polar card subscription ${args.subscriptionId} for ${organization.name} to match its RIVET subscription.`,
+      reason: args.failure ?? (args.duplicate ? "A second card subscription was started for this gym." : "Keep card charges on RIVET's price and renewal dates."),
+      before: { cardAutoPay: organization.cardAutoPay ?? null, cardAutoPayAmountCents: organization.cardAutoPayAmountCents ?? null, cardAutoPayPeriodEndsAt: organization.cardAutoPayPeriodEndsAt ?? null },
+      after: changed,
+      correlationId: `polar-sync:${args.subscriptionId}`,
+      occurredAt: now,
+    });
+  },
+});
+
+/**
+ * Brings the gym's Polar subscription in step with RIVET. Each step is one
+ * Polar request; a failure is recorded and RIVET staff are told, and the
+ * hourly job asks again.
+ */
+export const syncCardSubscription = internalAction({
+  args: { organizationId: v.id("organizations"), revokeSubscriptionId: v.optional(v.string()) },
+  handler: async (ctx, args): Promise<void> => {
+    const config = polarConfig(process.env);
+    if (!config.accessToken) return;
+    const token = config.accessToken;
+    if (args.revokeSubscriptionId) {
+      try {
+        await polarRequest(config.baseUrl, token, "DELETE", `/subscriptions/${encodeURIComponent(args.revokeSubscriptionId)}`);
+        await ctx.runMutation(internal.polar.recordSync, { organizationId: args.organizationId, subscriptionId: args.revokeSubscriptionId, revoked: "duplicate", duplicate: true });
+      } catch (error) {
+        await ctx.runMutation(internal.polar.recordSync, { organizationId: args.organizationId, subscriptionId: args.revokeSubscriptionId, duplicate: true, failure: `revoke_${error instanceof PolarRequestError ? error.status ?? "network" : "error"}` });
+      }
+      return;
+    }
+    const context: SyncContext = await ctx.runQuery(internal.polar.syncContext, { organizationId: args.organizationId });
+    const { plan, subscriptionId } = context;
+    if (!subscriptionId || syncPlanIsEmpty(plan)) return;
+    const path = `/subscriptions/${encodeURIComponent(subscriptionId)}`;
+    const fail = async (step: string, error: unknown) => {
+      await ctx.runMutation(internal.polar.recordSync, { organizationId: args.organizationId, subscriptionId, failure: `${step}_${error instanceof PolarRequestError ? error.status ?? "network" : "error"}` });
+    };
+    if (plan.revoke) {
+      try {
+        await polarRequest(config.baseUrl, token, "DELETE", path);
+        await ctx.runMutation(internal.polar.recordSync, { organizationId: args.organizationId, subscriptionId, revoked: plan.revoke });
+      } catch (error) {
+        await fail("revoke", error);
+      }
+      return;
+    }
+    if (plan.product) {
+      const key = recurringPriceKey({ interval: context.interval, totalCents: plan.product.totalCents });
+      try {
+        let productId = context.products[key];
+        if (!productId) {
+          const created = await polarRequest(config.baseUrl, token, "POST", "/products/", recurringProductRequestBody({ interval: context.interval, totalCents: plan.product.totalCents }));
+          productId = text(created.id, 80);
+          if (!productId) throw new PolarRequestError(undefined, "/products/");
+          await ctx.runMutation(internal.polar.recordSync, { organizationId: args.organizationId, subscriptionId, createdProduct: { key, productId } });
+        }
+        await polarRequest(config.baseUrl, token, "PATCH", path, { product_id: productId, proration_behavior: "next_period" });
+        await ctx.runMutation(internal.polar.recordSync, { organizationId: args.organizationId, subscriptionId, pendingAmountCents: plan.product.totalCents });
+      } catch (error) {
+        await fail("price", error);
+      }
+    }
+    if (plan.period) {
+      try {
+        await polarRequest(config.baseUrl, token, "PATCH", path, { [plan.period.field]: iso(plan.period.at) });
+        await ctx.runMutation(internal.polar.recordSync, { organizationId: args.organizationId, subscriptionId, periodEndsAt: plan.period.at });
+      } catch (error) {
+        await fail("date", error);
+      }
+    }
   },
 });

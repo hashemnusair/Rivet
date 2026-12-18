@@ -454,12 +454,16 @@ export interface PlatformBillingInvoice {
   supportCaseId?: string;
   /** Set when a verified card charge paid the invoice; manual payments leave it unset (see `paymentClaim.method`). */
   paymentMethod?: "card";
-  /** The card charge that paid the invoice. Charged in USD at the peg; `amountMinor` is cents and includes any tax Polar added. */
+  /** The card charge that paid the invoice. Charged in US dollars; `amountMinor` is cents and includes the 2% foreign currency fee and any tax Polar added. */
   cardPayment?: PlatformCardPayment;
   /** The last card checkout the owner opened for this invoice. Opening one is not paying. */
-  cardCheckout?: { provider: "polar"; checkoutId: string; currency: string; amountMinor: number; startedAt: string; startedBy?: string };
-  /** Raised by a card renewal rather than the renewal job. */
-  issuedBy?: "card_auto_pay";
+  cardCheckout?: { provider: "polar"; checkoutId: string; mode?: CardCheckoutMode; currency: string; baseMinor?: number; feeMinor?: number; amountMinor: number; firstChargeAt?: string; startedAt: string; startedBy?: string };
+  /** The owner saved a card that is first charged on the renewal date. Set only from the provider's verified webhook. */
+  cardSchedule?: { provider: "polar"; subscriptionId: string; chargeAt: string; currency: string; baseMinor?: number; feeMinor?: number; amountMinor?: number; scheduledAt: string };
+  /** A card charge arrived that did not match this invoice; RIVET's team checks it before anything else happens. */
+  cardReview?: { orderId?: string; reason?: string; at?: string };
+  /** Raised by a card renewal, or after a card renewal failed, rather than by the renewal job. */
+  issuedBy?: "card_auto_pay" | "card_payment_failed";
 }
 
 /** Methods a gym can claim from the payment page. Card is never claimed; only the provider's verified webhook settles it. */
@@ -474,12 +478,26 @@ export interface PlatformCardPayment {
   currency: string;
   amountMinor: number;
   taxAmountMinor: number;
+  /** The dollar price before the fee, in cents. Charges recorded before 18 Dec 2026 lack it. */
+  baseAmountMinor?: number;
+  /** The 2% foreign currency fee, in cents. */
+  feeAmountMinor?: number;
+  /** The invoice amount in JOD fils this charge paid. */
+  jodAmountMinor?: number;
+  /** A renewal charged by card auto-pay (rather than a checkout the owner paid). */
+  recurring?: boolean;
   paidAt: string;
 }
 
 /** Card auto-pay as RIVET last heard it from the provider. */
 export type CardAutoPayState = import("../../../convex/subscriptionTerm").CardAutoPayState;
 export type CardUnavailableReason = import("../../../convex/polarModel").CardUnavailableReason;
+/**
+ * How a card checkout pays: `scheduled` saves the card and charges it on the
+ * renewal date; `now` charges it today and renews by card; `one_time` pays
+ * this invoice only; `setup` turns on card auto-pay from the next renewal.
+ */
+export type CardCheckoutMode = import("../../../convex/polarModel").CardCheckoutMode;
 
 /** The payment rules the payment page explains in plain words. */
 export interface BillingPaymentRules {
@@ -487,7 +505,7 @@ export interface BillingPaymentRules {
   paymentTermDays: number;
   /** CliQ and bank transfer must be paid this many days before the renewal date (10). */
   manualAdvanceDays: number;
-  /** Days RIVET waits after the renewal date for a card renewal before sending a normal invoice (3). */
+  /** Days after the renewal date a failed card renewal can still be paid before access stops (3). */
   cardGraceDays: number;
   /** The invoice's pay-by date (its due date). */
   payBy?: string;
@@ -501,16 +519,46 @@ export interface BillingCardPayment {
   available: boolean;
   /** Why not, when not available. */
   reason?: CardUnavailableReason;
-  /** The invoice card would pay. Set when available. */
+  /** How the checkout pays. Older backends leave it unset: treat as `now`. */
+  mode?: CardCheckoutMode;
+  /** The invoice card would pay. Set when available, except for `setup`. */
   invoiceId?: string;
-  /** What the card is charged per term, in `chargeCurrency` minor units (USD cents), before any tax Polar adds. Set when available. */
+  /** What the card is charged, in `chargeCurrency` minor units (USD cents): price plus the foreign currency fee, before any tax Polar adds. Set when available. */
   amountCents?: number;
+  /** The dollar price before the fee. */
+  baseCents?: number;
+  /** The foreign currency fee. */
+  feeCents?: number;
+  /** The fee rate in basis points (200 = 2%). */
+  feeBasisPoints?: number;
+  /** The price is RIVET's dollar list price (not converted from JOD). */
+  listPriced?: boolean;
+  /** What each later renewal charges, when it differs from this checkout. */
+  recurringCents?: number;
+  recurringBaseCents?: number;
+  recurringFeeCents?: number;
+  /** When the card is first charged: today, or the renewal date. */
+  firstChargeAt?: string;
+  trialDays?: number;
   chargeCurrency?: "USD";
-  /** The peg used: fils per US dollar (709 = 0.709 JOD per USD). Set when available. */
+  /** Older backends: the peg used (fils per US dollar). */
   jodFilsPerUsd?: number;
+  /** Days after the renewal date a failed card renewal can still be paid before access stops (3). */
+  lockoutDays?: number;
   autoPay?: CardAutoPayState;
-  /** The provider's next charge date, while auto-pay is active or ending. */
+  /** The card is saved and is charged this amount on this date (auto-pay `scheduled`). */
+  scheduledChargeAt?: string;
+  scheduledAmountCents?: number;
+  scheduledBaseCents?: number;
+  scheduledFeeCents?: number;
+  /** The provider's next charge date, while auto-pay is active, ending or scheduled. */
   nextChargeAt?: string;
+  /** What that next charge is, in cents, before tax. */
+  nextChargeCents?: number;
+  /** The card charge for this renewal failed: access stops on this day unless the invoice is paid. */
+  lockoutAt?: string;
+  /** Card auto-pay ended because the renewal was not paid within 3 days of the renewal date. */
+  endedReason?: "payment_failed";
   /** The owner can open the provider's portal to change the card or stop auto-renew. */
   canManage: boolean;
 }
@@ -1298,7 +1346,8 @@ export interface GymOSApi {
    * Coming back from it proves nothing: the payment page updates when the
    * provider's webhook settles the invoice.
    */
-  startCardAutoPay(input: { invoiceId: string; organizationId?: string }): Promise<{ checkoutUrl: string }>;
+  /** Pay `invoiceId` by card, or with `setup` turn on card auto-pay from the next renewal (no invoice). */
+  startCardAutoPay(input: { invoiceId?: string; setup?: boolean; organizationId?: string }): Promise<{ checkoutUrl: string }>;
   /** Owner only, while `BillingCheckout.card.canManage`: the provider's portal to change the card or stop auto-renew. */
   openCardPortal(input?: { organizationId?: string }): Promise<{ portalUrl: string }>;
   getBillingPlans(): Promise<BillingPlans>;

@@ -124,8 +124,8 @@ import { buildMemberFollowUpContext, followUpHandoffDraft, type FollowUpMembersh
 import { BRIEF_QUEUE_LIMIT, buildOperatingBrief, type BriefQueueItem, type BriefSourceInput, type BriefSourceKey } from "../../../convex/operatingBrief";
 import { feeLabel, findPlan, gymMonthlyPriceMinor, isQuotedPlan, termPriceMinor, validQuotedPriceMinor } from "../../../convex/planCatalogue";
 import { DEFAULT_WEBSITE_PLACES, DEFAULT_WEBSITE_PRICE_MINOR, firstPaymentQuote, normalizePromoCode, paymentNoteReference, PROMO_TARGETS, validPromoCodeShape, type PromoCheck } from "../../../convex/firstPayment";
-import { addCalendarMonths, CARD_RENEWAL_GRACE_DAYS, DAY_MS, MANUAL_PAYMENT_ADVANCE_DAYS, PAYMENT_TERM_DAYS, SUSPENSION_AFTER_DUE_DAYS, cardAutoPayHolds, invoiceAccessEndsAt, manualRenewalDueAt, renewalEnforcementFrom, renewalInvoiceDue, renewalReminderDay, renewalSuspensionAt, termChange, termEnd, fundedSubscriptionValue, upgradeActivation, type CardAutoPayState } from "../../../convex/subscriptionTerm";
-import { CARD_CHARGE_CURRENCY_CODE, JOD_FILS_PER_USD, cardCheckoutAvailability, filsToUsdCents } from "../../../convex/polarModel";
+import { addCalendarMonths, CARD_PAYMENT_LOCKOUT_DAYS, DAY_MS, MANUAL_PAYMENT_ADVANCE_DAYS, PAYMENT_TERM_DAYS, SUSPENSION_AFTER_DUE_DAYS, cardLockoutAt, cardRenewalStage, invoiceAccessEndsAt, manualRenewalDueAt, renewalEnforcementFrom, renewalInvoiceDue, renewalReminderDay, renewalSuspensionAt, termChange, termEnd, fundedSubscriptionValue, upgradeActivation, type CardAutoPayState } from "../../../convex/subscriptionTerm";
+import { CARD_CHARGE_CURRENCY_CODE, CARD_FOREIGN_CURRENCY_FEE_BASIS_POINTS, cardChargeFor, cardCheckoutAvailability, type CardCharge } from "../../../convex/polarModel";
 import { MESSAGE_TEMPLATE_CATALOGUE_VERSION } from "../../../convex/messagingTemplates";
 import { AGREEMENT_COPY_RECIPIENTS, AGREEMENT_PLANS, MAX_SIGNATURE_IMAGE_LENGTH, MAX_SIGNATURE_PRINT_IMAGE_LENGTH, SUBSCRIPTION_AGREEMENT_VERSION, SUBSCRIPTION_AGREEMENT_VERSION_AR, agreementVersionForLanguage, agreementLanguageForVersion, agreementSectionsForVersion, agreementReference, canonicalAgreementText, maskIdNumber, sha256Hex, validCalendarDate, validNationalId, validPassportNumber } from "../../../convex/legalAgreementText";
 import { MAX_SUPPLIER_PAYMENT_ALLOCATIONS, MAX_SUPPLIER_PAYMENT_REFERENCE_LENGTH, PAYABLE_STATUSES, SUPPLIER_PAYMENT_METHODS, allocationsTotalMinor, calendarDaysBetween, matchesPayableFilters, payableStatusFor, summarizePayables } from "@/lib/domain/payables";
@@ -2830,10 +2830,14 @@ export class MockGymOSApi implements GymOSApi {
     const cycleKey = `subscription:${organization.id}:${billingInterval}:${boundary}`;
     let invoice = this.platformInvoices.find((item) => item.cycleKey === cycleKey);
     let invoicesCreated = 0;
-    // Parity with Convex: an active card auto-pay leaves the cycle to the card provider until the grace after the renewal date.
+    // Parity with Convex: card auto-pay leaves the renewal to the card until
+    // 3 days after the renewal date; unpaid then, the gym is suspended.
     const cardPeriodEnd = this.mockCardAutoPay?.periodEndsAt ? Date.parse(this.mockCardAutoPay.periodEndsAt) : undefined;
-    if (cardAutoPayHolds({ state: this.mockCardAutoPay?.state, boundary, providerPeriodEndsAt: cardPeriodEnd, now })) return { processed: 1, invoicesCreated: 0, markedPastDue: 0, suspended: 0 };
-    if (renewalInvoiceDue(boundary, now) && !invoice) {
+    const cardInput = { state: this.mockCardAutoPay?.state, failedBoundary: this.mockCardAutoPay?.failedBoundary, boundary, providerPeriodEndsAt: cardPeriodEnd, now };
+    const cardStage = cardRenewalStage(cardInput);
+    if (cardStage === "hold" || cardStage === "failed") return { processed: 1, invoicesCreated: 0, markedPastDue: 0, suspended: 0 };
+    const lockoutAt = cardStage === "lockout" ? cardLockoutAt(cardInput) : undefined;
+    if ((renewalInvoiceDue(boundary, now) || lockoutAt !== undefined) && !invoice) {
       const plan = gymMonthlyPriceMinor(organization.subscriptionPlan, this.platformPlans.find((item) => item.name === organization.subscriptionPlan)?.priceMinor ?? 0, organization.quotedPriceMinor);
       const addOns = validateAddOns(organization.subscriptionAddOns, organization.subscriptionPlan);
       const onboardingFeeMinor = this.platformInvoices.some(item => item.gymId === gym.id && item.status !== "void" && (item.onboardingFeeMinor ?? 0) > 0) ? 0 : organization.onboardingFeeMinor ?? 0;
@@ -2848,7 +2852,7 @@ export class MockGymOSApi implements GymOSApi {
         currency: "JOD",
         date: new Date(now).toISOString(),
         issuedAt: new Date(now).toISOString(),
-        dueAt: new Date(manualRenewalDueAt({ boundary, issuedAt: now })).toISOString(),
+        dueAt: new Date(lockoutAt ?? manualRenewalDueAt({ boundary, issuedAt: now })).toISOString(),
         periodStart: new Date(boundary).toISOString(),
         periodEnd: new Date(periodEnd).toISOString(),
         cycleKey,
@@ -2858,7 +2862,7 @@ export class MockGymOSApi implements GymOSApi {
         status: "open",
       };
       this.platformInvoices.unshift(invoice);
-      this.operationalEmailKinds.push("platform_invoice_issued");
+      if (lockoutAt === undefined) this.operationalEmailKinds.push("platform_invoice_issued");
       invoicesCreated = 1;
     }
     if (!invoice) return { processed: 1, invoicesCreated, markedPastDue: 0, suspended: 0 };
@@ -2867,32 +2871,36 @@ export class MockGymOSApi implements GymOSApi {
     // Parity with Convex: reminders 7, 3 and 1 days before the invoice is due, once each.
     const reminderDay = renewalReminderDay(dueAt, now);
     const reminderKey = reminderDay === undefined ? undefined : `${invoice.id}:${reminderDay}`;
-    if (reminderKey && ["draft", "open"].includes(invoice.status) && invoice.paymentClaim?.status !== "submitted" && !this.sentRenewalReminders.has(reminderKey)) {
+    if (reminderKey && lockoutAt === undefined && ["draft", "open"].includes(invoice.status) && invoice.paymentClaim?.status !== "submitted" && !this.sentRenewalReminders.has(reminderKey)) {
       this.sentRenewalReminders.add(reminderKey);
       this.operationalEmailKinds.push("platform_invoice_reminder");
     }
     // Parity with Convex: the invoice falls past due at its due date; the
     // gym itself only once its paid term has ended too.
     let markedPastDue = 0;
-    if (now >= dueAt && ["draft", "open"].includes(invoice.status)) {
+    if ((now >= dueAt || lockoutAt !== undefined) && ["draft", "open"].includes(invoice.status)) {
       invoice.status = "past_due";
       invoice.pastDueAt = new Date(now).toISOString();
-      this.operationalEmailKinds.push("platform_invoice_past_due");
+      if (lockoutAt === undefined) this.operationalEmailKinds.push("platform_invoice_past_due");
       markedPastDue = 1;
     }
-    if (now >= renewalEnforcementFrom({ boundary, dueAt }) && ["draft", "open", "past_due"].includes(invoice.status) && (organization.status === "trial" || organization.status === "active")) {
+    if (lockoutAt === undefined && now >= renewalEnforcementFrom({ boundary, dueAt }) && ["draft", "open", "past_due"].includes(invoice.status) && (organization.status === "trial" || organization.status === "active")) {
       organization.status = "past_due";
       organization.subscriptionStatusReason = `Subscription invoice ${invoice.id} is due.`;
       gym.subscriptionStatus = "overdue";
       gym.subscriptionStatusReason = organization.subscriptionStatusReason;
     }
-    if (now < renewalSuspensionAt({ boundary, dueAt }) || ["paid", "void"].includes(invoice.status)) return { processed: 1, invoicesCreated, markedPastDue, suspended: 0 };
+    if (now < (lockoutAt ?? renewalSuspensionAt({ boundary, dueAt })) || ["paid", "void"].includes(invoice.status)) return { processed: 1, invoicesCreated, markedPastDue, suspended: 0 };
     if (submittedPayment(invoice)) {
       if (!this.platformAuditEvents.some(event => event.action === "subscription.payment_review_required" && event.entityPublicId === invoice.id)) this.recordPlatformAudit({ action: "subscription.payment_review_required", entityType: "platform_invoice", entityPublicId: invoice.id, entityLabel: invoice.id, summary: "Automatic suspension withheld: submitted payment requires operator review.", reason: "Original due date and enforcement clock retained." });
       return { processed: 1, invoicesCreated, markedPastDue, suspended: 0 };
     }
     organization.status = "suspended";
-    organization.subscriptionStatusReason = `Subscription invoice ${invoice.id} remained unpaid ${SUSPENSION_AFTER_DUE_DAYS} days after the paid term ended (or after its due date, if later), after written notice.`;
+    organization.subscriptionStatusReason = lockoutAt !== undefined
+      ? `Card payment for subscription invoice ${invoice.id} did not arrive within ${CARD_PAYMENT_LOCKOUT_DAYS} days of the renewal date.`
+      : `Subscription invoice ${invoice.id} remained unpaid ${SUSPENSION_AFTER_DUE_DAYS} days after the paid term ended (or after its due date, if later), after written notice.`;
+    // Card auto-pay ends with the lockout; the invoice stays payable by card or CliQ/bank.
+    if (lockoutAt !== undefined) this.mockCardAutoPay = { state: "ended", endedReason: "payment_failed" };
     gym.subscriptionStatus = "suspended";
     gym.isPublic = false;
     gym.subscriptionStatusReason = organization.subscriptionStatusReason;
@@ -3110,7 +3118,7 @@ export class MockGymOSApi implements GymOSApi {
       paymentRules: {
         paymentTermDays: PAYMENT_TERM_DAYS,
         manualAdvanceDays: MANUAL_PAYMENT_ADVANCE_DAYS,
-        cardGraceDays: CARD_RENEWAL_GRACE_DAYS,
+        cardGraceDays: CARD_PAYMENT_LOCKOUT_DAYS,
         ...(unpaid?.dueAt ? { payBy: unpaid.dueAt } : {}),
         ...(unpaid && !unpaid.planChange && unpaid.cycleKey?.startsWith("subscription:") && unpaid.periodStart ? { renewalDate: unpaid.periodStart } : {}),
       },
@@ -3124,48 +3132,99 @@ export class MockGymOSApi implements GymOSApi {
    * rule as Convex. Nothing is charged: the checkout URL is a local marker.
    */
   private mockCardPaymentsEnabled = false;
-  private mockCardAutoPay?: { state: CardAutoPayState; periodEndsAt?: string };
+  private mockCardAutoPay?: { state: CardAutoPayState; periodEndsAt?: string; failedBoundary?: number; endedReason?: "payment_failed"; scheduledChargeAt?: string; amountCents?: number };
 
   setMockCardPaymentsEnabled(enabled: boolean): void {
     this.mockCardPaymentsEnabled = enabled;
   }
 
-  private mockRecurringTermMinor(): number {
+  private mockRecurringCharge(): CardCharge | undefined {
     const organization = this.db.organization;
+    const interval = organization.billingInterval ?? "monthly";
     const plan = gymMonthlyPriceMinor(organization.subscriptionPlan, this.platformPlans.find((item) => item.name === organization.subscriptionPlan)?.priceMinor ?? 0, organization.quotedPriceMinor);
     const addOns = validateAddOns(organization.subscriptionAddOns, organization.subscriptionPlan);
-    return termPriceMinor(plan + addOnMonthlyPrice(addOns), organization.billingInterval ?? "monthly");
+    return cardChargeFor({ plan: organization.subscriptionPlan, interval, lines: subscriptionInvoiceLines(plan, addOns, interval), amountMinor: termPriceMinor(plan + addOnMonthlyPrice(addOns), interval) });
+  }
+
+  private mockInvoiceCharge(invoice: PlatformBillingInvoice): CardCharge | undefined {
+    const organization = this.db.organization;
+    return cardChargeFor({
+      plan: invoice.planChange?.to ?? organization.subscriptionPlan,
+      interval: invoice.billingInterval ?? organization.billingInterval ?? "monthly",
+      ...(invoice.lines ? { lines: invoice.lines } : {}),
+      amountMinor: invoice.amountMinor ?? 0,
+      onboardingFeeMinor: invoice.onboardingFeeMinor,
+      websiteMinor: invoice.websiteMinor,
+      discountMinor: invoice.discountMinor,
+      creditMinor: invoice.creditMinor,
+    });
+  }
+
+  private mockRenewalAt(): number | undefined {
+    const organization = this.db.organization;
+    const value = organization.status === "trial" ? organization.trialEndsAt : organization.currentPeriodEndsAt ?? organization.trialEndsAt;
+    const at = value ? Date.parse(value) : Number.NaN;
+    return Number.isFinite(at) ? at : undefined;
   }
 
   private mockCardView(invoice: PlatformBillingInvoice | undefined, canPay: boolean): BillingCardPayment {
+    const now = Date.now();
+    const renewalAt = this.mockRenewalAt();
+    const recurring = this.mockRecurringCharge();
     const availability = cardCheckoutAvailability({
       configured: this.mockCardPaymentsEnabled,
       canPay,
       organizationStatus: this.db.organization.status,
       cardAutoPay: this.mockCardAutoPay?.state,
       invoice: invoice as unknown as Record<string, unknown> | undefined,
-      recurringTermMinor: this.mockRecurringTermMinor(),
+      ...(invoice ? { invoiceCharge: this.mockInvoiceCharge(invoice) } : {}),
+      recurringCharge: recurring,
+      ...(renewalAt !== undefined ? { renewalAt } : {}),
+      now,
     });
     const autoPay = this.mockCardAutoPay;
+    const live = autoPay?.state === "active" || autoPay?.state === "ending" || autoPay?.state === "scheduled" || autoPay?.state === "failed";
+    const stage = renewalAt !== undefined ? cardRenewalStage({ state: autoPay?.state, failedBoundary: autoPay?.failedBoundary, boundary: renewalAt, now }) : "manual";
     return {
       available: availability.available,
-      ...(availability.available ? { invoiceId: invoice?.id, amountCents: availability.amountCents, chargeCurrency: CARD_CHARGE_CURRENCY_CODE, jodFilsPerUsd: JOD_FILS_PER_USD } : { reason: availability.reason }),
+      ...(availability.available ? {
+        mode: availability.mode,
+        ...(availability.mode !== "setup" ? { invoiceId: invoice?.id } : {}),
+        amountCents: availability.charge.totalCents,
+        baseCents: availability.charge.baseCents,
+        feeCents: availability.charge.feeCents,
+        listPriced: availability.charge.listPriced,
+        ...(availability.recurring ? { recurringCents: availability.recurring.totalCents, recurringBaseCents: availability.recurring.baseCents, recurringFeeCents: availability.recurring.feeCents } : {}),
+        trialDays: availability.trialDays,
+        firstChargeAt: new Date(availability.firstChargeAt).toISOString(),
+        chargeCurrency: CARD_CHARGE_CURRENCY_CODE,
+        feeBasisPoints: CARD_FOREIGN_CURRENCY_FEE_BASIS_POINTS,
+      } : { reason: availability.reason }),
+      lockoutDays: CARD_PAYMENT_LOCKOUT_DAYS,
       ...(autoPay ? { autoPay: autoPay.state } : {}),
-      ...(autoPay?.periodEndsAt && (autoPay.state === "active" || autoPay.state === "ending") ? { nextChargeAt: autoPay.periodEndsAt } : {}),
-      canManage: this.mockCardPaymentsEnabled && canPay && autoPay !== undefined && autoPay.state !== "ended",
+      ...(autoPay?.state === "scheduled" && autoPay.scheduledChargeAt ? { scheduledChargeAt: autoPay.scheduledChargeAt, ...(autoPay.amountCents !== undefined ? { scheduledAmountCents: autoPay.amountCents } : {}) } : {}),
+      ...(autoPay?.periodEndsAt && (autoPay.state === "active" || autoPay.state === "ending" || autoPay.state === "scheduled") ? { nextChargeAt: autoPay.periodEndsAt } : {}),
+      ...(live && autoPay?.amountCents !== undefined ? { nextChargeCents: autoPay.amountCents } : {}),
+      ...(stage === "failed" && renewalAt !== undefined ? { lockoutAt: new Date(cardLockoutAt({ boundary: renewalAt })).toISOString() } : {}),
+      ...(autoPay?.endedReason ? { endedReason: autoPay.endedReason } : {}),
+      canManage: this.mockCardPaymentsEnabled && canPay && live,
     };
   }
 
-  startCardAutoPay(input: { invoiceId: string; organizationId?: string }): Promise<{ checkoutUrl: string }> {
+  startCardAutoPay(input: { invoiceId?: string; setup?: boolean; organizationId?: string }): Promise<{ checkoutUrl: string }> {
     return this.respond(() => {
       this.requireBillingAccess(input.organizationId);
       const view = this.checkoutView();
       if (!view.canPay) throw ApiError.of(ERR.FORBIDDEN, "Only the gym owner can set up card payments.");
       if (!this.mockCardPaymentsEnabled) throw ApiError.of(ERR.CONFIGURATION, "Card payments are not set up yet. Pay by CliQ or bank transfer.");
+      if (input.setup) {
+        if (view.invoice || !view.card?.available || view.card.mode !== "setup") throw ApiError.of(ERR.CONFLICT, "Card auto-pay cannot be turned on now. Refresh the payment page.");
+        return { checkoutUrl: "/billing?card=mock-checkout" };
+      }
       if (!view.invoice || view.invoice.id !== input.invoiceId) throw ApiError.of(ERR.CONFLICT, "This invoice cannot be paid by card. Refresh the payment page.");
       if (!view.card?.available) throw ApiError.of(ERR.CONFLICT, "Card payment is not available for this invoice. Pay by CliQ or bank transfer.");
       const invoice = this.platformInvoices.find((item) => item.id === input.invoiceId);
-      if (invoice) invoice.cardCheckout = { provider: "polar", checkoutId: `mock-checkout-${mockUuid()}`, currency: CARD_CHARGE_CURRENCY_CODE, amountMinor: view.card.amountCents ?? 0, startedAt: nowISO(), startedBy: this.actor().id };
+      if (invoice) invoice.cardCheckout = { provider: "polar", checkoutId: `mock-checkout-${mockUuid()}`, ...(view.card.mode ? { mode: view.card.mode } : {}), currency: CARD_CHARGE_CURRENCY_CODE, baseMinor: view.card.baseCents, feeMinor: view.card.feeCents, amountMinor: view.card.amountCents ?? 0, ...(view.card.firstChargeAt ? { firstChargeAt: view.card.firstChargeAt } : {}), startedAt: nowISO(), startedBy: this.actor().id };
       // A local marker, never a real payment page.
       return { checkoutUrl: `/billing?card=mock-checkout&invoice=${encodeURIComponent(input.invoiceId)}` };
     });
@@ -3184,23 +3243,33 @@ export class MockGymOSApi implements GymOSApi {
   /**
    * Preview and tests: what the verified webhook would do. `paid` settles
    * the invoice the checkout was opened for, exactly like a confirmed
-   * payment, and turns auto-pay on; the other outcomes set the auto-pay
-   * state the provider would report.
+   * payment, and turns auto-pay on; `scheduled` saves the card for the
+   * renewal date; `failed` is a failed renewal charge (3 days to pay); the
+   * other outcomes set the auto-pay state the provider would report.
    */
-  async simulateCardOutcome(input: { outcome: "paid"; invoiceId: string } | { outcome: "ending" | "failed" | "ended" | "active"; periodEndsAt?: string }): Promise<void> {
+  async simulateCardOutcome(input: { outcome: "paid"; invoiceId: string } | { outcome: "scheduled"; invoiceId: string } | { outcome: "ending" | "failed" | "ended" | "active"; periodEndsAt?: string }): Promise<void> {
+    const recurring = this.mockRecurringCharge();
+    if (input.outcome === "scheduled") {
+      const invoice = this.platformInvoices.find((item) => item.id === input.invoiceId);
+      const chargeAt = invoice?.periodStart ?? this.db.organization.currentPeriodEndsAt;
+      this.mockCardAutoPay = { state: "scheduled", ...(chargeAt ? { periodEndsAt: chargeAt, scheduledChargeAt: chargeAt } : {}), ...(recurring ? { amountCents: recurring.totalCents } : {}) };
+      return;
+    }
     if (input.outcome !== "paid") {
-      this.mockCardAutoPay = { state: input.outcome, ...(input.periodEndsAt ?? this.mockCardAutoPay?.periodEndsAt ? { periodEndsAt: input.periodEndsAt ?? this.mockCardAutoPay?.periodEndsAt } : {}) };
+      const periodEndsAt = input.periodEndsAt ?? this.mockCardAutoPay?.periodEndsAt;
+      const failedBoundary = input.outcome === "failed" ? this.mockRenewalAt() : undefined;
+      this.mockCardAutoPay = { state: input.outcome, ...(periodEndsAt ? { periodEndsAt } : {}), ...(failedBoundary !== undefined ? { failedBoundary } : {}), ...(this.mockCardAutoPay?.amountCents !== undefined ? { amountCents: this.mockCardAutoPay.amountCents } : {}) };
       return;
     }
     const invoice = this.platformInvoices.find((item) => item.id === input.invoiceId);
     if (!invoice || !["open", "past_due", "failed"].includes(invoice.status)) throw ApiError.of(ERR.CONFLICT, "This invoice is already paid or closed.");
     const orderId = `mock-order-${mockUuid()}`;
-    const cents = filsToUsdCents(invoice.amountMinor ?? 0);
+    const charge = this.mockInvoiceCharge(invoice);
     await this.recordPlatformInvoicePayment({ invoiceId: invoice.id, reference: orderId, reason: "Card payment received through Polar (preview)." });
     invoice.paymentMethod = "card";
-    invoice.cardPayment = { provider: "polar", orderId, currency: CARD_CHARGE_CURRENCY_CODE, amountMinor: cents, taxAmountMinor: 0, paidAt: invoice.paidAt ?? nowISO() };
-    const start = Date.now();
-    this.mockCardAutoPay = { state: "active", periodEndsAt: new Date(termEnd(start, invoice.billingInterval ?? this.db.organization.billingInterval ?? "monthly")).toISOString() };
+    invoice.cardPayment = { provider: "polar", orderId, currency: CARD_CHARGE_CURRENCY_CODE, amountMinor: charge?.totalCents ?? 0, taxAmountMinor: 0, ...(charge ? { baseAmountMinor: charge.baseCents, feeAmountMinor: charge.feeCents } : {}), jodAmountMinor: invoice.amountMinor, paidAt: invoice.paidAt ?? nowISO() };
+    const periodEndsAt = this.db.organization.currentPeriodEndsAt ?? new Date(termEnd(Date.now(), invoice.billingInterval ?? this.db.organization.billingInterval ?? "monthly")).toISOString();
+    this.mockCardAutoPay = { state: "active", periodEndsAt, ...(recurring ? { amountCents: recurring.totalCents } : {}) };
   }
 
   private requireBillingAccess(organizationId?: string): void {

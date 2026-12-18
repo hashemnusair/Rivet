@@ -199,4 +199,13 @@ describe("Gym subscriptions section", () => {
     expect(screen.getByRole("row", { name: /Ending Gym/ })).toHaveTextContent("Card auto-pay stops 10 Jan 2027");
     expect(screen.getByRole("row", { name: /Failed Gym/ })).toHaveTextContent("Card payment failed");
   });
+
+  it("shows a card saved for the renewal date, and card auto-pay stopped by the 3-day rule", () => {
+    render(<GymSubscriptions gyms={[
+      gym({ id: "gym-scheduled", name: "Saved Gym", cardAutoPay: { state: "scheduled", nextChargeAt: "2027-01-05T10:00:00.000Z" } }),
+      gym({ id: "gym-locked", name: "Locked Gym", cardAutoPay: { state: "ended", endedReason: "payment_failed" } }),
+    ]} />);
+    expect(screen.getByRole("row", { name: /Saved Gym/ })).toHaveTextContent("Card saved · charged on 5 Jan 2027");
+    expect(screen.getByRole("row", { name: /Locked Gym/ })).toHaveTextContent("Card renewal unpaid after 3 days · auto-pay stopped");
+  });
 });

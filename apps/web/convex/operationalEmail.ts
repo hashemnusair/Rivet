@@ -54,7 +54,7 @@ type Delivery = Doc<"operationalEmailDeliveries">;
  */
 export const OPERATIONAL_EMAIL_COPY_VERSION = "communication-2026-10-03";
 
-const MANDATORY_PLATFORM_KINDS = new Set(["platform_invoice_issued", "platform_invoice_reminder", "platform_invoice_paid", "platform_invoice_past_due", "platform_payment_returned", "platform_subscription_suspended", "platform_subscription_cancelled", "subscription_agreement_signed", "subscription_agreement_countersigned", "subscription_agreement_copy"]);
+const MANDATORY_PLATFORM_KINDS = new Set(["platform_invoice_issued", "platform_invoice_reminder", "platform_invoice_paid", "platform_invoice_past_due", "platform_payment_returned", "platform_card_payment_failed", "platform_subscription_suspended", "platform_subscription_cancelled", "subscription_agreement_signed", "subscription_agreement_countersigned", "subscription_agreement_copy"]);
 
 function providerConfigured(): boolean {
   return Boolean(process.env.RESEND_API_KEY?.trim() && process.env.RESEND_FROM_EMAIL?.trim());
@@ -176,6 +176,7 @@ const KIND_AUDIENCE: Readonly<Record<string, { audience: EmailAudience; path: st
   platform_invoice_paid: { audience: "gym", path: "/settings?section=subscription" },
   platform_invoice_past_due: { audience: "gym", path: "/billing", status: { key: "pastDue", tone: "danger" } },
   platform_payment_returned: { audience: "gym", path: "/billing" },
+  platform_card_payment_failed: { audience: "gym", path: "/billing", status: { key: "pastDue", tone: "danger" } },
   platform_subscription_suspended: { audience: "gym", path: "/billing", status: { key: "suspended", tone: "danger" } },
   platform_subscription_cancelled: { audience: "gym", path: "/settings?section=subscription" },
   support_acknowledgement: { audience: "gym", path: "/support" },
@@ -203,6 +204,8 @@ export type OperationalEmailFacts =
       termEndsAt?: string;
       /** Set when a verified card charge paid the invoice; manual payments leave it unset. */
       paidBy?: "card";
+      /** The card renewal failed and stayed unpaid 3 days after the renewal date: the suspension email says so. */
+      cardFailure?: boolean;
       /** RIVET's own words to the gym, such as why a payment was sent back. Shown as written, never translated. */
       message?: string;
     };
@@ -250,8 +253,12 @@ export function operationalEmailContent(kind: string, language: Language, contex
   const t = createTranslator(language);
   // A card charge is not an offline payment: the paid notice says how it was paid.
   const cardPaid = kind === "platform_invoice_paid" && facts?.type === "invoice" && facts.paidBy === "card";
+  const cardSuspended = kind === "platform_subscription_suspended" && facts?.type === "invoice" && facts.cardFailure === true;
+  const body = cardPaid
+    ? t("communicationCompletion.email.kinds.platform_invoice_paid.bodyCard")
+    : cardSuspended ? t("communicationCompletion.email.kinds.platform_subscription_suspended.bodyCard") : t(`communicationCompletion.email.kinds.${kind}.body` as TKey);
   const copy = isServiceKind(kind)
-    ? { subject: t(`communicationCompletion.email.kinds.${kind}.subject`), body: cardPaid ? t("communicationCompletion.email.kinds.platform_invoice_paid.bodyCard") : t(`communicationCompletion.email.kinds.${kind}.body`), action: t(`communicationCompletion.email.kinds.${kind}.action`) }
+    ? { subject: t(`communicationCompletion.email.kinds.${kind}.subject`), body, action: t(`communicationCompletion.email.kinds.${kind}.action`) }
     : { subject: t("communicationCompletion.email.fallback.subject"), body: t("communicationCompletion.email.fallback.body"), action: t("communicationCompletion.email.fallback.action") };
   const meta = KIND_AUDIENCE[kind] ?? { audience: "gym" as EmailAudience, path: "/dashboard" };
   const siteUrl = (context.siteUrl ?? process.env.RIVET_SITE_URL ?? "https://www.rivetjo.com").replace(/\/$/, "");

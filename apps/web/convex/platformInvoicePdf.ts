@@ -51,7 +51,7 @@ export interface InvoicePdfInput {
   credit?: { label: string; value: string };
   total: string;
   /** Present once the payment is recorded. */
-  payment?: { reference?: string; paidDate?: string; amount?: string; balance?: string; /** Set when a card charge paid the invoice. */ card?: { orderId: string; charged: string } };
+  payment?: { reference?: string; paidDate?: string; amount?: string; balance?: string; /** Set when a card charge paid the invoice. */ card?: { orderId: string; charged: string; /** Dollar price, 2% foreign currency fee and tax, when recorded. */ base?: string; fee?: string; tax?: string } };
   /** RIVET's payment details from the console; without them the brand's own, then a general line. */
   paymentDetails?: InvoicePaymentDetails;
 }
@@ -177,7 +177,13 @@ export function invoicePdfBlocks(input: InvoicePdfInput): PdfBlock[] {
     },
     { type: "paragraph", text: t("documents.suspensionNotice"), size: 8.5, color: "#8B887B" },
   ];
-  if (input.payment?.card) blocks.push({ type: "paragraph", text: t("documents.paidByCard", { provider: "Polar", charged: reference(input.payment.card.charged), reference: reference(input.payment.card.orderId) }), size: 8.5, color: "#8B887B" });
+  if (input.payment?.card) {
+    const card = input.payment.card;
+    const text = card.base && card.fee && card.tax
+      ? t("documents.paidByCardBreakdown", { provider: "Polar", base: reference(card.base), fee: reference(card.fee), tax: reference(card.tax), charged: reference(card.charged), reference: reference(card.orderId) })
+      : t("documents.paidByCard", { provider: "Polar", charged: reference(card.charged), reference: reference(card.orderId) });
+    blocks.push({ type: "paragraph", text, size: 8.5, color: "#8B887B" });
+  }
   else if (input.payment?.reference) blocks.push({ type: "paragraph", text: t("documents.paymentReference", { reference: reference(input.payment.reference) }), size: 8.5, color: "#8B887B" });
   return blocks;
 }

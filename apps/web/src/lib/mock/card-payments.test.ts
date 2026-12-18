@@ -4,7 +4,7 @@ import type { PlatformBillingInvoice } from "@/lib/api/GymOSApi";
 import { MockGymOSApi } from "./MockGymOSApi";
 import type { MockDb } from "./store";
 import { DAY_MS } from "../../../convex/subscriptionTerm";
-import { filsToUsdCents } from "../../../convex/polarModel";
+import { cardChargeFor } from "../../../convex/polarModel";
 
 /**
  * The preview mirrors the Convex renewal rules (convex/subscriptionReconciliation.ts)
@@ -67,44 +67,68 @@ describe("card auto-pay in the preview", () => {
     await expect(api.startCardAutoPay({ invoiceId: renewal()!.id })).rejects.toMatchObject({ code: ERR.CONFIGURATION });
   });
 
-  it("offers card for the renewal, returns a local marker and settles only when the outcome is simulated", async () => {
+  it("offers card for the renewal in US dollars with the fee, saves it for the renewal date, and settles only when the outcome is simulated", async () => {
     api.setMockCardPaymentsEnabled(true);
     await api.reconcilePlatformSubscriptions(BOUNDARY - 24 * DAY_MS);
     const invoice = renewal()!;
+    const charge = cardChargeFor({ plan: internal.db.organization.subscriptionPlan, interval: "monthly", lines: invoice.lines, amountMinor: invoice.amountMinor ?? 0 })!;
+    expect(charge.totalCents).toBe(charge.baseCents + charge.feeCents);
     const before = await api.getBillingCheckout();
-    expect(before.card).toMatchObject({ available: true, invoiceId: invoice.id, amountCents: filsToUsdCents(invoice.amountMinor ?? 0), chargeCurrency: "USD", jodFilsPerUsd: 709 });
+    // 24 days ahead: the card is saved now and charged on the renewal date.
+    expect(before.card).toMatchObject({ available: true, mode: "scheduled", invoiceId: invoice.id, amountCents: charge.totalCents, baseCents: charge.baseCents, feeCents: charge.feeCents, feeBasisPoints: 200, chargeCurrency: "USD", trialDays: 24, firstChargeAt: new Date(BOUNDARY).toISOString(), lockoutDays: 3 });
+    expect(before.card).not.toHaveProperty("jodFilsPerUsd");
 
     const { checkoutUrl } = await api.startCardAutoPay({ invoiceId: invoice.id });
     expect(checkoutUrl.startsWith("/billing?card=mock-checkout")).toBe(true);
-    // Coming back is not paying.
+    expect(renewal()).toMatchObject({ status: "open", cardCheckout: { mode: "scheduled", amountMinor: charge.totalCents } });
+
+    await api.simulateCardOutcome({ outcome: "scheduled", invoiceId: invoice.id });
+    const scheduled = await api.getBillingCheckout();
+    expect(scheduled.card).toMatchObject({ autoPay: "scheduled", scheduledChargeAt: new Date(BOUNDARY).toISOString(), scheduledAmountCents: charge.totalCents, canManage: true });
+    // No reminders and nothing past due while the card waits for the renewal date.
+    expect(await api.reconcilePlatformSubscriptions(BOUNDARY - 10 * DAY_MS)).toMatchObject({ markedPastDue: 0, suspended: 0 });
     expect(renewal()?.status).toBe("open");
 
     await api.simulateCardOutcome({ outcome: "paid", invoiceId: invoice.id });
-    expect(renewal()).toMatchObject({ status: "paid", paymentMethod: "card", cardPayment: { provider: "polar", currency: "USD" } });
+    expect(renewal()).toMatchObject({ status: "paid", paymentMethod: "card", cardPayment: { provider: "polar", currency: "USD", amountMinor: charge.totalCents, baseAmountMinor: charge.baseCents, feeAmountMinor: charge.feeCents } });
     expect(internal.db.organization.currentPeriodEndsAt).toBe(invoice.periodEnd);
     const after = await api.getBillingCheckout();
     expect(after.card).toMatchObject({ autoPay: "active", canManage: true });
     expect(await api.openCardPortal()).toEqual({ portalUrl: "/billing?card=mock-portal" });
   });
 
-  it("holds the next cycle for the card, then falls back to a normal invoice with 14 days", async () => {
+  it("holds the next cycle for the card, then stops access 3 days after the renewal date", async () => {
     api.setMockCardPaymentsEnabled(true);
     await api.reconcilePlatformSubscriptions(BOUNDARY - 24 * DAY_MS);
     await api.simulateCardOutcome({ outcome: "paid", invoiceId: renewal()!.id });
     const next = Date.parse(internal.db.organization.currentPeriodEndsAt!);
-    await api.simulateCardOutcome({ outcome: "active", periodEndsAt: new Date(next - 20 * DAY_MS).toISOString() });
     const cycle = () => internal.platformInvoices.find((invoice) => invoice.cycleKey === `subscription:${internal.db.organization.id}:monthly:${next}`);
     expect(await api.reconcilePlatformSubscriptions(next - 24 * DAY_MS)).toMatchObject({ invoicesCreated: 0 });
-    expect(await api.reconcilePlatformSubscriptions(next + 3 * DAY_MS - 1)).toMatchObject({ invoicesCreated: 0 });
-    expect(await api.reconcilePlatformSubscriptions(next + 3 * DAY_MS)).toMatchObject({ invoicesCreated: 1 });
-    expect(cycle()?.dueAt).toBe(new Date(next + 17 * DAY_MS).toISOString());
+    expect(await api.reconcilePlatformSubscriptions(next + 3 * DAY_MS - 1)).toMatchObject({ invoicesCreated: 0, suspended: 0 });
+    expect(await api.reconcilePlatformSubscriptions(next + 3 * DAY_MS)).toMatchObject({ invoicesCreated: 1, suspended: 1 });
+    expect(cycle()).toMatchObject({ status: "past_due", dueAt: new Date(next + 3 * DAY_MS).toISOString() });
+    expect(internal.db.organization.status).toBe("suspended");
+    const checkout = await api.getBillingCheckout();
+    expect(checkout.card).toMatchObject({ autoPay: "ended", endedReason: "payment_failed" });
   });
 
-  it("falls back to the manual rules at once when the card fails", async () => {
+  it("gives a failed card renewal until the lockout day, with the date on the payment page", async () => {
     api.setMockCardPaymentsEnabled(true);
+    await api.reconcilePlatformSubscriptions(BOUNDARY - 24 * DAY_MS);
+    await api.simulateCardOutcome({ outcome: "scheduled", invoiceId: renewal()!.id });
+    vi.setSystemTime(BOUNDARY + DAY_MS);
     await api.simulateCardOutcome({ outcome: "failed" });
+    expect(await api.reconcilePlatformSubscriptions(BOUNDARY + 2 * DAY_MS)).toMatchObject({ markedPastDue: 0, suspended: 0 });
+    const checkout = await api.getBillingCheckout();
+    expect(checkout.card).toMatchObject({ autoPay: "failed", lockoutAt: new Date(BOUNDARY + 3 * DAY_MS).toISOString(), available: true, mode: "one_time" });
+    expect(await api.reconcilePlatformSubscriptions(BOUNDARY + 3 * DAY_MS)).toMatchObject({ suspended: 1 });
+  });
+
+  it("treats a card that was stopped as manual straight away", async () => {
+    api.setMockCardPaymentsEnabled(true);
+    await api.simulateCardOutcome({ outcome: "ended" });
     expect(await api.reconcilePlatformSubscriptions(BOUNDARY - 24 * DAY_MS)).toMatchObject({ invoicesCreated: 1 });
-    expect((await api.getBillingCheckout()).card).toMatchObject({ available: false, reason: "already_on_card", autoPay: "failed" });
+    expect(renewal()?.dueAt).toBe(new Date(BOUNDARY - 10 * DAY_MS).toISOString());
   });
 
   it("keeps staff who cannot pay away from card checkout", async () => {

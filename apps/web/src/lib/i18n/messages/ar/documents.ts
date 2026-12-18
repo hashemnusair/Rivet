@@ -52,6 +52,7 @@ export const documents: typeof EnDocuments = {
   "suspensionNotice": "بموجب اتفاقية الاشتراك، قد يُعلَّق الوصول بعد إشعار مدته 7 أيام عند تجاوز موعد دفع الفاتورة.",
   "paymentReference": "رقم مرجع الدفعة: {reference}.",
   "paidByCard": "دُفعت بالبطاقة عبر {provider}: خُصم {charged} بالدولار الأمريكي، شاملًا أي ضريبة. رقم الطلب: {reference}.",
+  "paidByCardBreakdown": "دُفعت بالبطاقة عبر {provider} بالدولار الأمريكي: {base} + {fee} رسوم العملة الأجنبية (2%) + {tax} ضريبة = خُصم {charged}. رقم الطلب: {reference}.",
   "plan": "باقة {plan}",
   "platformSubscription": "اشتراك منصة RIVET",
   "subscriptionLine": "{plan}، اشتراك {interval}",

@@ -54,6 +54,17 @@ describe("the workspace billing warning", () => {
     expect(screen.getByRole("status")).toHaveTextContent("We are checking your payment for invoice INV-77.");
   });
 
+  it("says a card renewal failed and names the day access stops, in English and Arabic", () => {
+    state.notice = { ...LAST_DAY, state: "overdue", cardFailed: true, accessEndsAt: "2099-11-04T21:00:00.000Z" };
+    const { unmount } = render(<LocaleProvider initialLocale="en"><BillingNoticeBanner /></LocaleProvider>);
+    expect(screen.getByRole("alert")).toHaveTextContent("Your card payment did not go through");
+    expect(screen.getByRole("alert")).toHaveTextContent(/Pay invoice INV-77 \(JOD 39\.000\) by 5 Nov 2099, or your gym's access stops until it is paid\./);
+    expect(screen.getByRole("link", { name: "Pay now" })).toHaveAttribute("href", "/billing");
+    unmount();
+    render(<LocaleProvider initialLocale="ar"><BillingNoticeBanner /></LocaleProvider>);
+    expect(screen.getByRole("alert")).toHaveTextContent("لم تنجح دفعتك بالبطاقة");
+  });
+
   it("never promises a stop date that has already passed", () => {
     // 17 Nov 2026 was shown on 25 Nov 2026: the gym still had access, so the date was wrong.
     state.notice = { ...LAST_DAY, state: "overdue", accessEndsAt: "2020-11-16T21:00:00.000Z" };

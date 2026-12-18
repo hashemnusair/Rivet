@@ -5,9 +5,9 @@ import type { MutationCtx, QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { domainError, publicOrganizationId, publicUserId, requireBillingActor, requirePlatformAdmin, requireReason, type ActorContext, type RequestArgs } from "./security";
 import { gymMonthlyPriceMinor, termPriceMinor } from "./planCatalogue";
-import { CARD_RENEWAL_GRACE_DAYS, DAY_MS, MANUAL_PAYMENT_ADVANCE_DAYS, PAYMENT_TERM_DAYS, fundedSubscriptionValue, invoiceAccessEndsAt, upgradeActivation, termChange, termEnd, type BillingInterval, type OutgoingTerm } from "./subscriptionTerm";
-import { CARD_CHARGE_CURRENCY_CODE, JOD_FILS_PER_USD, cardCheckoutAvailability, polarConfig, type CardUnavailableReason } from "./polarModel";
-import { loadPlanPrices, recurringTermMinor } from "./renewalInvoice";
+import { CARD_PAYMENT_LOCKOUT_DAYS, DAY_MS, MANUAL_PAYMENT_ADVANCE_DAYS, PAYMENT_TERM_DAYS, cardLockoutAt, cardRenewalStage, fundedSubscriptionValue, invoiceAccessEndsAt, upgradeActivation, termChange, termEnd, type BillingInterval, type CardRenewalStage, type OutgoingTerm } from "./subscriptionTerm";
+import { CARD_CHARGE_CURRENCY_CODE, CARD_FOREIGN_CURRENCY_FEE_BASIS_POINTS, cardCheckoutAvailability, isLiveCardState, polarConfig, type CardUnavailableReason } from "./polarModel";
+import { invoiceCardCharge, loadPlanPrices, recurringCardCharge } from "./renewalInvoice";
 import { pendingOnboardingFee } from "./onboardingBilling";
 import {
   DEFAULT_WEBSITE_PLACES,
@@ -356,30 +356,77 @@ function pendingPlanChange(rows: Doc<"domainRecords">[]): Doc<"domainRecords"> |
   return rows.find((row) => UNPAID_STATUSES.includes(text(record(row.data).status)) && isPlanChange(record(row.data)));
 }
 
+/** The renewal date a card gym's next charge is for. */
+function cardBoundary(organization: Doc<"organizations">): number | undefined {
+  const boundary = organization.status === "trial" ? organization.trialEndsAt : organization.currentPeriodEndsAt ?? organization.trialEndsAt;
+  return boundary !== undefined && Number.isFinite(boundary) ? boundary : undefined;
+}
+
+/** Where the gym's next card renewal stands (`subscriptionTerm.cardRenewalStage`), and the day access stops if it stays unpaid. */
+export function cardRenewalFor(organization: Doc<"organizations">, now: number): { stage: CardRenewalStage; lockoutAt?: number } {
+  const boundary = cardBoundary(organization);
+  if (boundary === undefined) return { stage: "manual" };
+  const input = { state: organization.cardAutoPay, failedBoundary: organization.cardAutoPayFailedBoundary, boundary, providerPeriodEndsAt: organization.cardAutoPayPeriodEndsAt, now };
+  const stage = cardRenewalStage(input);
+  return stage === "manual" ? { stage } : { stage, lockoutAt: cardLockoutAt(input) };
+}
+
 /**
- * Card auto-pay for this gym and the invoice on its payment page: whether a
- * card checkout can start (and what it would charge), and the auto-pay state
+ * Card payment for this gym and the invoice on its payment page: whether a
+ * card checkout can start, how (`mode`), what it charges (dollar price, the
+ * 2% fee, the total; tax is added by Polar) and when, and the auto-pay state
  * the provider last reported. The availability rule itself lives in
- * `polarModel.cardCheckoutAvailability`.
+ * `polarModel.cardCheckoutAvailability`; every amount in
+ * `polarModel.cardChargeFor`.
  */
-export async function cardPaymentView(ctx: ReadContext, organization: Doc<"organizations">, row: Doc<"domainRecords"> | undefined, allowed: boolean): Promise<Data & { available: boolean; reason?: CardUnavailableReason; amountCents?: number }> {
+export async function cardPaymentView(ctx: ReadContext, organization: Doc<"organizations">, row: Doc<"domainRecords"> | undefined, allowed: boolean): Promise<Data & { available: boolean; reason?: CardUnavailableReason; amountCents?: number; mode?: string }> {
   const config = polarConfig(process.env);
-  const recurring = recurringTermMinor(organization, await loadPlanPrices(ctx));
+  const now = Date.now();
+  const invoice = row ? record(row.data) : undefined;
+  const recurring = recurringCardCharge(organization, await loadPlanPrices(ctx));
+  const invoiceCharge = invoice ? invoiceCardCharge(invoice, organization) : undefined;
+  const boundary = cardBoundary(organization);
   const availability = cardCheckoutAvailability({
     configured: config.checkoutReady,
     canPay: allowed,
     organizationStatus: organization.status,
     cardAutoPay: organization.cardAutoPay,
-    invoice: row ? record(row.data) : undefined,
-    recurringTermMinor: recurring,
+    invoice,
+    invoiceCharge,
+    recurringCharge: recurring,
+    ...(boundary !== undefined ? { renewalAt: boundary } : {}),
+    now,
   });
+  const autoPay = organization.cardAutoPay;
+  const renewal = config.checkoutReady || isLiveCardState(autoPay) ? cardRenewalFor(organization, now) : { stage: "manual" as const };
+  const schedule = invoice ? record(invoice.cardSchedule) : {};
   return {
     available: availability.available,
-    ...(availability.available ? { invoiceId: row?.publicId, amountCents: availability.amountCents, chargeCurrency: CARD_CHARGE_CURRENCY_CODE, jodFilsPerUsd: JOD_FILS_PER_USD } : { reason: availability.reason }),
-    ...(organization.cardAutoPay ? { autoPay: organization.cardAutoPay } : {}),
-    ...(organization.cardAutoPayPeriodEndsAt !== undefined && (organization.cardAutoPay === "active" || organization.cardAutoPay === "ending") ? { nextChargeAt: iso(organization.cardAutoPayPeriodEndsAt) } : {}),
-    // The provider's portal is where the card is changed or auto-renew stopped.
-    canManage: config.accessToken !== undefined && allowed && Boolean(organization.polarCustomerId) && organization.cardAutoPay !== undefined && organization.cardAutoPay !== "ended",
+    ...(availability.available ? {
+      mode: availability.mode,
+      ...(availability.mode !== "setup" ? { invoiceId: row?.publicId } : {}),
+      amountCents: availability.charge.totalCents,
+      baseCents: availability.charge.baseCents,
+      feeCents: availability.charge.feeCents,
+      listPriced: availability.charge.listPriced,
+      ...(availability.recurring ? { recurringCents: availability.recurring.totalCents, recurringBaseCents: availability.recurring.baseCents, recurringFeeCents: availability.recurring.feeCents } : {}),
+      trialDays: availability.trialDays,
+      firstChargeAt: iso(availability.firstChargeAt),
+      chargeCurrency: CARD_CHARGE_CURRENCY_CODE,
+      feeBasisPoints: CARD_FOREIGN_CURRENCY_FEE_BASIS_POINTS,
+    } : { reason: availability.reason }),
+    lockoutDays: CARD_PAYMENT_LOCKOUT_DAYS,
+    ...(autoPay ? { autoPay } : {}),
+    // The charge the card is waiting for, when this invoice is scheduled.
+    ...(typeof schedule.chargeAt === "string" && autoPay === "scheduled" ? { scheduledChargeAt: schedule.chargeAt, ...(typeof schedule.amountMinor === "number" ? { scheduledAmountCents: schedule.amountMinor, scheduledBaseCents: schedule.baseMinor, scheduledFeeCents: schedule.feeMinor } : {}) } : {}),
+    ...(organization.cardAutoPayPeriodEndsAt !== undefined && (autoPay === "active" || autoPay === "ending" || autoPay === "scheduled") ? { nextChargeAt: iso(organization.cardAutoPayPeriodEndsAt) } : {}),
+    ...(isLiveCardState(autoPay) && organization.cardAutoPayAmountCents !== undefined ? { nextChargeCents: organization.cardAutoPayPendingAmountCents ?? organization.cardAutoPayAmountCents } : {}),
+    // Between a failed card charge and the lockout day: the day access stops.
+    ...(renewal.stage === "failed" && renewal.lockoutAt !== undefined ? { lockoutAt: iso(renewal.lockoutAt) } : {}),
+    // Card auto-pay ended because the renewal stayed unpaid 3 days after the renewal date.
+    ...(organization.cardAutoPayEndedReason === "payment_failed" ? { endedReason: "payment_failed" } : {}),
+    // The provider's portal is where the card is changed or auto-pay stopped.
+    canManage: config.accessToken !== undefined && allowed && Boolean(organization.polarCustomerId) && isLiveCardState(autoPay),
   };
 }
 
@@ -403,7 +450,12 @@ async function checkoutView(ctx: ReadContext, actor: ActorContext): Promise<Data
   const row = await checkoutInvoiceRow(ctx, organization);
   const invoice = row ? record(row.data) : undefined;
   const renewal = invoice !== undefined && !isPlanChange(invoice) && text(invoice.cycleKey).startsWith("subscription:");
-  const accessEndsAt = invoice && !isPlanChange(invoice) ? invoiceAccessEndsAt(invoice) : undefined;
+  // A card renewal stops access three days after the renewal date (never the
+  // manual 21 days); every other invoice keeps the manual rule.
+  const cardRenewal = renewal && (isLiveCardState(organization.cardAutoPay) || organization.cardAutoPayFailedBoundary !== undefined) ? cardRenewalFor(organization, Date.now()) : undefined;
+  const accessEndsAt = invoice && !isPlanChange(invoice)
+    ? cardRenewal?.lockoutAt !== undefined && text(invoice.periodStart) === iso(cardBoundary(organization) ?? 0) ? cardRenewal.lockoutAt : invoiceAccessEndsAt(invoice)
+    : undefined;
   return {
     gym: {
       id: publicOrganizationId(organization),
@@ -427,7 +479,9 @@ async function checkoutView(ctx: ReadContext, actor: ActorContext): Promise<Data
     paymentRules: {
       paymentTermDays: PAYMENT_TERM_DAYS,
       manualAdvanceDays: MANUAL_PAYMENT_ADVANCE_DAYS,
-      cardGraceDays: CARD_RENEWAL_GRACE_DAYS,
+      // Kept under its first name for clients already released: the days
+      // after the renewal date a card gym has to pay before access stops.
+      cardGraceDays: CARD_PAYMENT_LOCKOUT_DAYS,
       ...(invoice && typeof invoice.dueAt === "string" ? { payBy: invoice.dueAt } : {}),
       ...(renewal && typeof invoice.periodStart === "string" ? { renewalDate: invoice.periodStart } : {}),
     },
@@ -1020,6 +1074,8 @@ export type BillingNotice = {
   accessEndsAt?: string;
   /** RIVET sent the last payment details back. */
   paymentReturned?: boolean;
+  /** The card charge for this renewal failed; access stops on `accessEndsAt` (3 days after the renewal date) unless it is paid. */
+  cardFailed?: boolean;
 };
 
 /**
@@ -1043,13 +1099,30 @@ export async function billingNotice(ctx: ReadContext, organization: Doc<"organiz
     return invoice.status === "paid" && (timestamp(invoice.periodEnd) ?? 0) > end;
   });
   if (paidAhead) return undefined;
+  // Card auto-pay will pay this renewal on the renewal date: nothing to warn
+  // about. Once the card charge has failed, the warning names the day access
+  // stops (3 days after the renewal date), not the manual-payment date.
+  const card = cardRenewalFor(organization, now);
+  if (card.stage === "hold") return undefined;
   const timeZone = organization.timezone || "Asia/Amman";
   const lastDay = now < end && localDay(now, timeZone) === localDay(end - 1, timeZone);
-  if (!lastDay && now < end) return undefined;
+  if (!lastDay && now < end && card.stage !== "failed") return undefined;
   const unpaid = nextUnpaidInvoice(rows);
   if (!unpaid) return undefined;
   const invoice = record(unpaid.data);
   const claim = record(invoice.paymentClaim);
+  if (card.stage === "failed" || card.stage === "lockout") {
+    return {
+      state: claim.status === "submitted" ? "payment_sent" : "overdue",
+      periodEndsAt: iso(end),
+      invoiceId: unpaid.publicId,
+      amountMinor: typeof invoice.amountMinor === "number" ? invoice.amountMinor : undefined,
+      currency: text(invoice.currency) || "JOD",
+      accessEndsAt: iso(card.lockoutAt ?? end),
+      cardFailed: true,
+      ...(claim.status === "rejected" ? { paymentReturned: true } : {}),
+    };
+  }
   return {
     state: claim.status === "submitted" ? "payment_sent" : lastDay ? "last_day" : "overdue",
     periodEndsAt: iso(end),

@@ -74,14 +74,17 @@ export const INVOICE_LEAD_DAYS = PAYMENT_TERM_DAYS + MANUAL_PAYMENT_ADVANCE_DAYS
 /** Days before an unpaid renewal invoice's due date on which it is reminded by email. */
 export const RENEWAL_REMINDER_DAYS = [7, 3, 1] as const;
 /**
- * A gym on card auto-pay is charged by the card provider. RIVET waits this
- * many days after the renewal date (or after the provider's own period end,
- * whichever is later) for the charge before it falls back to the manual
- * rules: a normal invoice with the full payment term.
+ * A gym on card auto-pay whose renewal is still unpaid (by card or any other
+ * method) this many days after its renewal date is suspended until it pays.
+ * Owner decision, 18 December 2026: "after 3 days if its not paid,
+ * subscription is over and they are locked out till they pay."
  *
- * ASSUMPTION awaiting the owner's confirmation (docs/19).
+ * LEGAL NOTE: the signed agreement (§02) says an invoice is payable within
+ * 14 days and access may be suspended only after 14 days overdue plus 7
+ * days' written notice. This rule is shorter; it needs a new agreement
+ * version or counsel sign-off before card payments are switched on (docs/19).
  */
-export const CARD_RENEWAL_GRACE_DAYS = 3;
+export const CARD_PAYMENT_LOCKOUT_DAYS = 3;
 
 /** Is it time to raise the renewal invoice for a term that starts at `boundary`? */
 export function renewalInvoiceDue(boundary: number, now: number): boolean {
@@ -146,21 +149,55 @@ export function renewalReminderDay(dueAt: number, now: number): number | undefin
   return passed.length > 0 ? Math.min(...passed) : undefined;
 }
 
-/** Card auto-pay as RIVET records it from the provider's subscription events. */
-export type CardAutoPayState = "active" | "ending" | "failed" | "ended";
+/**
+ * Card auto-pay as RIVET records it from the provider's subscription events.
+ * `scheduled`: the card is saved and first charged on the renewal date.
+ */
+export type CardAutoPayState = "scheduled" | "active" | "ending" | "failed" | "ended";
 
 /**
- * Whether the hourly job must leave this cycle to the card provider: no
- * early invoice, no reminders, no past-due marking. Only an `active` card
- * subscription holds, and only until the grace after the later of the
- * renewal date and the provider's own period end. `ending` (will not renew),
- * `failed` (past due at the provider) and `ended` fall back to the manual
- * rules straight away.
+ * The day a card gym's access stops if its renewal stays unpaid: three days
+ * after the renewal date. The provider may charge up to a day after the
+ * renewal instant (whole-day trials); its own period end counts then, never
+ * later.
  */
-export function cardAutoPayHolds(input: { state?: CardAutoPayState; boundary: number; providerPeriodEndsAt?: number; now: number }): boolean {
-  if (input.state !== "active") return false;
-  const expected = Math.max(input.boundary, input.providerPeriodEndsAt ?? input.boundary);
-  return input.now < expected + CARD_RENEWAL_GRACE_DAYS * DAY_MS;
+export function cardLockoutAt(input: { boundary: number; providerPeriodEndsAt?: number }): number {
+  const provider = input.providerPeriodEndsAt;
+  const charge = provider !== undefined && provider > input.boundary && provider <= input.boundary + DAY_MS ? provider : input.boundary;
+  return charge + CARD_PAYMENT_LOCKOUT_DAYS * DAY_MS;
+}
+
+/**
+ * Where a card gym's renewal for the term starting at `boundary` stands:
+ *
+ * - `manual`: not a card renewal. The manual rules apply (every gym when
+ *   card payments are off; a gym whose card auto-pay ended in an orderly way).
+ * - `hold`: the card will be charged; nothing is raised, reminded or marked
+ *   past due until the lockout day.
+ * - `failed`: the card charge failed; the gym keeps working, is warned, and
+ *   can pay the invoice any way until the lockout day.
+ * - `lockout`: the lockout day has come with the renewal unpaid.
+ */
+export type CardRenewalStage = "manual" | "hold" | "failed" | "lockout";
+
+export function cardRenewalStage(input: { state?: CardAutoPayState; failedBoundary?: number; boundary: number; providerPeriodEndsAt?: number; now: number }): CardRenewalStage {
+  const failedHere = input.failedBoundary === input.boundary;
+  const cardCycle = input.state === "scheduled" || input.state === "active" || failedHere;
+  if (!cardCycle) return "manual";
+  if (input.now >= cardLockoutAt(input)) return "lockout";
+  return failedHere ? "failed" : "hold";
+}
+
+/**
+ * The due date of a renewal invoice whose card auto-pay ended in an orderly
+ * way (the owner stopped it before the renewal date): the manual rules as if
+ * the invoice were raised now, never earlier than the date it already had.
+ * With fewer than 24 days left this is the transitional date (14 days to pay
+ * from today, at the latest 10 days before the renewal date when possible),
+ * never the 3-day card lockout.
+ */
+export function cardEndedManualDueAt(input: { boundary: number; previousDueAt?: number; now: number }): number {
+  return Math.max(input.previousDueAt ?? Number.NEGATIVE_INFINITY, manualRenewalDueAt({ boundary: input.boundary, issuedAt: input.now }));
 }
 
 /** The outgoing term a change interrupts, when the gym has paid for one. */

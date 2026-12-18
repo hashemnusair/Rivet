@@ -9,7 +9,7 @@ import { LocaleProvider } from "@/lib/i18n/provider";
 import { BillingCheckoutContent } from "./billing-checkout";
 import { cardNavigation } from "./card-payment";
 import { DAY_MS } from "../../../convex/subscriptionTerm";
-import { filsToUsdCents } from "../../../convex/polarModel";
+import { cardChargeFor } from "../../../convex/polarModel";
 
 const routerMock = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn(), prefetch: vi.fn() }));
 const navigation = vi.hoisted(() => ({ search: "" }));
@@ -210,23 +210,27 @@ describe("paying a renewal", () => {
     expect(await screen.findByTestId("manual-payment-rule")).toHaveTextContent("Pay by CliQ or bank transfer by 27 Feb 2027. Your paid term ends on 1 Mar 2027.");
   });
 
-  it("offers card with the US dollar amount, its dinar value, tax and auto-renewal stated, then leaves for the provider once", async () => {
+  it("offers card in US dollars with the fee on its own, the charge date, tax, auto-renewal and the 3-day rule, then leaves for the provider once", async () => {
     const go = vi.spyOn(cardNavigation, "go").mockImplementation(() => {});
     const { api, user } = await renderPage("owner", withRenewal);
     const option = await screen.findByTestId("card-pay-option");
     const invoice = renewalInvoice(api);
-    const cents = filsToUsdCents(invoice.amountMinor ?? 0);
-    const usd = `USD ${(cents / 100).toFixed(2)}`;
-    expect(option).toHaveTextContent(`You pay ${usd} now. That is the same as`);
-    expect(option).toHaveTextContent(/Cards are charged in US dollars\./);
+    const charge = cardChargeFor({ plan: (api as unknown as { db: { organization: { subscriptionPlan?: string } } }).db.organization.subscriptionPlan, interval: "monthly", lines: invoice.lines, amountMinor: invoice.amountMinor ?? 0 })!;
+    const money = (cents: number) => `USD ${(cents / 100).toFixed(2)}`;
+    const usd = money(charge.totalCents);
+    expect(option).toHaveAttribute("data-mode", "scheduled");
+    expect(option).toHaveTextContent("Card payments are priced in US dollars.");
+    expect(screen.getByTestId("card-price")).toHaveTextContent(`${money(charge.baseCents)} + ${money(charge.feeCents)} foreign currency fee (2%) = ${usd}`);
+    expect(option).toHaveTextContent(`Your card is saved now and charged ${usd} on 1 Mar 2027, your renewal date.`);
     expect(option).toHaveTextContent("Polar, our payment partner, adds any tax on its payment page, before you pay.");
-    expect(option).toHaveTextContent(`After that, your card is charged ${usd} every month, counted from today, until you stop it.`);
+    expect(option).toHaveTextContent(`After that, your card is charged ${usd} every month on your renewal date, until you stop it.`);
+    expect(screen.getByTestId("card-lockout-rule")).toHaveTextContent("If a card payment fails and is not paid within 3 days of your renewal date, your gym's access stops until it is paid.");
+    expect(option).not.toHaveTextContent(/same as/);
     // CliQ and bank transfer stay on offer beside the card.
     expect(screen.getByText("Or pay by CliQ or bank transfer")).toBeInTheDocument();
     expect(screen.getByTestId("manual-payment-rule")).toBeInTheDocument();
 
-    const pay = within(option).getByRole("button", { name: /^Pay .+ by card$/ });
-    expect(pay).toHaveTextContent(`Pay ${usd} by card`);
+    const pay = within(option).getByRole("button", { name: "Save card for 1 Mar 2027" });
     await user.click(pay);
     await waitFor(() => expect(go).toHaveBeenCalledWith(`/billing?card=mock-checkout&invoice=${encodeURIComponent(invoice.id)}`));
     expect(pay).toBeDisabled();
@@ -241,10 +245,10 @@ describe("paying a renewal", () => {
     const { api, user } = await renderPage("owner", withRenewal);
     const option = await screen.findByTestId("card-pay-option");
     vi.spyOn(api, "startCardAutoPay").mockRejectedValueOnce(Object.assign(new Error("Card payment is not available for this invoice. Pay by CliQ or bank transfer."), {}));
-    await user.click(within(option).getByRole("button", { name: /by card/ }));
+    await user.click(within(option).getByRole("button", { name: /Save card/ }));
     expect(await within(option).findByRole("alert")).toBeInTheDocument();
     expect(go).not.toHaveBeenCalled();
-    expect(within(option).getByRole("button", { name: /by card/ })).toBeEnabled();
+    expect(within(option).getByRole("button", { name: /Save card/ })).toBeEnabled();
   });
 
   it("says the card payment is being confirmed on return, never that it is paid, and updates when the invoice is paid", async () => {
@@ -279,22 +283,55 @@ describe("paying a renewal", () => {
       await api.simulateCardOutcome({ outcome: "active", periodEndsAt: "2027-04-01T08:00:00.000Z" });
     });
     const status = await screen.findByTestId("card-auto-pay");
-    expect(status).toHaveTextContent("Your card pays your RIVET invoices automatically. Next charge: 1 Apr 2027.");
+    expect(status).toHaveTextContent("Your card pays your RIVET invoices automatically. Next charge: USD 280.50 on 1 Apr 2027.");
     await user.click(within(status).getByRole("button", { name: "Manage card" }));
     await waitFor(() => expect(go).toHaveBeenCalledWith("/billing?card=mock-portal"));
   });
 
-  it("warns when the card failed and falls back to CliQ and bank transfer", async () => {
+  it("says when the saved card will be charged and offers nothing else to pay", async () => {
     await renderPage("owner", async (api) => {
-      api.setMockCardPaymentsEnabled(true);
-      await api.simulateCardOutcome({ outcome: "failed" });
       await withRenewal(api);
+      await api.simulateCardOutcome({ outcome: "scheduled", invoiceId: renewalInvoice(api).id });
     });
     const status = await screen.findByTestId("card-auto-pay");
-    expect(status).toHaveTextContent("Your last card payment did not go through. Update your card with Manage card, or pay by CliQ or bank transfer.");
-    expect(within(status).getByRole("button", { name: "Manage card" })).toBeInTheDocument();
+    expect(status).toHaveAttribute("data-state", "scheduled");
+    expect(status).toHaveTextContent(/Your card will be charged USD [\d.]+ on 1 Mar 2027\. You do not need to do anything now\./);
     expect(screen.queryByTestId("card-pay-option")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Send payment details" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Send payment details" })).not.toBeInTheDocument();
+  });
+
+  it("warns when the card renewal failed with the day access stops, and offers card, CliQ and bank transfer", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(RENEWAL_AT + DAY_MS);
+    try {
+      await renderPage("owner", async (api) => {
+        await withRenewal(api);
+        await api.simulateCardOutcome({ outcome: "scheduled", invoiceId: renewalInvoice(api).id });
+        await api.simulateCardOutcome({ outcome: "failed" });
+      });
+      const status = await screen.findByTestId("card-auto-pay");
+      expect(status).toHaveTextContent("Your card payment did not go through. Pay this invoice by card, CliQ or bank transfer by 4 Mar 2027, or your gym's access stops until it is paid.");
+      expect(within(status).getByRole("button", { name: "Manage card" })).toBeInTheDocument();
+      expect(screen.getByTestId("card-pay-option")).toHaveAttribute("data-mode", "one_time");
+      expect(screen.getByRole("button", { name: "Send payment details" })).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("turns card auto-pay on when there is nothing to pay", async () => {
+    const go = vi.spyOn(cardNavigation, "go").mockImplementation(() => {});
+    const { user } = await renderPage("owner", async (api) => {
+      await withRenewal(api);
+      await api.recordPlatformInvoicePayment({ invoiceId: renewalInvoice(api).id, reference: "CLIQ-1", reason: "Paid." });
+    });
+    const option = await screen.findByTestId("card-pay-option");
+    expect(option).toHaveAttribute("data-mode", "setup");
+    expect(option).toHaveTextContent("Card auto-pay");
+    expect(option).toHaveTextContent(/Your card is saved now and first charged USD [\d.]+ on/);
+    expect(screen.getByTestId("card-lockout-rule")).toBeInTheDocument();
+    await user.click(within(option).getByRole("button", { name: "Turn on card auto-pay" }));
+    await waitFor(() => expect(go).toHaveBeenCalledWith("/billing?card=mock-checkout"));
   });
 
   it("states the card offer and rule in Arabic", async () => {
@@ -303,7 +340,9 @@ describe("paying a renewal", () => {
     await withRenewal(result.api);
     await user.click(screen.getByRole("button", { name: "Show page" }));
     expect(await screen.findByTestId("manual-payment-rule")).toHaveTextContent(/قبل 10 أيام من موعد التجديد/);
-    expect(screen.getByTestId("card-pay-option")).toHaveTextContent(/بالدولار الأمريكي/);
-    expect(screen.getByRole("button", { name: /بالبطاقة/ })).toBeInTheDocument();
+    expect(screen.getByTestId("card-pay-option")).toHaveTextContent("تُسعَّر الدفعات بالبطاقة بالدولار الأمريكي.");
+    expect(screen.getByTestId("card-price")).toHaveTextContent(/رسوم العملة الأجنبية/);
+    expect(screen.getByTestId("card-lockout-rule")).toHaveTextContent("إذا لم تنجح دفعة بالبطاقة ولم تُدفع خلال 3 أيام من موعد التجديد، يتوقف وصول ناديك إلى أن تُدفع.");
+    expect(screen.getByRole("button", { name: /حفظ البطاقة للخصم في/ })).toBeInTheDocument();
   });
 });

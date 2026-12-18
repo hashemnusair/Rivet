@@ -161,9 +161,15 @@ export const communicationCompletion = {
         body: "We could not match the payment details you sent for this invoice. Read our message, then send the new details from the payment page.",
         action: "Send the new details",
       },
+      platform_card_payment_failed: {
+        subject: "Your card payment to RIVET did not go through",
+        body: "We could not charge your card for your RIVET renewal. Your gym keeps working for now. Pay the invoice by card, CliQ or bank transfer by the date below. If it is not paid by then, your gym's access stops until it is paid.",
+        action: "Pay now",
+      },
       platform_subscription_suspended: {
         subject: "Your RIVET subscription was suspended",
         body: "Your gym's RIVET subscription was suspended. Sign in to review the current status or contact RIVET support.",
+        bodyCard: "Your card payment for your RIVET renewal did not go through and was not paid within 3 days of your renewal date, so your gym's access has stopped. Pay the invoice by card, CliQ or bank transfer and your access comes back.",
         action: "View the account",
       },
       platform_subscription_cancelled: {

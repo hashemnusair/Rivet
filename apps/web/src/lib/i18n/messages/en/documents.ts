@@ -51,6 +51,7 @@ export const documents = {
   "suspensionNotice": "Under the subscription agreement, access may be suspended after 7 days' notice once an invoice is past due.",
   "paymentReference": "Payment reference {reference}.",
   "paidByCard": "Paid by card through {provider}: {charged} charged in US dollars, including any tax. Order {reference}.",
+  "paidByCardBreakdown": "Paid by card through {provider} in US dollars: {base} + {fee} foreign currency fee (2%) + {tax} tax = {charged} charged. Order {reference}.",
   "plan": "{plan} plan",
   "platformSubscription": "RIVET platform subscription",
   "subscriptionLine": "{plan}, {interval} subscription",

@@ -138,4 +138,19 @@ describe("invoice document", () => {
     const partial = JSON.stringify(invoicePdfBlocks(invoicePdfInput("INV-X", { ...stored, cardPayment: { orderId: "ord_123" } }, { name: "Gym" })));
     expect(partial).toContain("Payment reference ord_123.");
   });
+
+  it("prints the dollar price, the 2% foreign currency fee and tax of a card charge on their own", () => {
+    const stored = {
+      amountMinor: 199_000, currency: "JOD", status: "paid", paidAt: "2026-12-31T09:00:00.000Z", paymentReference: "ord_456", paymentMethod: "card",
+      cardPayment: { provider: "polar", orderId: "ord_456", currency: "USD", amountMinor: 29_450, taxAmountMinor: 1_400, baseAmountMinor: 27_500, feeAmountMinor: 550, paidAt: "2026-12-31T09:00:00.000Z" },
+      createdAt: "2026-12-07T09:00:00.000Z", dueAt: "2026-12-21T09:00:00.000Z", periodStart: "2026-12-31T09:00:00.000Z", periodEnd: "2027-01-31T09:00:00.000Z",
+    };
+    const projected = invoicePdfInput("INV-CARD2", stored, { name: "Forge Fitness Club" });
+    expect(projected.payment?.card).toEqual({ orderId: "ord_456", charged: "USD 294.50", base: "USD 275.00", fee: "USD 5.50", tax: "USD 14.00" });
+    expect(JSON.stringify(invoicePdfBlocks(projected))).toContain("Paid by card through Polar in US dollars: USD 275.00 + USD 5.50 foreign currency fee (2%) + USD 14.00 tax = USD 294.50 charged. Order ord_456.");
+    expect(JSON.stringify(invoicePdfBlocks(invoicePdfInput("INV-CARD2", stored, { name: "Gym" }, { locale: "ar" })))).toContain("رسوم العملة الأجنبية (2%)");
+    // Parts that do not add up to the charge print the total only.
+    const odd = invoicePdfInput("INV-CARD3", { ...stored, cardPayment: { ...stored.cardPayment, feeAmountMinor: 551 } }, { name: "Gym" });
+    expect(odd.payment?.card).toEqual({ orderId: "ord_456", charged: "USD 294.50" });
+  });
 });

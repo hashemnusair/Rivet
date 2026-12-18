@@ -575,7 +575,7 @@ export class ConvexGymOSApi implements GymOSApi {
   getBillingCheckout(organizationId?: string): Promise<BillingCheckout> { return this.query("billing.checkout", { organizationId }); }
   submitPlatformPayment(input: SubmitPlatformPaymentInput): Promise<BillingCheckout> { return this.mutate("billing.payment.submit", input); }
   requestPaymentCorrection(input: { invoiceId: string; reason: string; organizationId?: string }): Promise<BillingCheckout> { return this.mutate("billing.payment.correction_request", input); }
-  startCardAutoPay(input: { invoiceId: string; organizationId?: string }): Promise<{ checkoutUrl: string }> { return this.billingAction(api.polar.startCardCheckout, input); }
+  startCardAutoPay(input: { invoiceId?: string; setup?: boolean; organizationId?: string }): Promise<{ checkoutUrl: string }> { return this.billingAction(api.polar.startCardCheckout, input); }
   openCardPortal(input: { organizationId?: string } = {}): Promise<{ portalUrl: string }> { return this.billingAction(api.polar.openCardPortal, input); }
   getBillingPlans(): Promise<BillingPlans> { return this.query("billing.plans"); }
   requestPlanChange(input: { plan: PlatformSaasPlan["name"]; organizationId?: string }): Promise<BillingCheckout> { return this.mutate("billing.plan_change.request", input); }

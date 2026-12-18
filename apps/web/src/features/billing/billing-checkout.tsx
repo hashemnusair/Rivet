@@ -191,13 +191,18 @@ function Checkout({ checkout, fullAccess, cardReturn }: { checkout: BillingCheck
           action={fullAccess ? <Button asChild variant="secondary"><Link href="/dashboard">{t("commerce.checkout.backToDashboard")}</Link></Button> : undefined}
         />
         <CardAutoPayStatus card={checkout.card} organizationId={checkout.gym.id} />
+        {/* Nothing to pay now: the owner can still turn on card auto-pay for the next renewal. */}
+        {checkout.card?.available && checkout.card.mode === "setup" && cardReturn !== "returned" ? <CardPayOption checkout={checkout} /> : null}
+        {cardReturn ? <CardReturnNote state={cardReturn} /> : null}
       </div>
     );
   }
 
   const claim = invoice.paymentClaim;
   // While a card payment is being confirmed, offering card again invites a second charge.
-  const offerCard = Boolean(checkout.card?.available) && cardReturn !== "returned";
+  const offerCard = Boolean(checkout.card?.available) && checkout.card?.mode !== "setup" && cardReturn !== "returned";
+  // The card is saved and charged on the renewal date: paying another way now would pay twice.
+  const scheduledForCard = checkout.card?.autoPay === "scheduled" && checkout.card.scheduledChargeAt !== undefined && checkout.card.lockoutAt === undefined;
   return (
     <div>
       <h1 className="max-w-2xl text-[clamp(1.7rem,3.4vw,2.4rem)] font-semibold leading-tight tracking-[-0.02em]">{t(`commerce.checkout.title.${kind}`, { plan: isolate(upgradeTo ?? "") })}</h1>
@@ -209,7 +214,7 @@ function Checkout({ checkout, fullAccess, cardReturn }: { checkout: BillingCheck
           <CardAutoPayStatus card={checkout.card} organizationId={checkout.gym.id} />
           {claim?.status === "submitted" ? (
             <ClaimSent checkout={checkout} outcome={outcome} fullAccess={fullAccess} />
-          ) : !checkout.canPay ? (
+          ) : scheduledForCard ? null : !checkout.canPay ? (
             <StatePanel title={t("commerce.checkout.ownerOnly.title")} description={t("commerce.checkout.ownerOnly.body")} />
           ) : (
             <>

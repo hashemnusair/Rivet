@@ -201,10 +201,21 @@ export default defineSchema({
     // period end; `cardAutoPayProviderUpdatedAt` orders out-of-order events.
     polarCustomerId: v.optional(v.string()),
     polarSubscriptionId: v.optional(v.string()),
-    cardAutoPay: v.optional(v.union(v.literal("active"), v.literal("ending"), v.literal("failed"), v.literal("ended"))),
+    // `scheduled`: the card is saved and first charged on the renewal date.
+    cardAutoPay: v.optional(v.union(v.literal("scheduled"), v.literal("active"), v.literal("ending"), v.literal("failed"), v.literal("ended"))),
     cardAutoPayPeriodEndsAt: v.optional(v.number()),
     cardAutoPayProviderUpdatedAt: v.optional(v.number()),
     cardAutoPayUpdatedAt: v.optional(v.number()),
+    // The recurring price Polar has (USD cents, fee included), and the one
+    // RIVET asked for from the next period after a plan change.
+    cardAutoPayAmountCents: v.optional(v.number()),
+    cardAutoPayPendingAmountCents: v.optional(v.number()),
+    // The renewal date whose card charge failed: the 3-day lockout counts from it.
+    cardAutoPayFailedBoundary: v.optional(v.number()),
+    // Why card auto-pay ended, when RIVET knows: `payment_failed` (3-day
+    // lockout), `cancelled` (the owner stopped it), `paid_elsewhere`,
+    // `suspended`, `duplicate`.
+    cardAutoPayEndedReason: v.optional(v.string()),
     // Platform archive markers are authoritative lifecycle facts. Archiving
     // suspends access but intentionally leaves all tenant records intact.
     archivedAt: v.optional(v.number()),

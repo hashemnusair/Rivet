@@ -7,7 +7,7 @@ declare global { interface ImportMeta { glob(pattern: string): Record<string, ()
 const modules = import.meta.glob("./**/*.ts");
 const operation = (name: string, input: Record<string, unknown> = {}) => ({ operation: name, input, correlationId: `cor-test-${name}` });
 
-async function seed(t: TestConvex<typeof schema>, options: { interval: "monthly" | "annual"; status: "trial" | "active"; boundary: number; card?: { state: "active" | "ending" | "failed" | "ended"; periodEndsAt?: number } }) {
+async function seed(t: TestConvex<typeof schema>, options: { interval: "monthly" | "annual"; status: "trial" | "active"; boundary: number; card?: { state: "scheduled" | "active" | "ending" | "failed" | "ended"; periodEndsAt?: number; failedBoundary?: number } }) {
   await t.run(async (ctx) => {
     const now = options.boundary - 10 * 86_400_000;
     const organization = await ctx.db.insert("organizations", {
@@ -19,7 +19,7 @@ async function seed(t: TestConvex<typeof schema>, options: { interval: "monthly"
       billingInterval: options.interval,
       subscriptionStartedAt: options.status === "trial" ? options.boundary - 30 * 86_400_000 : options.boundary - 31 * 86_400_000,
       ...(options.status === "trial" ? { trialEndsAt: options.boundary } : { currentPeriodEndsAt: options.boundary }),
-      ...(options.card ? { cardAutoPay: options.card.state, polarCustomerId: "polar-customer", polarSubscriptionId: "polar-sub", ...(options.card.periodEndsAt !== undefined ? { cardAutoPayPeriodEndsAt: options.card.periodEndsAt } : {}) } : {}),
+      ...(options.card ? { cardAutoPay: options.card.state, polarCustomerId: "polar-customer", polarSubscriptionId: "polar-sub", ...(options.card.periodEndsAt !== undefined ? { cardAutoPayPeriodEndsAt: options.card.periodEndsAt } : {}), ...(options.card.failedBoundary !== undefined ? { cardAutoPayFailedBoundary: options.card.failedBoundary } : {}) } : {}),
       timezone: "UTC",
       currency: "JOD",
       createdAt: now,
@@ -219,41 +219,100 @@ describe("subscription reconciliation lifecycle", () => {
     expect(invoice?.data).toMatchObject({ status: "open", dueAt: new Date(boundary).toISOString() });
   });
 
-  it("leaves an active card auto-pay cycle to the card provider, then falls back to a normal invoice with 14 days", async () => {
+  const cardState = async (t: TestConvex<typeof schema>) => await t.run(async (ctx) => ({
+    organization: (await ctx.db.query("organizations").withIndex("by_public_id", (q) => q.eq("publicId", "org-reconcile")).unique())!,
+    listing: await ctx.db.query("domainRecords").withIndex("by_entity_type", (q) => q.eq("entityType", "marketplaceGym")).unique(),
+    invoices: await ctx.db.query("domainRecords").withIndex("by_entity_type", (q) => q.eq("entityType", "platformInvoice")).collect(),
+    emails: await ctx.db.query("operationalEmailDeliveries").collect(),
+    audits: (await ctx.db.query("platformAuditEvents").collect()).filter((event) => event.actorPublicId === "system:subscription-reconciliation"),
+  }));
+
+  for (const state of ["scheduled", "active"] as const) {
+    it(`leaves a ${state} card renewal to the card until 3 days after the renewal date, then stops access`, async () => {
+      const t = convexTest(schema, modules);
+      const day = 86_400_000;
+      const boundary = Date.parse("2026-08-31T12:00:00.000Z");
+      await seed(t, { interval: "monthly", status: "active", boundary, card: { state, periodEndsAt: boundary } });
+      for (const now of [boundary - 24 * day, boundary - 10 * day, boundary, boundary + 3 * day - 1]) {
+        expect(await t.mutation(internal.subscriptionReconciliation.reconcile, { now })).toMatchObject({ invoicesCreated: 0, markedPastDue: 0, suspended: 0 });
+      }
+      expect(await t.query(internal.subscriptionReconciliation.preview, { now: boundary })).toMatchObject({ organizationsHeldForCard: 1, invoicesToCreate: 0, organizationsToSuspend: 0 });
+      let after = await cardState(t);
+      expect(after.invoices).toHaveLength(0);
+      expect(after.emails).toHaveLength(0);
+      expect(after.organization).toMatchObject({ status: "active" });
+
+      // No card payment 3 days after the renewal date: access stops.
+      const lockout = boundary + 3 * day;
+      expect(await t.query(internal.subscriptionReconciliation.preview, { now: lockout })).toMatchObject({ organizationsHeldForCard: 0, invoicesToCreate: 1, organizationsToSuspend: 1 });
+      expect(await t.mutation(internal.subscriptionReconciliation.reconcile, { now: lockout })).toMatchObject({ invoicesCreated: 1, markedPastDue: 1, suspended: 1 });
+      after = await cardState(t);
+      expect(after.organization).toMatchObject({ status: "suspended", cardAutoPayEndedReason: "payment_failed" });
+      expect(after.listing?.data).toMatchObject({ subscriptionStatus: "suspended", isPublic: false });
+      expect(after.invoices[0]!.data).toMatchObject({ status: "past_due", issuedBy: "card_payment_failed", amountMinor: 199_000, dueAt: new Date(lockout).toISOString(), periodStart: new Date(boundary).toISOString() });
+      // One email: the suspension, saying it was the card renewal.
+      expect(after.emails.map((row) => row.kind)).toEqual(["platform_subscription_suspended"]);
+      expect(after.emails[0]).toMatchObject({ templateVersion: "platform-subscription-suspended-card-v1" });
+      expect(after.emails[0]!.text).toContain("was not paid within 3 days of your renewal date");
+      expect(after.audits.map((event) => event.action).sort()).toEqual(["subscription.invoice.created", "subscription.suspended"]);
+      expect(after.audits.find((event) => event.action === "subscription.suspended")).toMatchObject({ after: expect.objectContaining({ organizationStatus: "suspended", isPublic: false, cardAutoPayEndedReason: "payment_failed" }) });
+      expect(await t.mutation(internal.subscriptionReconciliation.reconcile, { now: lockout + day })).toMatchObject({ suspended: 0 });
+
+      // Paying the invoice any way brings the gym back through the normal settle path.
+      const admin = t.withIdentity({ subject: "clerk-admin-reconcile" });
+      await admin.mutation(api.domain.mutate, operation("platform.invoice.payment", { invoiceId: after.invoices[0]!.publicId, reference: "CLIQ-CARD-1", reason: "CliQ received after the card failed." }));
+      after = await cardState(t);
+      expect(after.organization).toMatchObject({ status: "active" });
+      expect(after.invoices[0]!.data).toMatchObject({ status: "paid" });
+    });
+  }
+
+  it("gives a failed card charge until the lockout day with no reminders or past due, and counts from Polar's charge up to a day late", async () => {
     const t = convexTest(schema, modules);
     const day = 86_400_000;
     const boundary = Date.parse("2026-08-31T12:00:00.000Z");
-    await seed(t, { interval: "monthly", status: "active", boundary, card: { state: "active", periodEndsAt: boundary - 20 * day } });
-    const invoices = async () => await t.run(async (ctx) => await ctx.db.query("domainRecords").withIndex("by_entity_type", (q) => q.eq("entityType", "platformInvoice")).collect());
-    const organization = async () => await t.run(async (ctx) => await ctx.db.query("organizations").withIndex("by_public_id", (q) => q.eq("publicId", "org-reconcile")).unique());
-
-    for (const now of [boundary - 24 * day, boundary - 10 * day, boundary, boundary + 3 * day - 1]) {
+    const charged = boundary + 6 * 3_600_000;
+    await seed(t, { interval: "monthly", status: "active", boundary, card: { state: "failed", periodEndsAt: charged, failedBoundary: boundary } });
+    await t.run(async (ctx) => {
+      const organization = (await ctx.db.query("organizations").withIndex("by_public_id", (q) => q.eq("publicId", "org-reconcile")).unique())!;
+      await ctx.db.insert("domainRecords", { organizationId: organization._id, entityType: "platformInvoice", publicId: "INV-FAILED", createdAt: charged, updatedAt: charged, data: { id: "INV-FAILED", gym: "Reconcile Gym", amountMinor: 249_000, currency: "JOD", status: "open", issuedBy: "card_payment_failed", issuedAt: new Date(charged).toISOString(), dueAt: new Date(charged + 3 * day).toISOString(), periodStart: new Date(boundary).toISOString(), periodEnd: new Date(boundary + 30 * day).toISOString(), cycleKey: `subscription:org-reconcile:monthly:${boundary}`, billingInterval: "monthly" } });
+    });
+    for (const now of [charged, charged + 2 * day, charged + 3 * day - 1]) {
       expect(await t.mutation(internal.subscriptionReconciliation.reconcile, { now })).toMatchObject({ invoicesCreated: 0, markedPastDue: 0, suspended: 0 });
     }
-    expect(await t.query(internal.subscriptionReconciliation.preview, { now: boundary })).toMatchObject({ organizationsHeldForCard: 1, invoicesToCreate: 0 });
-    expect(await invoices()).toHaveLength(0);
-    expect(await t.run(async (ctx) => (await ctx.db.query("operationalEmailDeliveries").collect()).length)).toBe(0);
-    expect(await organization()).toMatchObject({ status: "active" });
-
-    // The charge did not arrive within the grace: a normal invoice with the agreement's 14 days.
-    const fallback = boundary + 3 * day;
-    expect(await t.mutation(internal.subscriptionReconciliation.reconcile, { now: fallback })).toMatchObject({ invoicesCreated: 1 });
-    expect((await invoices())[0]!.data).toMatchObject({ status: "open", dueAt: new Date(fallback + 14 * day).toISOString() });
-    await t.mutation(internal.subscriptionReconciliation.reconcile, { now: fallback + 14 * day - 1 });
-    expect(await organization()).toMatchObject({ status: "active" });
-    await t.mutation(internal.subscriptionReconciliation.reconcile, { now: fallback + 14 * day });
-    expect(await organization()).toMatchObject({ status: "past_due" });
-    expect(await t.mutation(internal.subscriptionReconciliation.reconcile, { now: fallback + 35 * day - 1 })).toMatchObject({ suspended: 0 });
-    expect(await t.mutation(internal.subscriptionReconciliation.reconcile, { now: fallback + 35 * day })).toMatchObject({ suspended: 1 });
+    let after = await cardState(t);
+    expect(after.organization.status).toBe("active");
+    expect(after.invoices[0]!.data).toMatchObject({ status: "open" });
+    expect(after.emails).toHaveLength(0);
+    expect(await t.mutation(internal.subscriptionReconciliation.reconcile, { now: charged + 3 * day })).toMatchObject({ invoicesCreated: 0, markedPastDue: 1, suspended: 1 });
+    after = await cardState(t);
+    expect(after.organization.status).toBe("suspended");
   });
 
-  it("waits for the card provider's own later period end before falling back", async () => {
+  it("holds the lockout for review when the gym has sent payment details", async () => {
     const t = convexTest(schema, modules);
     const day = 86_400_000;
     const boundary = Date.parse("2026-08-31T12:00:00.000Z");
-    await seed(t, { interval: "monthly", status: "active", boundary, card: { state: "active", periodEndsAt: boundary + 5 * day } });
-    expect(await t.mutation(internal.subscriptionReconciliation.reconcile, { now: boundary + 8 * day - 1 })).toMatchObject({ invoicesCreated: 0 });
-    expect(await t.mutation(internal.subscriptionReconciliation.reconcile, { now: boundary + 8 * day })).toMatchObject({ invoicesCreated: 1 });
+    await seed(t, { interval: "monthly", status: "active", boundary, card: { state: "failed", periodEndsAt: boundary, failedBoundary: boundary } });
+    await t.run(async (ctx) => {
+      const organization = (await ctx.db.query("organizations").withIndex("by_public_id", (q) => q.eq("publicId", "org-reconcile")).unique())!;
+      await ctx.db.insert("domainRecords", { organizationId: organization._id, entityType: "platformInvoice", publicId: "INV-FAILED", createdAt: boundary, updatedAt: boundary, data: { id: "INV-FAILED", gym: "Reconcile Gym", amountMinor: 249_000, currency: "JOD", status: "open", issuedAt: new Date(boundary).toISOString(), dueAt: new Date(boundary + 3 * day).toISOString(), periodStart: new Date(boundary).toISOString(), periodEnd: new Date(boundary + 30 * day).toISOString(), cycleKey: `subscription:org-reconcile:monthly:${boundary}`, billingInterval: "monthly", paymentClaim: { status: "submitted", method: "cliq", reference: "CLIQ-9", payerName: "Owner", paidOn: "2026-09-01", amountMinor: 249_000, submittedAt: new Date(boundary + day).toISOString() } } });
+    });
+    expect(await t.query(internal.subscriptionReconciliation.preview, { now: boundary + 3 * day })).toMatchObject({ organizationsToSuspend: 0, paymentReviewsRequired: 1 });
+    expect(await t.mutation(internal.subscriptionReconciliation.reconcile, { now: boundary + 3 * day })).toMatchObject({ suspended: 0 });
+    const after = await cardState(t);
+    expect(after.organization.status).toBe("active");
+    expect(after.audits.map((event) => event.action)).toContain("subscription.payment_review_required");
+  });
+
+  it("treats a failure for an earlier renewal (paid since) as manual", async () => {
+    const t = convexTest(schema, modules);
+    const day = 86_400_000;
+    const boundary = Date.parse("2026-08-31T12:00:00.000Z");
+    await seed(t, { interval: "monthly", status: "active", boundary, card: { state: "failed", failedBoundary: boundary - 30 * day } });
+    expect(await t.mutation(internal.subscriptionReconciliation.reconcile, { now: boundary - 24 * day })).toMatchObject({ invoicesCreated: 1 });
+    const invoice = await t.run(async (ctx) => await ctx.db.query("domainRecords").withIndex("by_entity_type", (q) => q.eq("entityType", "platformInvoice")).unique());
+    expect(invoice?.data).toMatchObject({ dueAt: new Date(boundary - 10 * day).toISOString() });
   });
 
   for (const state of ["ending", "failed", "ended"] as const) {

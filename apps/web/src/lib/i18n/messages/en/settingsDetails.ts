@@ -330,6 +330,7 @@ export const settingsDetails = {
   "viewInvoice": "View invoice {number}",
   "ownerContact": "{name} (owner)",
   "paymentNotMatchedEmail": "RIVET payment not matched",
+  "cardPaymentFailedEmail": "RIVET card payment failed",
   "unitDays": "days",
   "unitMinutes": "minutes",
   "unitHours": "hours",

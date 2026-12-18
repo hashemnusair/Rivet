@@ -1,6 +1,7 @@
 "use client";
 
 import { CreditCard } from "lucide-react";
+import Link from "next/link";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import type { BillingCheckout, GymOSApi } from "@/lib/api/GymOSApi";
@@ -51,35 +52,76 @@ export function cardReturnFrom(value: string | null): CardReturn | undefined {
 }
 
 /**
- * Pay by card: what is charged, in which currency, that tax is added by the
- * provider and that it renews by itself, all before the owner leaves RIVET.
+ * The card price as the owner sees it before paying: the dollar price, the
+ * foreign currency fee on its own and the total. Card payments are priced in
+ * US dollars (polarModel.cardChargeFor); tax is added by the provider.
  */
-export function CardPayOption({ checkout }: { checkout: BillingCheckout }) {
+function useCardPrice(card: NonNullable<BillingCheckout["card"]>) {
   const { t, isolateLtr } = useLocale();
   const f = useFormat();
+  const currency = card.chargeCurrency ?? "USD";
+  const money = (amount: number) => isolateLtr(f.money({ amount, currency }));
+  const total = money(card.amountCents ?? 0);
+  const rate = isolateLtr(`${(card.feeBasisPoints ?? 200) / 100}%`);
+  const breakdown = card.baseCents !== undefined && card.feeCents !== undefined
+    ? t("commerce.card.price", { base: money(card.baseCents), fee: money(card.feeCents), rate, total })
+    : undefined;
+  const recurring = card.recurringCents !== undefined ? money(card.recurringCents) : total;
+  const recurringBreakdown = card.recurringCents !== undefined && card.recurringBaseCents !== undefined && card.recurringFeeCents !== undefined && card.recurringCents !== card.amountCents
+    ? t("commerce.card.price", { base: money(card.recurringBaseCents), fee: money(card.recurringFeeCents), rate, total: recurring })
+    : undefined;
+  return { total, breakdown, recurring, recurringBreakdown };
+}
+
+/**
+ * Pay by card: what is charged and when, in US dollars with the foreign
+ * currency fee on its own line, that tax is added by the provider, whether it
+ * renews by itself, and the 3-day rule, all before the owner leaves RIVET.
+ */
+export function CardPayOption({ checkout }: { checkout: BillingCheckout }) {
+  const { t } = useLocale();
+  const f = useFormat();
   const card = checkout.card!;
-  const invoice = checkout.invoice!;
-  const usd = isolateLtr(f.money({ amount: card.amountCents ?? 0, currency: card.chargeCurrency ?? "USD" }));
-  const jod = isolateLtr(f.money({ amount: invoice.amountMinor ?? 0, currency: invoice.currency ?? "JOD" }));
+  const invoice = checkout.invoice;
+  // An older backend sends no mode: it charges now and renews by card.
+  const mode = card.mode ?? "now";
+  const price = useCardPrice(card);
   const cadence = t(checkout.gym.billingInterval === "annual" ? "commerce.lines.year" : "commerce.lines.month");
+  const date = card.firstChargeAt ? f.date(card.firstChargeAt) : undefined;
+  const setup = mode === "setup";
   const redirect = useProviderRedirect(
-    (api) => api.startCardAutoPay({ invoiceId: card.invoiceId ?? invoice.id, organizationId: checkout.gym.id }),
+    (api) => api.startCardAutoPay(setup ? { setup: true, organizationId: checkout.gym.id } : { invoiceId: card.invoiceId ?? invoice?.id, organizationId: checkout.gym.id }),
     (result) => result.checkoutUrl,
   );
+  const when = mode === "scheduled" || setup
+    ? date ? t(setup ? "commerce.card.setupCharge" : "commerce.card.chargeOn", { usd: price.total, date }) : undefined
+    : t("commerce.card.chargeNow", { usd: price.total });
+  const later = mode === "one_time"
+    ? card.autoPay === "active" || card.autoPay === "scheduled" || card.autoPay === "ending"
+      ? t("commerce.card.oneTimeAutoPay", { usd: price.recurring })
+      : t("commerce.card.oneTime")
+    : t("commerce.card.renews", { usd: price.recurring, cadence });
+  const button = setup
+    ? t("commerce.card.setupButton")
+    : mode === "scheduled" && date ? t("commerce.card.payScheduled", { date }) : t("commerce.card.pay", { usd: price.total });
   return (
-    <section aria-labelledby="pay-card" className="rounded-lg border border-line bg-surface p-5" data-testid="card-pay-option">
+    <section aria-labelledby="pay-card" className="rounded-lg border border-line bg-surface p-5" data-testid="card-pay-option" data-mode={mode}>
       <h2 id="pay-card" className="flex items-center gap-2 text-[17px] font-semibold tracking-tight">
         <CreditCard className="size-4 text-ink-3" aria-hidden />
-        {t("commerce.card.title")}
+        {t(setup ? "commerce.card.setupTitle" : "commerce.card.title")}
       </h2>
       <ul className="mt-3 grid gap-2 text-[14px] leading-relaxed text-ink-2">
-        <li>{t("commerce.card.amount", { usd, jod })}</li>
+        <li>{t("commerce.card.priced")}</li>
+        {price.breakdown ? <li data-testid="card-price">{price.breakdown}</li> : null}
+        {when ? <li>{when}</li> : null}
         {POLAR_TAX_BEHAVIOR === "exclusive" ? <li>{t("commerce.card.tax", { provider: CARD_PROVIDER })}</li> : null}
-        <li>{t("commerce.card.renews", { usd, cadence })}</li>
+        <li>{later}</li>
+        {price.recurringBreakdown && mode !== "one_time" ? <li>{t("commerce.card.renewsPrice", { price: price.recurringBreakdown })}</li> : null}
+        <li data-testid="card-lockout-rule">{t("commerce.card.lockoutRule")}</li>
       </ul>
       <div className="mt-4 flex flex-wrap items-center gap-3">
         <Button size="lg" onClick={redirect.start} loading={redirect.busy} disabled={redirect.busy}>
-          {t("commerce.card.pay", { usd })}
+          {button}
         </Button>
         <p className="text-[12.5px] text-ink-3">{t("commerce.card.leave", { provider: CARD_PROVIDER })}</p>
       </div>
@@ -103,41 +145,64 @@ export function CardReturnNote({ state }: { state: CardReturn }) {
  * way to change the card or stop it. Shows nothing when the gym does not pay
  * by card (or card payments are off).
  */
-export function CardAutoPayStatus({ card, organizationId, className }: { card?: BillingCheckout["card"]; organizationId?: string; className?: string }) {
-  const { t } = useLocale();
+export function CardAutoPayStatus({ card, organizationId, className, payHref }: { card?: BillingCheckout["card"]; organizationId?: string; className?: string; /** Where to pay a failed card renewal, on screens other than the payment page. */ payHref?: string }) {
+  const { t, isolateLtr } = useLocale();
   const f = useFormat();
   const redirect = useProviderRedirect(
     (api) => api.openCardPortal(organizationId ? { organizationId } : {}),
     (result) => result.portalUrl,
   );
   const state = card?.autoPay;
-  if (!card || (state !== "active" && state !== "ending" && state !== "failed")) return null;
+  const endedForFailure = card?.endedReason === "payment_failed";
+  if (!card || (state !== "active" && state !== "ending" && state !== "failed" && state !== "scheduled" && !endedForFailure)) return null;
+  const money = (amount: number) => isolateLtr(f.money({ amount, currency: card.chargeCurrency ?? "USD" }));
   const date = card.nextChargeAt ? f.date(card.nextChargeAt) : undefined;
-  const body = state === "active"
-    ? [t("commerce.card.status.active"), date ? t("commerce.card.status.next", { date }) : undefined].filter(Boolean).join(" ")
-    : state === "ending"
-      ? date ? t("commerce.card.status.ending", { date }) : t("commerce.card.status.endingNoDate")
-      : t("commerce.card.status.failed");
+  const scheduledDate = card.scheduledChargeAt ? f.date(card.scheduledChargeAt) : date;
+  const scheduledAmount = card.scheduledAmountCents ?? card.nextChargeCents;
+  const nextAmount = card.nextChargeCents;
+  // A failed renewal names the day access stops; once card auto-pay has ended for it, the gym pays the invoice another way or by card.
+  const failed = endedForFailure || state === "failed" || card.lockoutAt !== undefined;
+  const body = endedForFailure
+    ? t("commerce.card.status.endedFailed")
+    : card.lockoutAt
+      ? t("commerce.card.status.failedUntil", { date: f.date(card.lockoutAt) })
+      : state === "scheduled"
+        ? scheduledDate
+          ? scheduledAmount !== undefined ? t("commerce.card.status.scheduled", { usd: money(scheduledAmount), date: scheduledDate }) : t("commerce.card.status.scheduledNoAmount", { date: scheduledDate })
+          : t("commerce.card.status.active")
+        : state === "active"
+          ? [t("commerce.card.status.active"), date ? nextAmount !== undefined ? t("commerce.card.status.nextAmount", { usd: money(nextAmount), date }) : t("commerce.card.status.next", { date }) : undefined].filter(Boolean).join(" ")
+          : state === "ending"
+            ? date ? t("commerce.card.status.ending", { date }) : t("commerce.card.status.endingNoDate")
+            : t("commerce.card.status.failed");
+  const shownState = endedForFailure ? "ended" : state;
   return (
     <section
       aria-labelledby="card-auto-pay"
       data-testid="card-auto-pay"
-      data-state={state}
-      className={cn("flex flex-wrap items-center justify-between gap-3 rounded-md border px-4 py-3", state === "failed" ? "border-danger/30 bg-danger-bg" : "border-line bg-surface", className)}
+      data-state={shownState}
+      className={cn("flex flex-wrap items-center justify-between gap-3 rounded-md border px-4 py-3", failed ? "border-danger/30 bg-danger-bg" : "border-line bg-surface", className)}
     >
       <div className="min-w-0">
         <h2 id="card-auto-pay" className="flex items-center gap-2 text-[13.5px] font-semibold">
           <CreditCard className="size-4 text-ink-3" aria-hidden />
           {t("commerce.card.status.title")}
         </h2>
-        <p className="mt-0.5 text-[13px] text-ink-2" role={state === "failed" ? "alert" : undefined}>{body}</p>
+        <p className="mt-0.5 text-[13px] text-ink-2" role={failed ? "alert" : undefined}>{body}</p>
         {redirect.error ? <p role="alert" className="mt-1 text-[13px] text-danger">{redirect.error}</p> : null}
       </div>
-      {card.canManage ? (
-        <Button size="sm" variant="secondary" onClick={redirect.start} loading={redirect.busy} disabled={redirect.busy}>
-          {t("commerce.card.manage")}
-        </Button>
-      ) : null}
+      <div className="flex flex-wrap items-center gap-2">
+        {failed && payHref ? (
+          <Button asChild size="sm" variant="danger">
+            <Link href={payHref}>{t("commerce.notice.pay")}</Link>
+          </Button>
+        ) : null}
+        {card.canManage ? (
+          <Button size="sm" variant="secondary" onClick={redirect.start} loading={redirect.busy} disabled={redirect.busy}>
+            {t("commerce.card.manage")}
+          </Button>
+        ) : null}
+      </div>
     </section>
   );
 }

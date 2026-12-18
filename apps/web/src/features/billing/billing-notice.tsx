@@ -22,6 +22,12 @@ function useNoticeCopy(notice: BillingNotice) {
   // The stop date is the first day RIVET may stop access. Once it has passed
   // the warning must not promise a day that is already behind us.
   const stopPassed = notice.accessEndsAt === undefined || Date.parse(notice.accessEndsAt) <= shownAt;
+  if (notice.cardFailed) {
+    return {
+      title: t("commerce.notice.cardFailed.title"),
+      body: stopPassed ? t("commerce.notice.overdue.bodyStopPassed", { id, amount }) : t("commerce.notice.cardFailed.body", { id, amount, date: f.date(notice.accessEndsAt) }),
+    };
+  }
   return {
     title: t("commerce.notice.overdue.title"),
     body: stopPassed ? t("commerce.notice.overdue.bodyStopPassed", { id, amount }) : t("commerce.notice.overdue.body", { id, amount, date: f.date(notice.accessEndsAt) }),

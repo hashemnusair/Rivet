@@ -8,6 +8,7 @@ import type { Doc } from "./_generated/dataModel";
 import { PLAN_CATALOGUE, LEGACY_PLAN_CATALOGUE, isCurrentPlan, COMMERCIAL_TERMS_VERSION, gymMonthlyPriceMinor, termPriceMinor } from "./planCatalogue";
 import { addOnMonthlyPrice, validateAddOns, subscriptionInvoiceLines } from "./subscriptionAddOns";
 import { termEnd, type BillingInterval } from "./subscriptionTerm";
+import { cardChargeFor, type CardCharge } from "./polarModel";
 
 type PlatformPlan = "Basic" | "Starter" | "Growth" | "Pro" | "Enterprise";
 type ReadCtx = Pick<QueryCtx, "db"> | Pick<MutationCtx, "db">;
@@ -55,6 +56,41 @@ export function planPrice(organization: Pick<Doc<"organizations">, "subscription
 export function recurringTermMinor(organization: Pick<Doc<"organizations">, "subscriptionPlan" | "quotedPriceMinor" | "subscriptionAddOns" | "billingInterval">, plans: Map<string, number>): number {
   const addOns = validateAddOns(organization.subscriptionAddOns, organization.subscriptionPlan);
   return termPriceMinor(planPrice(organization, plans) + addOnMonthlyPrice(addOns), intervalOf(organization.billingInterval));
+}
+
+/**
+ * What one recurring term costs by card: the dollar list price for Basic or
+ * Pro at the catalogue price, everything else at the peg, plus the 2% fee.
+ * What card auto-pay charges every renewal date.
+ */
+export function recurringCardCharge(organization: Pick<Doc<"organizations">, "subscriptionPlan" | "quotedPriceMinor" | "subscriptionAddOns" | "billingInterval">, plans: Map<string, number>): CardCharge | undefined {
+  const interval = intervalOf(organization.billingInterval);
+  const addOns = validateAddOns(organization.subscriptionAddOns, organization.subscriptionPlan);
+  const plan = planPrice(organization, plans);
+  return cardChargeFor({ plan: organization.subscriptionPlan, interval, lines: subscriptionInvoiceLines(plan, addOns, interval), amountMinor: recurringTermMinor(organization, plans) });
+}
+
+/**
+ * What a stored JOD invoice costs by card. The plan line is for the
+ * upgrade's new plan when the invoice is an upgrade, else the gym's plan.
+ */
+export function invoiceCardCharge(invoice: Record<string, unknown>, organization: Pick<Doc<"organizations">, "subscriptionPlan" | "billingInterval">): CardCharge | undefined {
+  const amountMinor = invoice.amountMinor;
+  if (typeof amountMinor !== "number" || !Number.isSafeInteger(amountMinor)) return undefined;
+  const change = invoice.planChange && typeof invoice.planChange === "object" ? invoice.planChange as Record<string, unknown> : {};
+  const plan = typeof change.to === "string" ? change.to : organization.subscriptionPlan;
+  const lines = Array.isArray(invoice.lines) ? (invoice.lines as unknown[]).filter((line): line is { key: string; amountMinor: number } => Boolean(line) && typeof line === "object" && typeof (line as Record<string, unknown>).key === "string" && typeof (line as Record<string, unknown>).amountMinor === "number") : undefined;
+  const number = (key: string) => typeof invoice[key] === "number" ? invoice[key] as number : undefined;
+  return cardChargeFor({
+    plan,
+    interval: intervalOf(invoice.billingInterval ?? organization.billingInterval),
+    ...(lines ? { lines } : {}),
+    amountMinor,
+    onboardingFeeMinor: number("onboardingFeeMinor"),
+    websiteMinor: number("websiteMinor"),
+    discountMinor: number("discountMinor"),
+    creditMinor: number("creditMinor"),
+  });
 }
 
 /** The idempotency key of the renewal for the term that starts at `boundary`. */

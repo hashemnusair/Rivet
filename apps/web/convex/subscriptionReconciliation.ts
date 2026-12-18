@@ -7,13 +7,18 @@ import type { MutationCtx, QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { enqueueOperationalEmail } from "./operationalEmail";
 import { pendingOnboardingFee } from "./onboardingBilling";
+import { cardSyncPlanFor, scheduleCardSync, syncPlanIsEmpty } from "./polar";
 import { intervalOf, loadPlanPrices, renewalCycleKey, renewalInvoiceData } from "./renewalInvoice";
 import {
   INVOICE_LEAD_DAYS,
   MANUAL_PAYMENT_ADVANCE_DAYS,
   PAYMENT_TERM_DAYS,
   SUSPENSION_AFTER_DUE_DAYS,
-  cardAutoPayHolds,
+  CARD_PAYMENT_LOCKOUT_DAYS,
+  DAY_MS,
+  cardLockoutAt,
+  cardRenewalStage,
+  type CardRenewalStage,
   manualRenewalDueAt,
   renewalEnforcementFrom,
   renewalInvoiceDue,
@@ -48,8 +53,12 @@ type ReconciliationDecision = {
   enforceFrom: number;
   cycleKey: string;
   invoiceRow?: Doc<"domainRecords">;
-  /** Card auto-pay is active: the cycle is left to the card provider for now. */
+  /** Card auto-pay will charge this renewal, or its charge failed and the 3 days to pay have not run out: nothing is raised, reminded or marked past due. */
   heldForCard: boolean;
+  /** `subscriptionTerm.cardRenewalStage` for this renewal; `manual` for every gym without card auto-pay. */
+  card: CardRenewalStage;
+  /** Card renewal unpaid 3 days after the renewal date: the gym is suspended (`lockout`). */
+  cardLockoutAt?: number;
   shouldCreate: boolean;
   shouldMarkPastDue: boolean;
   shouldMarkGymPastDue: boolean;
@@ -88,12 +97,23 @@ async function reconciliationDecision(
     ? manualRenewalDueAt({ boundary, issuedAt: now })
     : Date.parse(String(invoice.dueAt ?? "")) || boundary;
   const enforceFrom = renewalEnforcementFrom({ boundary, dueAt });
-  // While card auto-pay is active the card provider charges the renewal; the
-  // job raises nothing, reminds nobody and marks nothing past due until the
-  // grace after the renewal date has passed without the charge arriving.
-  const heldForCard = cardAutoPayHolds({ state: organization.cardAutoPay, boundary, providerPeriodEndsAt: organization.cardAutoPayPeriodEndsAt, now });
-  if (heldForCard) {
-    return { boundary, dueAt, enforceFrom, cycleKey, invoiceRow, heldForCard, shouldCreate: false, shouldMarkPastDue: false, shouldMarkGymPastDue: false, shouldSuspend: false, shouldReview: false };
+  // While card auto-pay covers this renewal the card provider charges it on
+  // the renewal date; the job raises nothing, reminds nobody and marks
+  // nothing past due. If the charge fails the gym keeps working until 3 days
+  // after the renewal date; then the renewal is enforced here (`lockout`).
+  const cardInput = { state: organization.cardAutoPay, failedBoundary: organization.cardAutoPayFailedBoundary, boundary, providerPeriodEndsAt: organization.cardAutoPayPeriodEndsAt, now };
+  const card = cardRenewalStage(cardInput);
+  if (card === "hold" || card === "failed") {
+    return { boundary, dueAt, enforceFrom, cycleKey, invoiceRow, heldForCard: true, card, shouldCreate: false, shouldMarkPastDue: false, shouldMarkGymPastDue: false, shouldSuspend: false, shouldReview: false };
+  }
+  if (card === "lockout") {
+    const unpaid = !["paid", "void"].includes(String(currentStatus ?? "open"));
+    const review = unpaid && (submittedPayment(invoice ?? {}) || Boolean(invoice?.cardReview));
+    return {
+      boundary, dueAt, enforceFrom, cycleKey, invoiceRow, heldForCard: false, card, cardLockoutAt: cardLockoutAt(cardInput),
+      shouldCreate: !invoiceRow, shouldMarkPastDue: currentStatus === "draft" || currentStatus === "open", shouldMarkGymPastDue: false,
+      shouldSuspend: unpaid && !review, shouldReview: review,
+    };
   }
   const shouldCreate = !invoiceRow && renewalInvoiceDue(boundary, now);
   const shouldMarkPastDue = !shouldCreate && now >= dueAt && (currentStatus === "draft" || currentStatus === "open");
@@ -110,7 +130,7 @@ async function reconciliationDecision(
     && organization.status !== "cancelled";
   const shouldReview = enforcementDue && submittedPayment(invoice ?? {});
   const shouldSuspend = enforcementDue && !shouldReview;
-  return { boundary, cycleKey, invoiceRow, dueAt, enforceFrom, heldForCard, shouldCreate, shouldMarkPastDue, shouldMarkGymPastDue, shouldSuspend, shouldReview };
+  return { boundary, cycleKey, invoiceRow, dueAt, enforceFrom, heldForCard: false, card, shouldCreate, shouldMarkPastDue, shouldMarkGymPastDue, shouldSuspend, shouldReview };
 }
 
 type SystemAuditInput = {
@@ -169,6 +189,9 @@ async function ownerRecipient(ctx: MutationCtx, organizationId: Id<"organization
 
 type PlatformEmailKind = "platform_invoice_issued" | "platform_invoice_reminder" | "platform_invoice_past_due" | "platform_subscription_suspended";
 
+/** The suspension email for a gym whose card renewal stayed unpaid 3 days after the renewal date says so. */
+const CARD_SUSPENDED_TEMPLATE = "platform-subscription-suspended-card-v1";
+
 const TEMPLATE_VERSIONS: Record<PlatformEmailKind, string> = {
   platform_invoice_issued: "platform-invoice-issued-auto-v1",
   platform_invoice_reminder: "platform-invoice-reminder-v2",
@@ -195,12 +218,15 @@ async function queuePlatformEmail(ctx: MutationCtx, input: {
   invoice?: Record<string, unknown>;
   /** Separates several emails of one kind for one cycle, such as each reminder. */
   dedupeSuffix?: string;
+  /** The card renewal failed and stayed unpaid: the email says so. */
+  cardFailure?: boolean;
 }): Promise<void> {
-  const facts = input.invoice ? invoiceFacts(input.invoiceId, input.invoice) : undefined;
+  const invoiceFact = input.invoice ? invoiceFacts(input.invoiceId, input.invoice) : undefined;
+  const facts = input.cardFailure && invoiceFact ? { ...invoiceFact, cardFailure: true } : invoiceFact;
   await enqueueOperationalEmail(ctx, {
     organizationId: input.organizationId,
     kind: input.kind,
-    templateVersion: TEMPLATE_VERSIONS[input.kind],
+    templateVersion: input.cardFailure ? CARD_SUSPENDED_TEMPLATE : TEMPLATE_VERSIONS[input.kind],
     recipientReference: input.recipient.reference,
     recipientEmail: input.recipient.email,
     relatedEntityType: "platform_invoice",
@@ -214,7 +240,10 @@ type OrganizationResult = { invoiceCreated: boolean; markedPastDue: boolean; sus
 
 async function reconcileOrganization(ctx: MutationCtx, organization: Doc<"organizations">, now: number, planPrices: Map<string, number>): Promise<OrganizationResult> {
   const decision = await reconciliationDecision(ctx, organization, now);
-  if (!decision || decision.heldForCard) return { invoiceCreated: false, markedPastDue: false, suspended: false };
+  if (!decision) return { invoiceCreated: false, markedPastDue: false, suspended: false };
+  if (decision.card !== "manual") await keepCardSubscriptionInStep(ctx, organization, now);
+  if (decision.heldForCard) return { invoiceCreated: false, markedPastDue: false, suspended: false };
+  if (decision.card === "lockout") return await enforceCardLockout(ctx, organization, decision, now, planPrices);
   const { boundary, cycleKey, dueAt, enforceFrom } = decision;
   const interval = intervalOf(organization.billingInterval);
   const orgPublicId = publicId(organization);
@@ -368,6 +397,105 @@ async function reconcileOrganization(ctx: MutationCtx, organization: Doc<"organi
     after: { invoiceStatus: String(latestData.status), organizationStatus: "suspended", subscriptionStatus: "suspended", isPublic: false, cycleKey },
     occurredAt: now,
   });
+  return { invoiceCreated, markedPastDue, suspended: true };
+}
+
+/**
+ * Card auto-pay changes the provider has not caught up with yet (a new
+ * recurring price, a period end off RIVET's renewal date, a subscription to
+ * stop): the sync action applies them. Inert without the Polar token.
+ */
+async function keepCardSubscriptionInStep(ctx: MutationCtx, organization: Doc<"organizations">, now: number): Promise<void> {
+  if (!organization.polarSubscriptionId) return;
+  const plan = await cardSyncPlanFor(ctx, organization, now);
+  if (!syncPlanIsEmpty(plan)) await scheduleCardSync(ctx, organization._id);
+}
+
+/**
+ * A card renewal still unpaid 3 days after the renewal date
+ * (`CARD_PAYMENT_LOCKOUT_DAYS`): the invoice is past due, the gym is
+ * suspended (billing-only lockout, listing hidden), card auto-pay ends and
+ * the invoice stays payable by card or CliQ/bank. A payment sent for review
+ * withholds the suspension, as on the manual path. Paying reactivates the gym
+ * through `settlePlatformInvoicePayment`.
+ */
+async function enforceCardLockout(ctx: MutationCtx, organization: Doc<"organizations">, decision: ReconciliationDecision, now: number, planPrices: Map<string, number>): Promise<OrganizationResult> {
+  const { boundary, cycleKey } = decision;
+  const lockoutAt = decision.cardLockoutAt ?? boundary + CARD_PAYMENT_LOCKOUT_DAYS * DAY_MS;
+  const orgPublicId = publicId(organization);
+  const listing = await ctx.db.query("domainRecords").withIndex("by_organization_type", (q) => q.eq("organizationId", organization._id).eq("entityType", "marketplaceGym")).first();
+  const listingData = listing && listing.data && typeof listing.data === "object" && !Array.isArray(listing.data) ? listing.data as Record<string, unknown> : {};
+  const recipient = await ownerRecipient(ctx, organization._id);
+  let invoiceRow = decision.invoiceRow;
+  let invoiceCreated = false;
+  if (!invoiceRow) {
+    const invoiceId = `INV-${crypto.randomUUID()}`;
+    const invoice = renewalInvoiceData({ organization, listingPublicId: listing?.publicId, boundary, now, dueAt: lockoutAt, planPrices, onboardingFeeMinor: 0, invoiceId });
+    const createdAt = Date.parse(String(invoice.createdAt));
+    const id = await ctx.db.insert("domainRecords", { organizationId: organization._id, entityType: "platformInvoice", publicId: invoiceId, createdAt, updatedAt: createdAt, data: { ...invoice, issuedBy: "card_payment_failed" } });
+    invoiceRow = (await ctx.db.get(id)) ?? undefined;
+    invoiceCreated = true;
+    await recordSystemAudit(ctx, {
+      action: "subscription.invoice.created", entityType: "platform_invoice", entityPublicId: invoiceId, entityLabel: invoiceId,
+      summary: `Renewal invoice ${invoiceId} raised for ${organization.name}: no card payment arrived for the renewal.`,
+      reason: `Card auto-pay did not pay the renewal within ${CARD_PAYMENT_LOCKOUT_DAYS} days of the renewal date.`,
+      cycleKey, phase: "invoice_created", before: { invoiceStatus: null, cycleKey },
+      after: { invoiceId, invoiceStatus: "open", amountMinor: invoice.amountMinor, dueAt: invoice.dueAt, periodEnd: invoice.periodEnd, cycleKey }, occurredAt: now,
+    });
+  }
+  if (!invoiceRow) return { invoiceCreated, markedPastDue: false, suspended: false };
+  let invoice = (invoiceRow.data && typeof invoiceRow.data === "object" && !Array.isArray(invoiceRow.data) ? invoiceRow.data : {}) as Record<string, unknown>;
+  if (["paid", "void"].includes(String(invoice.status))) return { invoiceCreated, markedPastDue: false, suspended: false };
+  let markedPastDue = false;
+  if (["draft", "open"].includes(String(invoice.status))) {
+    const updatedAt = Date.now();
+    invoice = { ...invoice, status: "past_due", pastDueAt: iso(now), updatedAt: iso(updatedAt) };
+    await ctx.db.patch(invoiceRow._id, { data: invoice, updatedAt });
+    markedPastDue = true;
+  }
+  if (submittedPayment(invoice) || invoice.cardReview) {
+    await notifyPlatformAdmins(ctx, {
+      kind: "platform_payment_submitted",
+      title: "Gym payment to confirm",
+      titleMessage: systemMessage("communicationCompletion.notifications.paymentToConfirm"),
+      body: `${organization.name} · ${invoiceRow.publicId}`,
+      bodyMessage: systemMessage("communicationCompletion.notifications.facts2", { a: organization.name, b: invoiceRow.publicId }),
+      href: `/platform/billing?invoice=${invoiceRow.publicId}`,
+      dedupeKey: `subscription-payment-review:${cycleKey}`,
+    });
+    await recordSystemAudit(ctx, {
+      action: "subscription.payment_review_required", entityType: "platform_invoice", entityPublicId: invoiceRow.publicId, entityLabel: invoiceRow.publicId,
+      summary: "Automatic suspension withheld: a payment for this card renewal requires operator review.",
+      reason: "Confirm or return the payment; the card lockout date stays unchanged.",
+      cycleKey, phase: "payment_review", before: { invoiceStatus: invoice.status, lockoutAt: iso(lockoutAt) },
+      after: { reviewRequired: true, lockoutAt: iso(lockoutAt) }, occurredAt: now,
+    });
+    return { invoiceCreated, markedPastDue, suspended: false };
+  }
+  const updatedAt = Date.now();
+  const suspensionReason = `Card payment for subscription invoice ${invoiceRow.publicId} did not arrive within ${CARD_PAYMENT_LOCKOUT_DAYS} days of the renewal date.`;
+  // Card auto-pay ends here; the sync action stops the provider subscription
+  // and records it as ended. Paying the invoice any way reactivates the gym.
+  await ctx.db.patch(organization._id, { status: "suspended", subscriptionStatusReason: suspensionReason, cardAutoPayEndedReason: "payment_failed", updatedAt });
+  if (listing) {
+    await ctx.db.patch(listing._id, { data: { ...listingData, subscriptionStatus: "suspended", isPublic: false, subscriptionStatusReason: suspensionReason }, updatedAt });
+  }
+  if (recipient) await queuePlatformEmail(ctx, { organizationId: organization._id, kind: "platform_subscription_suspended", invoiceId: invoiceRow.publicId, cycleKey, recipient, invoice, cardFailure: true });
+  await recordSystemAudit(ctx, {
+    action: "subscription.suspended",
+    entityType: "platform_gym",
+    entityPublicId: listing?.publicId ?? orgPublicId,
+    entityLabel: organization.name,
+    summary: `Automated suspension applied to ${organization.name}: its card renewal stayed unpaid.`,
+    reason: suspensionReason,
+    cycleKey,
+    phase: "suspended",
+    before: { invoiceStatus: String(invoice.status), organizationStatus: organization.status, subscriptionStatus: listingData.subscriptionStatus, isPublic: listing ? Boolean(listingData.isPublic) : null, cardAutoPay: organization.cardAutoPay ?? null, cycleKey },
+    after: { invoiceStatus: String(invoice.status), organizationStatus: "suspended", subscriptionStatus: "suspended", isPublic: false, cardAutoPayEndedReason: "payment_failed", lockoutAt: iso(lockoutAt), cycleKey },
+    occurredAt: now,
+  });
+  const suspended = await ctx.db.get(organization._id);
+  if (suspended) await keepCardSubscriptionInStep(ctx, suspended, now);
   return { invoiceCreated, markedPastDue, suspended: true };
 }
 

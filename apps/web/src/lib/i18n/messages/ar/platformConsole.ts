@@ -369,6 +369,7 @@ export const platformConsole = {
       platformInvoicePaid: "سداد فاتورة المنصة",
       platformInvoicePastDue: "تأخر سداد فاتورة المنصة",
       platformPaymentReturned: "إرجاع دفعة المنصة",
+      platformCardPaymentFailed: "فشل الدفع بالبطاقة للمنصة",
       platformSubscriptionSuspended: "تعليق اشتراك المنصة",
       platformSubscriptionCancelled: "إلغاء اشتراك المنصة",
       ptPackagePaid: "سداد باقة التدريب الشخصي",

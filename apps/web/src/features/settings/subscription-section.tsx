@@ -143,7 +143,7 @@ function CardAutoPaySettings() {
   const canPay = Boolean(session && (session.roles[0] === "owner" || session.permissions.includes("settings.manage")));
   const checkout = useApiQuery(qk.billingCheckout, (api) => api.getBillingCheckout(), { enabled: canPay }).data;
   if (!canPay || !checkout) return null;
-  return <CardAutoPayStatus card={checkout.card} organizationId={checkout.gym.id} />;
+  return <CardAutoPayStatus card={checkout.card} organizationId={checkout.gym.id} payHref="/billing" />;
 }
 
 /**

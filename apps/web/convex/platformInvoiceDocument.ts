@@ -43,11 +43,18 @@ export interface StoredInvoice {
 }
 
 /** The card charge recorded on a paid invoice, when it is complete enough to print. */
-function cardCharge(invoice: StoredInvoice): { orderId: string; currency: string; amountMinor: number } | undefined {
+function cardCharge(invoice: StoredInvoice): { orderId: string; currency: string; amountMinor: number; baseAmountMinor?: number; feeAmountMinor?: number; taxAmountMinor?: number } | undefined {
   if (invoice.paymentMethod !== "card" || !invoice.cardPayment || typeof invoice.cardPayment !== "object") return undefined;
   const card = invoice.cardPayment as Record<string, unknown>;
   if (typeof card.orderId !== "string" || typeof card.currency !== "string" || typeof card.amountMinor !== "number" || !Number.isSafeInteger(card.amountMinor) || card.amountMinor < 0) return undefined;
-  return { orderId: card.orderId, currency: card.currency, amountMinor: card.amountMinor };
+  const minor = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+  // Charges recorded since 18 Dec 2026 keep the dollar price and the 2%
+  // foreign currency fee apart; older ones print the total only.
+  const base = minor(card.baseAmountMinor);
+  const fee = minor(card.feeAmountMinor);
+  const tax = minor(card.taxAmountMinor) ?? 0;
+  const breakdown = base !== undefined && fee !== undefined && base + fee + tax === card.amountMinor ? { baseAmountMinor: base, feeAmountMinor: fee, taxAmountMinor: tax } : {};
+  return { orderId: card.orderId, currency: card.currency, amountMinor: card.amountMinor, ...breakdown };
 }
 
 export interface InvoiceCustomer {
@@ -177,7 +184,13 @@ export function invoicePdfInput(number: string, invoice: StoredInvoice, customer
     payment: status === "paid"
       ? {
           reference: typeof invoice.paymentReference === "string" ? invoice.paymentReference : undefined,
-          ...(card ? { card: { orderId: card.orderId, charged: amountText(card.amountMinor, card.currency) } } : {}),
+          ...(card ? { card: {
+            orderId: card.orderId,
+            charged: amountText(card.amountMinor, card.currency),
+            ...(card.baseAmountMinor !== undefined && card.feeAmountMinor !== undefined
+              ? { base: amountText(card.baseAmountMinor, card.currency), fee: amountText(card.feeAmountMinor, card.currency), tax: amountText(card.taxAmountMinor ?? 0, card.currency) }
+              : {}),
+          } } : {}),
           paidDate: invoice.paidAt ? dateText(invoice.paidAt) : undefined,
           amount,
           balance: amountText(0, currency),
