@@ -1,5 +1,20 @@
 # GymOS / RIVET current implementation state
 
+## Card payments pilot list · 18 December 2026
+
+Branch `claude/card-pilot-allowlist`, committed, not pushed, merged or
+deployed. New optional Convex env `RIVET_CARD_PAYMENTS_PILOT_ORGANIZATIONS`
+(comma list of organization public ids, trimmed, empties ignored) so card can
+be switched on for one test gym first. Unset or empty changes nothing. With
+entries, one pure rule `polarModel.cardPaymentsOpenTo` decides who may START
+card payments, used by `platformCommerce.cardPaymentView` (offer, terms box,
+renewal stage for gyms not on card), `polar.checkoutContext` and
+`polar.acceptCardPaymentTerms` (so `startCardCheckout` refuses too); a gym
+off the list sees card exactly as if it were off. Deliberately not gated: the
+Polar webhook and order settlement, the hourly reconciliation, the customer
+portal (`canManage`) and `syncCardSubscription`. The mock has its own card
+switch and no env, so it is unchanged. Documented in docs/12 next to the
+other Polar names.
 ## Landing polish: pin, photo pager, menu focus, journey follows the scroll · 18 December 2026
 
 On `main` since 18 December 2026, fast-forwarded from `claude/landing-polish`

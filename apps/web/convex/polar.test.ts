@@ -9,6 +9,7 @@ import {
   cardChargeFor,
   cardCheckoutAvailability,
   cardFeeCents,
+  cardPaymentsOpenTo,
   cardSubscriptionSyncPlan,
   cardTrialDays,
   checkoutRequestBody,
@@ -239,6 +240,27 @@ describe("Polar requests and payload rules", () => {
       expect(polarConfig({ ...CONFIGURED_ENV, [missing]: "" }).checkoutReady).toBe(false);
     }
     expect(polarConfig({ ...CONFIGURED_ENV, RIVET_CARD_PAYMENTS_ENABLED: "true" }).checkoutReady).toBe(false);
+  });
+
+  it("opens card payments to every gym, or only to the pilot gyms when the list has entries", () => {
+    const open = (list: string | undefined, id: string) => cardPaymentsOpenTo(polarConfig({ ...CONFIGURED_ENV, ...(list === undefined ? {} : { RIVET_CARD_PAYMENTS_PILOT_ORGANIZATIONS: list }) }), id);
+    // Unset or empty: nothing changes, every gym may start card payments.
+    expect(polarConfig(CONFIGURED_ENV).pilotOrganizationIds).toEqual([]);
+    expect(open(undefined, "org-card")).toBe(true);
+    expect(open("", "org-card")).toBe(true);
+    expect(open(" , ,, ", "org-card")).toBe(true);
+    // Listed and not listed.
+    expect(open("org-card", "org-card")).toBe(true);
+    expect(open("org-pilot", "org-card")).toBe(false);
+    expect(open("org-pilot,org-card", "org-card")).toBe(true);
+    // Whitespace around entries is ignored; ids are matched exactly otherwise.
+    expect(polarConfig({ ...CONFIGURED_ENV, RIVET_CARD_PAYMENTS_PILOT_ORGANIZATIONS: "  org-a , ,org-b,  " }).pilotOrganizationIds).toEqual(["org-a", "org-b"]);
+    expect(open(" org-pilot ,  org-card  ", "org-card")).toBe(true);
+    expect(open("org-car", "org-card")).toBe(false);
+    expect(open("ORG-CARD", "org-card")).toBe(false);
+    expect(open("org-card", "")).toBe(false);
+    // The list never switches card on by itself.
+    expect(cardPaymentsOpenTo(polarConfig({ ...CONFIGURED_ENV, RIVET_CARD_PAYMENTS_ENABLED: "", RIVET_CARD_PAYMENTS_PILOT_ORGANIZATIONS: "org-card" }), "org-card")).toBe(false);
   });
 
   it("asks Polar for the dollar total on the product, no discounts; a trial only to charge on the renewal date", () => {
@@ -969,6 +991,50 @@ describe("starting card payments: who and when", () => {
     const owner = t.withIdentity({ subject: "clerk-owner-card" });
     await expect(owner.action(api.polar.startCardCheckout, { input: { invoiceId: "INV-CARD", organizationId: "org-card" } })).rejects.toMatchObject({ data: expect.objectContaining({ code: "EXTERNAL_SERVICE_ERROR" }) });
     expect((await state(t)).invoices[0]!.data).not.toHaveProperty("cardCheckout");
+  });
+
+  it("with a card pilot list, offers card only to listed gyms and refuses a checkout or terms acceptance for any other", async () => {
+    vi.stubEnv("RIVET_CARD_PAYMENTS_PILOT_ORGANIZATIONS", "org-pilot, org-other");
+    const t = convexTest(schema, modules);
+    await seed(t, { cardTerms: false });
+    const polar = stubPolar(() => ({ status: 201, body: { id: "chk-1", url: "https://sandbox.polar.sh/checkout/chk-1", status: "open" } }));
+    // Exactly what a gym sees with card off: no offer, no terms box, nothing about a pilot.
+    expect((await checkoutFor(t)).card).toEqual({ available: false, reason: "not_configured", lockoutDays: 3, canManage: false });
+    const owner = t.withIdentity({ subject: "clerk-owner-card" });
+    await expect(owner.action(api.polar.startCardCheckout, { input: { invoiceId: "INV-CARD", organizationId: "org-card", acceptCardTerms: true, cardTermsVersion: CARD_PAYMENT_TERMS_VERSION } })).rejects.toMatchObject({ data: expect.objectContaining({ code: "CONFLICT" }) });
+    expect((await state(t)).organization.cardPaymentTerms).toBeUndefined();
+    // Even with the terms agreed through the signed agreement:
+    await t.run(async (ctx) => {
+      const organization = (await ctx.db.query("organizations").withIndex("by_public_id", (q) => q.eq("publicId", "org-card")).unique())!;
+      const ownerUser = (await ctx.db.query("users").collect()).find((user) => user.publicId === "owner-card")!;
+      await ctx.db.patch(organization._id, { cardPaymentTerms: { termsVersion: CARD_PAYMENT_TERMS_VERSION, source: "agreement", acceptedAt: Date.now(), acceptedByUserId: ownerUser._id, acceptedByName: "Card Owner", agreementReference: "RVT-TEST" } });
+    });
+    // The checkout context refuses it on its own, for an invoice and for setup.
+    await expect(owner.query(internal.polar.checkoutContext, { invoiceId: "INV-CARD", organizationId: "org-card" })).rejects.toMatchObject({ data: expect.objectContaining({ code: "CONFLICT", details: expect.objectContaining({ reason: "not_configured" }) }) });
+    await expect(owner.query(internal.polar.checkoutContext, { setup: true, organizationId: "org-card" })).rejects.toMatchObject({ data: expect.objectContaining({ code: "CONFLICT" }) });
+    await expect(owner.action(api.polar.startCardCheckout, { input: { invoiceId: "INV-CARD", organizationId: "org-card" } })).rejects.toMatchObject({ data: expect.objectContaining({ code: "CONFLICT" }) });
+    expect(polar.fetchMock).not.toHaveBeenCalled();
+
+    // Listed: card is offered and the checkout opens.
+    vi.stubEnv("RIVET_CARD_PAYMENTS_PILOT_ORGANIZATIONS", "org-pilot, org-card ");
+    expect((await checkoutFor(t)).card).toMatchObject({ available: true, mode: "scheduled", termsRequired: false });
+    expect(await owner.action(api.polar.startCardCheckout, { input: { invoiceId: "INV-CARD", organizationId: "org-card" } })).toEqual({ checkoutUrl: "https://sandbox.polar.sh/checkout/chk-1" });
+  });
+
+  it("outside the card pilot, a gym already on card still has its payments settled, its subscription updates applied and its portal", async () => {
+    const t = convexTest(schema, modules);
+    const { cycleKey } = await seed(t);
+    const polar = stubPolar((_method, path) => path === "/customer-sessions/" ? { status: 201, body: { customer_portal_url: "https://sandbox.polar.sh/portal/abc" } } : { body: {} });
+    expect(await deliver(t, orderPayload({}, { rivet_cycle_key: cycleKey }))).toEqual({ outcome: "applied" });
+    expect((await state(t)).organization).toMatchObject({ cardAutoPay: "active", polarSubscriptionId: "sub-1" });
+    // The gym is then left off the pilot list.
+    vi.stubEnv("RIVET_CARD_PAYMENTS_PILOT_ORGANIZATIONS", "org-pilot");
+    expect(await deliver(t, subscriptionPayload("subscription.updated", { cancel_at_period_end: true }))).toEqual({ outcome: "applied" });
+    expect((await state(t)).organization.cardAutoPay).toBe("ending");
+    const owner = t.withIdentity({ subject: "clerk-owner-card" });
+    expect((await checkoutFor(t)).card).toMatchObject({ autoPay: "ending", canManage: true });
+    expect(await owner.action(api.polar.openCardPortal, { input: { organizationId: "org-card" } })).toEqual({ portalUrl: "https://sandbox.polar.sh/portal/abc" });
+    expect(polar.calls().some((call) => call.path === "/customer-sessions/")).toBe(true);
   });
 
   it("opens the card portal only for a gym on card auto-pay", async () => {

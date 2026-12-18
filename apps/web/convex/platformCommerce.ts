@@ -6,7 +6,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { domainError, publicOrganizationId, publicUserId, requireBillingActor, requirePlatformAdmin, requireReason, type ActorContext, type RequestArgs } from "./security";
 import { gymMonthlyPriceMinor, termPriceMinor } from "./planCatalogue";
 import { CARD_PAYMENT_LOCKOUT_DAYS, DAY_MS, MANUAL_PAYMENT_ADVANCE_DAYS, PAYMENT_TERM_DAYS, cardLockoutAt, cardRenewalStage, cardTermsAgreed, fundedSubscriptionValue, invoiceAccessEndsAt, upgradeActivation, termChange, termEnd, type BillingInterval, type CardRenewalStage, type OutgoingTerm } from "./subscriptionTerm";
-import { CARD_CHARGE_CURRENCY_CODE, CARD_FOREIGN_CURRENCY_FEE_BASIS_POINTS, cardCheckoutAvailability, isLiveCardState, polarConfig, type CardUnavailableReason } from "./polarModel";
+import { CARD_CHARGE_CURRENCY_CODE, CARD_FOREIGN_CURRENCY_FEE_BASIS_POINTS, cardCheckoutAvailability, cardPaymentsOpenTo, isLiveCardState, polarConfig, type CardUnavailableReason } from "./polarModel";
 import { invoiceCardCharge, loadPlanPrices, recurringCardCharge } from "./renewalInvoice";
 import { pendingOnboardingFee } from "./onboardingBilling";
 import { CARD_PAYMENT_TERMS_VERSION } from "./legalAgreementText";
@@ -382,13 +382,16 @@ export function cardRenewalFor(organization: Doc<"organizations">, now: number):
  */
 export async function cardPaymentView(ctx: ReadContext, organization: Doc<"organizations">, row: Doc<"domainRecords"> | undefined, allowed: boolean): Promise<Data & { available: boolean; reason?: CardUnavailableReason; amountCents?: number; mode?: string }> {
   const config = polarConfig(process.env);
+  // Card is offered only to gyms that may start card payments (the pilot
+  // list); a gym already on card keeps its renewal stage and portal below.
+  const cardOpen = cardPaymentsOpenTo(config, publicOrganizationId(organization));
   const now = Date.now();
   const invoice = row ? record(row.data) : undefined;
   const recurring = recurringCardCharge(organization, await loadPlanPrices(ctx));
   const invoiceCharge = invoice ? invoiceCardCharge(invoice, organization) : undefined;
   const boundary = cardBoundary(organization);
   const availability = cardCheckoutAvailability({
-    configured: config.checkoutReady,
+    configured: cardOpen,
     canPay: allowed,
     organizationStatus: organization.status,
     cardAutoPay: organization.cardAutoPay,
@@ -399,7 +402,7 @@ export async function cardPaymentView(ctx: ReadContext, organization: Doc<"organ
     now,
   });
   const autoPay = organization.cardAutoPay;
-  const renewal = config.checkoutReady || isLiveCardState(autoPay) ? cardRenewalFor(organization, now) : { stage: "manual" as const };
+  const renewal = cardOpen || isLiveCardState(autoPay) ? cardRenewalFor(organization, now) : { stage: "manual" as const };
   const schedule = invoice ? record(invoice.cardSchedule) : {};
   return {
     available: availability.available,
@@ -419,7 +422,7 @@ export async function cardPaymentView(ctx: ReadContext, organization: Doc<"organ
     lockoutDays: CARD_PAYMENT_LOCKOUT_DAYS,
     // The card payment terms the owner must accept before a card checkout,
     // when the gym has not agreed to them (an agreement older than 1.4).
-    ...(config.checkoutReady ? { termsRequired: !cardTermsAgreed(organization), termsVersion: CARD_PAYMENT_TERMS_VERSION } : {}),
+    ...(cardOpen ? { termsRequired: !cardTermsAgreed(organization), termsVersion: CARD_PAYMENT_TERMS_VERSION } : {}),
     ...(autoPay ? { autoPay } : {}),
     // The charge the card is waiting for, when this invoice is scheduled.
     ...(typeof schedule.chargeAt === "string" && autoPay === "scheduled" ? { scheduledChargeAt: schedule.chargeAt, ...(typeof schedule.amountMinor === "number" ? { scheduledAmountCents: schedule.amountMinor, scheduledBaseCents: schedule.baseMinor, scheduledFeeCents: schedule.feeMinor } : {}) } : {}),

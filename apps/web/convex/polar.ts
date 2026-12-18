@@ -41,6 +41,7 @@ import {
   cardSubscriptionSyncPlan,
   checkoutRequestBody,
   isLiveCardState,
+  cardPaymentsOpenTo,
   orderAmountMatches,
   polarConfig,
   polarProductFor,
@@ -156,6 +157,8 @@ export const checkoutContext = internalQuery({
     if (!canPayPlatformInvoices(actor)) domainError("FORBIDDEN", "Only the gym owner can set up card payments.", { correlationId: actor.correlationId });
     const organization = await ctx.db.get(actor.organization._id);
     if (!organization) domainError("NOT_FOUND", "Gym not found.", { correlationId: actor.correlationId });
+    // A gym outside the card pilot is treated exactly as if card were off.
+    if (!cardPaymentsOpenTo(polarConfig(process.env), publicOrganizationId(organization))) domainError("CONFLICT", "Card payment is not available for this invoice. Pay by CliQ or bank transfer.", { correlationId: actor.correlationId, details: { reason: "not_configured" } });
     // The card payment terms (US dollars, automatic renewal, the 3-day rule)
     // bind only a gym that agreed to them: agreement 1.4 or later, or the
     // acceptance `startCardCheckout` records first. Never a checkout without.
@@ -257,6 +260,8 @@ export const acceptCardPaymentTerms = internalMutation({
     if (!canPayPlatformInvoices(actor)) domainError("FORBIDDEN", "Only the gym owner can set up card payments.", { correlationId: actor.correlationId });
     const organization = await ctx.db.get(actor.organization._id);
     if (!organization) domainError("NOT_FOUND", "Gym not found.", { correlationId: actor.correlationId });
+    // Only a gym that may start card payments accepts the card terms here.
+    if (!cardPaymentsOpenTo(polarConfig(process.env), publicOrganizationId(organization))) domainError("CONFLICT", "Card payment is not available for this invoice. Pay by CliQ or bank transfer.", { correlationId: actor.correlationId, details: { reason: "not_configured" } });
     if (cardTermsAgreed(organization)) return;
     // The owner must have been shown the terms this server enforces.
     if (args.termsVersion !== CARD_PAYMENT_TERMS_VERSION) domainError("CONFLICT", "The card payment terms have changed. Refresh the payment page and read them again.", { correlationId: actor.correlationId, message: { key: "apiErrors.cardTermsChanged" }, details: { reason: "card_terms_version", termsVersion: CARD_PAYMENT_TERMS_VERSION } });

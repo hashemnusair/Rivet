@@ -50,6 +50,7 @@ import { DAY_MS, type BillingInterval, type CardAutoPayState } from "./subscript
 
 export const POLAR_ENV = {
   enabled: "RIVET_CARD_PAYMENTS_ENABLED",
+  pilotOrganizations: "RIVET_CARD_PAYMENTS_PILOT_ORGANIZATIONS",
   accessToken: "POLAR_ACCESS_TOKEN",
   webhookSecret: "POLAR_WEBHOOK_SECRET",
   environment: "POLAR_ENVIRONMENT",
@@ -71,6 +72,11 @@ export interface PolarConfig {
   environment: keyof typeof POLAR_BASE_URLS;
   baseUrl: string;
   productIds: { monthly?: string; annual?: string; oneTime?: string };
+  /**
+   * Organization public ids (the Polar `external_customer_id`) that may
+   * start card payments while card is piloted. Empty: every gym may.
+   */
+  pilotOrganizationIds: readonly string[];
 }
 
 type Env = Record<string, string | undefined>;
@@ -92,13 +98,32 @@ export function polarConfig(env: Env): PolarConfig {
   const annual = envValue(env, POLAR_ENV.productAnnual);
   const oneTime = envValue(env, POLAR_ENV.productOneTime);
   const checkoutReady = envValue(env, POLAR_ENV.enabled) === "1" && Boolean(accessToken && monthly && annual && oneTime && envValue(env, POLAR_ENV.webhookSecret));
+  const pilotOrganizationIds = (env[POLAR_ENV.pilotOrganizations] ?? "").split(",").map((item) => item.trim()).filter(Boolean);
   return {
     checkoutReady,
     ...(accessToken ? { accessToken } : {}),
     environment,
     baseUrl: POLAR_BASE_URLS[environment],
     productIds: { ...(monthly ? { monthly } : {}), ...(annual ? { annual } : {}), ...(oneTime ? { oneTime } : {}) },
+    pilotOrganizationIds,
   };
+}
+
+/**
+ * Whether this gym may START card payments: be offered card, accept the card
+ * terms, open a checkout. The one rule every such gate uses. With
+ * `RIVET_CARD_PAYMENTS_PILOT_ORGANIZATIONS` unset or empty, every gym may
+ * once card is ready; with entries, only the listed gyms.
+ *
+ * Never used for money already in motion: the webhook, settling paid orders,
+ * the reconciliation of gyms with card auto-pay state, the customer portal
+ * and the subscription sync work for every gym whatever the list says.
+ */
+export function cardPaymentsOpenTo(config: Pick<PolarConfig, "checkoutReady" | "pilotOrganizationIds">, organizationPublicId: string): boolean {
+  if (!config.checkoutReady) return false;
+  if (config.pilotOrganizationIds.length === 0) return true;
+  const id = organizationPublicId.trim();
+  return id !== "" && config.pilotOrganizationIds.includes(id);
 }
 
 // ---------------------------------------------------------------- Money
