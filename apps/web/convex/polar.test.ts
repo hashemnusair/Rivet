@@ -671,6 +671,8 @@ describe("a renewal paid early: the card is charged on the renewal date", () => 
     expect(invoiceData(after.invoices[0])).not.toHaveProperty("cardSchedule");
     expect(after.emails.map((row) => row.kind)).toEqual(["platform_card_payment_failed"]);
     expect(after.emails[0]!.text).toContain("We could not charge your card for your RIVET renewal.");
+    expect(after.emails[0]!.text).toContain("We may try your card once more before the date below.");
+    expect(after.emails[0]!.text).toContain("update your card with Manage card on your payment page and it is charged straight away");
     // The warning names the day access stops, and the invoice can be paid by card now.
     const checkout = await checkoutFor(t);
     expect(checkout.card).toMatchObject({ autoPay: "failed", lockoutAt: new Date(lockoutAt).toISOString(), available: true, mode: "one_time", amountCents: 28_050 });
@@ -932,6 +934,7 @@ describe("card payment terms: only a gym that agreed is held to the 3-day rule",
     expect(after.emails.map((row) => row.kind)).toEqual(["platform_card_payment_failed"]);
     expect(after.emails[0]!.templateVersion).toBe("platform-card-payment-failed-manual-v1");
     expect(after.emails[0]!.text).toContain("by the due date below");
+    expect(after.emails[0]!.text).toContain("We may try your card once more. To pay now, update your card with Manage card");
     expect(after.emails[0]!.text).not.toContain("access stops");
     // The payment page and the warning give the manual access date, not a lockout date.
     const checkout = await checkoutFor(t);

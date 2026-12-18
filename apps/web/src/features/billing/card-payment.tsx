@@ -182,11 +182,13 @@ export function CardAutoPayStatus({ card, organizationId, className, payHref }: 
   const scheduledAmount = card.scheduledAmountCents ?? card.nextChargeCents;
   const nextAmount = card.nextChargeCents;
   // A failed renewal names the day access stops; once card auto-pay has ended for it, the gym pays the invoice another way or by card.
+  // The provider may retry the card once more, and charges an open renewal as soon as the card is updated, so the
+  // "update your card" hint shows only where the Manage card button does.
   const failed = endedForFailure || state === "failed" || card.lockoutAt !== undefined;
   const body = endedForFailure
     ? t("commerce.card.status.endedFailed")
     : card.lockoutAt
-      ? t("commerce.card.status.failedUntil", { date: f.date(card.lockoutAt) })
+      ? t(card.canManage ? "commerce.card.status.failedUntil" : "commerce.card.status.failedUntilPay", { date: f.date(card.lockoutAt) })
       : state === "scheduled"
         ? scheduledDate
           ? scheduledAmount !== undefined ? t("commerce.card.status.scheduled", { usd: money(scheduledAmount), date: scheduledDate }) : t("commerce.card.status.scheduledNoAmount", { date: scheduledDate })
@@ -195,7 +197,7 @@ export function CardAutoPayStatus({ card, organizationId, className, payHref }: 
           ? [t("commerce.card.status.active"), date ? nextAmount !== undefined ? t("commerce.card.status.nextAmount", { usd: money(nextAmount), date }) : t("commerce.card.status.next", { date }) : undefined].filter(Boolean).join(" ")
           : state === "ending"
             ? date ? t("commerce.card.status.ending", { date }) : t("commerce.card.status.endingNoDate")
-            : t("commerce.card.status.failed");
+            : t(card.canManage ? "commerce.card.status.failed" : "commerce.card.status.failedPay");
   const shownState = endedForFailure ? "ended" : state;
   return (
     <section

@@ -1,5 +1,24 @@
 # GymOS / RIVET current implementation state
 
+## Failed card renewal wording · 19 December 2026
+
+Branch `card-failed-wording`, committed, not pushed, merged or deployed.
+Wording only, English and Arabic; no behaviour change. When a card renewal
+fails, the owner is now told that the card may be tried once more before
+access stops, and that updating the card with Manage card charges it straight
+away (Polar retries an open order as soon as the card is updated). Changed:
+`commerce.card.status.failedUntil` and `failed`, new `failedUntilPay` and
+`failedPay` (shown by `CardAutoPayStatus` when `canManage` is false, so the
+Manage card hint only appears beside the button), `commerce.notice.cardFailed.body`,
+and the `platform_card_payment_failed` email `body` and `bodyManual` (strings
+in `src/lib/i18n/messages/*/communicationCompletion.ts`; they are bundled into
+Convex, so the email text changes only after the next Convex release). The
+manual-terms branch keeps no stop date. Polar's retry schedule is fixed: one
+attempt on the renewal date and one retry 2 days after a failure (it can skip
+the retry for hard declines such as a lost card); daily retries are not
+available to merchants as of 19 December 2026. RIVET stops access 3 days after
+the renewal date, so the copy never promises a retry or a retry date.
+
 ## Card payments pilot list · 18 December 2026
 
 Branch `claude/card-pilot-allowlist`, committed, not pushed, merged or

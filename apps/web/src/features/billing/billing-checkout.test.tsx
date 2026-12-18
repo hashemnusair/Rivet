@@ -3,11 +3,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithApp, resetApiForTests } from "@/test/harness";
-import type { PlatformBillingInvoice } from "@/lib/api/GymOSApi";
+import type { BillingCheckout, PlatformBillingInvoice } from "@/lib/api/GymOSApi";
 import type { MockGymOSApi } from "@/lib/mock/MockGymOSApi";
 import { LocaleProvider } from "@/lib/i18n/provider";
 import { BillingCheckoutContent } from "./billing-checkout";
-import { cardNavigation } from "./card-payment";
+import { CardAutoPayStatus, cardNavigation } from "./card-payment";
 import { DAY_MS } from "../../../convex/subscriptionTerm";
 import { cardChargeFor } from "../../../convex/polarModel";
 import { CARD_PAYMENT_TERMS_VERSION } from "../../../convex/legalAgreementText";
@@ -323,7 +323,7 @@ describe("paying a renewal", () => {
         await api.simulateCardOutcome({ outcome: "failed" });
       });
       const status = await screen.findByTestId("card-auto-pay");
-      expect(status).toHaveTextContent("Your card payment did not go through. Pay this invoice by card, CliQ or bank transfer by 4 Mar 2027, or your gym's access stops until it is paid.");
+      expect(status).toHaveTextContent("Your card payment did not go through. We may try your card once more before 4 Mar 2027. To pay now, update your card with Manage card and it is charged straight away. You can also pay this invoice by CliQ or bank transfer. If it is not paid by 4 Mar 2027, your gym's access stops until it is paid.");
       expect(within(status).getByRole("button", { name: "Manage card" })).toBeInTheDocument();
       expect(screen.getByTestId("card-pay-option")).toHaveAttribute("data-mode", "one_time");
       expect(screen.getByRole("button", { name: "Send payment details" })).toBeInTheDocument();
@@ -371,5 +371,41 @@ describe("paying a renewal", () => {
     const option = await screen.findByTestId("card-pay-option");
     expect(screen.queryByTestId("card-terms")).not.toBeInTheDocument();
     expect(within(option).getByRole("button", { name: /Save card/ })).toBeEnabled();
+  });
+});
+
+describe("the failed card renewal message", () => {
+  const FAILED: NonNullable<BillingCheckout["card"]> = { available: false, autoPay: "failed", canManage: true };
+  const LOCKOUT = "2027-03-03T21:00:00.000Z";
+
+  async function show(card: NonNullable<BillingCheckout["card"]>) {
+    await renderWithApp(<CardAutoPayStatus card={card} organizationId="forge-fitness" />);
+    return screen.findByTestId("card-auto-pay");
+  }
+
+  it("says the card may be tried once more, and that Manage card charges it straight away, only when Manage card is there", async () => {
+    let status = await show({ ...FAILED, lockoutAt: LOCKOUT });
+    expect(status).toHaveTextContent("We may try your card once more before 4 Mar 2027.");
+    expect(status).toHaveTextContent("update your card with Manage card and it is charged straight away");
+    expect(within(status).getByRole("button", { name: "Manage card" })).toBeInTheDocument();
+    resetApiForTests();
+    document.body.innerHTML = "";
+
+    status = await show({ ...FAILED, lockoutAt: LOCKOUT, canManage: false });
+    expect(status).toHaveTextContent("Your card payment did not go through. We may try your card once more before 4 Mar 2027. You can pay this invoice now by card, CliQ or bank transfer. If it is not paid by 4 Mar 2027, your gym's access stops until it is paid.");
+    expect(status).not.toHaveTextContent("Manage card");
+    expect(within(status).queryByRole("button", { name: "Manage card" })).not.toBeInTheDocument();
+  });
+
+  it("gives no stop date when the 3-day rule does not apply (card terms not agreed)", async () => {
+    let status = await show(FAILED);
+    expect(status).toHaveTextContent("Your last card payment did not go through. We may try your card once more. To pay now, update your card with Manage card and it is charged straight away. You can also pay by CliQ or bank transfer.");
+    expect(status).not.toHaveTextContent(/access stops/);
+    resetApiForTests();
+    document.body.innerHTML = "";
+
+    status = await show({ ...FAILED, canManage: false });
+    expect(status).toHaveTextContent("Your last card payment did not go through. We may try your card once more. You can pay now by CliQ or bank transfer.");
+    expect(status).not.toHaveTextContent("Manage card");
   });
 });
