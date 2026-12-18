@@ -30,14 +30,37 @@ card auto-pay").
   period end); a failed/cancelled card falls back to manual immediately.
   Mismatches (amount, product, organization, invoice state) are refused and
   alert platform admins.
-- **Not done:** the billing/platform UI (API is in `GymOSApi.ts`:
-  `startCardAutoPay`, `openCardPortal`, `BillingCheckout.card`,
-  `paymentRules`), activity-log labels for `invoice.card_checkout_started`,
-  `invoice.card_payment`, `subscription.past_due`,
-  `subscription.card_auto_pay.*` (so `activity-log.test.ts` fails until
-  they are added), card wording in the paid email and invoice PDF, and
-  `pnpm convex:codegen` (no access to the Convex project from the agent
-  session; run it before merging or `tsc` fails on `api.polar`).
+- **Payment page** (`src/features/billing/billing-checkout.tsx`,
+  `card-payment.tsx`): a renewal shows the CliQ/bank pay-by rule from
+  `paymentRules` (a late invoice gets plain "pay by / term ends" dates).
+  When `card.available`, "Pay by card" states the USD amount, its JOD value,
+  that tax is added by Polar (`POLAR_TAX_BEHAVIOR`) and that it renews every
+  term until stopped, then sends the browser to `checkoutUrl` (one click, busy
+  until it leaves). `?card=returned` says the payment is being confirmed,
+  hides the card offer and refetches every 5 s until the invoice is paid;
+  `?card=cancelled` says nothing was charged; both are removed from the
+  address. Card auto-pay state (active/ending/failed) with "Manage card"
+  (`openCardPortal`) shows on the payment page and in Settings →
+  Subscription. Nothing about cards shows while card payments are off.
+- **Console** (`src/app/platform/billing/`): paid invoices say "By CliQ / By
+  bank transfer / By card" (card adds the USD charge and Polar order); the
+  gym list shows card auto-pay. `platform.snapshot` gyms now carry
+  `cardAutoPay { state, nextChargeAt }` (Convex and mock).
+- **Wording:** activity-log labels for the card and `subscription.past_due`
+  codes; the paid email for a card charge uses `bodyCard` and a Card method
+  row (`platform-invoice-paid-card-v1`); the PDF prints "Paid by card through
+  Polar …" instead of the payment-reference line. Renewal emails from the
+  hourly job add a "Current paid term ends" row; the reminder no longer ties
+  access to the due date and the past-due body only asks for payment.
+  `convex/_generated/api.d.ts` was edited by hand to what codegen emits for
+  the four new modules; still run `pnpm convex:codegen` before merging.
+- **Not done / to decide:** Arabic card/auto-pay wording has no approved
+  decision beyond `card` (بطاقة) and `past-due`; founders should review the
+  `commerce.card.*`, `commerce.checkout.rules.*`,
+  `platformFinance.*.cardAutoPay`/`paidBy` and email `bodyCard` strings. The
+  PDF `suspensionNotice` paraphrases the agreement ("once an invoice is past
+  due") and was left unchanged as legal-adjacent text. Not checked in a
+  browser (no dev server on this machine).
 - **Owner setup:** in Polar (sandbox first) create two recurring products
   (monthly, yearly), a webhook to `<convex site url>/webhooks/polar` for
   `order.paid` and the `subscription.*` events, an access token; set the six
