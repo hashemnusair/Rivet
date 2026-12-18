@@ -85,10 +85,13 @@ import type * as platformPlanCatalog from "../platformPlanCatalog.js";
 import type * as platformProspects from "../platformProspects.js";
 import type * as platformProvisioning from "../platformProvisioning.js";
 import type * as platformProvisioningAction from "../platformProvisioningAction.js";
+import type * as polar from "../polar.js";
+import type * as polarModel from "../polarModel.js";
 import type * as ptJobs from "../ptJobs.js";
 import type * as publicAbuse from "../publicAbuse.js";
 import type * as qolMaintenance from "../qolMaintenance.js";
 import type * as reconciliation from "../reconciliation.js";
+import type * as renewalInvoice from "../renewalInvoice.js";
 import type * as renewalJobs from "../renewalJobs.js";
 import type * as renewalPolicy from "../renewalPolicy.js";
 import type * as security from "../security.js";
@@ -101,6 +104,7 @@ import type * as systemMessages from "../systemMessages.js";
 import type * as telemetry from "../telemetry.js";
 import type * as tenantPurge from "../tenantPurge.js";
 import type * as users from "../users.js";
+import type * as webhookSignature from "../webhookSignature.js";
 import type * as workspaceModules from "../workspaceModules.js";
 
 import type {
@@ -187,10 +191,13 @@ declare const fullApi: ApiFromModules<{
   platformProspects: typeof platformProspects;
   platformProvisioning: typeof platformProvisioning;
   platformProvisioningAction: typeof platformProvisioningAction;
+  polar: typeof polar;
+  polarModel: typeof polarModel;
   ptJobs: typeof ptJobs;
   publicAbuse: typeof publicAbuse;
   qolMaintenance: typeof qolMaintenance;
   reconciliation: typeof reconciliation;
+  renewalInvoice: typeof renewalInvoice;
   renewalJobs: typeof renewalJobs;
   renewalPolicy: typeof renewalPolicy;
   security: typeof security;
@@ -203,6 +210,7 @@ declare const fullApi: ApiFromModules<{
   telemetry: typeof telemetry;
   tenantPurge: typeof tenantPurge;
   users: typeof users;
+  webhookSignature: typeof webhookSignature;
   workspaceModules: typeof workspaceModules;
 }>;
 
