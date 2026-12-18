@@ -35,7 +35,19 @@ export interface StoredInvoice {
   status?: unknown;
   paidAt?: unknown;
   paymentReference?: unknown;
+  /** "card" when a verified card charge paid the invoice. */
+  paymentMethod?: unknown;
+  /** The card charge: provider order id and the amount charged, in its own currency. */
+  cardPayment?: unknown;
   createdAt?: unknown;
+}
+
+/** The card charge recorded on a paid invoice, when it is complete enough to print. */
+function cardCharge(invoice: StoredInvoice): { orderId: string; currency: string; amountMinor: number } | undefined {
+  if (invoice.paymentMethod !== "card" || !invoice.cardPayment || typeof invoice.cardPayment !== "object") return undefined;
+  const card = invoice.cardPayment as Record<string, unknown>;
+  if (typeof card.orderId !== "string" || typeof card.currency !== "string" || typeof card.amountMinor !== "number" || !Number.isSafeInteger(card.amountMinor) || card.amountMinor < 0) return undefined;
+  return { orderId: card.orderId, currency: card.currency, amountMinor: card.amountMinor };
 }
 
 export interface InvoiceCustomer {
@@ -120,6 +132,7 @@ export function invoicePdfInput(number: string, invoice: StoredInvoice, customer
   const storedLines = Array.isArray(invoice.lines) ? invoice.lines.filter((line): line is SubscriptionInvoiceLine => Boolean(line && typeof line === "object" && (line.key === "base" || ADD_ON_CATALOGUE.some(item => item.key === line.key)) && Number.isSafeInteger(line.quantity) && line.quantity > 0 && Number.isSafeInteger(line.amountMinor) && line.amountMinor >= 0)) : [];
   const itemized = storedLines.length > 0 && storedLines.reduce((sum, line) => sum + line.amountMinor, 0) === subtotalMinor - onboardingFeeMinor - (typeof invoice.websiteMinor === "number" ? invoice.websiteMinor : 0);
   const amount = amountText(amountMinor, currency);
+  const card = cardCharge(invoice);
   const periodStart = dateText(invoice.periodStart);
   const periodEnd = dateText(invoice.periodEnd);
   const plan = customer.plan ? t("documents.plan", { plan: customer.plan }) : t("documents.platformSubscription");
@@ -164,6 +177,7 @@ export function invoicePdfInput(number: string, invoice: StoredInvoice, customer
     payment: status === "paid"
       ? {
           reference: typeof invoice.paymentReference === "string" ? invoice.paymentReference : undefined,
+          ...(card ? { card: { orderId: card.orderId, charged: amountText(card.amountMinor, card.currency) } } : {}),
           paidDate: invoice.paidAt ? dateText(invoice.paidAt) : undefined,
           amount,
           balance: amountText(0, currency),

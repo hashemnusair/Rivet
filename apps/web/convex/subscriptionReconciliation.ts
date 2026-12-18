@@ -181,7 +181,9 @@ function invoiceFacts(invoiceId: string, invoice: Record<string, unknown>) {
   const amountMinor = invoice.amountMinor;
   if (typeof amountMinor !== "number" || !Number.isSafeInteger(amountMinor)) return undefined;
   const when = (value: unknown) => typeof value === "string" && Number.isFinite(Date.parse(value)) ? value : undefined;
-  return { type: "invoice" as const, invoiceNumber: invoiceId, amountMinor, currency: typeof invoice.currency === "string" ? invoice.currency : "JOD", periodStart: when(invoice.periodStart), periodEnd: when(invoice.periodEnd), dueAt: when(invoice.dueAt) };
+  // A renewal's new term starts when the paid one ends: the gym sees both its pay-by date and that day.
+  const renewal = typeof invoice.cycleKey === "string" && invoice.cycleKey.startsWith("subscription:");
+  return { type: "invoice" as const, invoiceNumber: invoiceId, amountMinor, currency: typeof invoice.currency === "string" ? invoice.currency : "JOD", periodStart: when(invoice.periodStart), periodEnd: when(invoice.periodEnd), dueAt: when(invoice.dueAt), ...(renewal && when(invoice.periodStart) ? { termEndsAt: when(invoice.periodStart) } : {}) };
 }
 
 async function queuePlatformEmail(ctx: MutationCtx, input: {
@@ -274,7 +276,7 @@ async function reconcileOrganization(ctx: MutationCtx, organization: Doc<"organi
       const updated = { ...invoice, status: "past_due", pastDueAt: iso(now), updatedAt: iso(updatedAt) };
       await ctx.db.patch(invoiceRow._id, { data: updated, updatedAt });
       markedPastDue = true;
-      if (recipient) await queuePlatformEmail(ctx, { organizationId: organization._id, kind: "platform_invoice_past_due", invoiceId: invoiceRow.publicId, cycleKey, recipient });
+      if (recipient) await queuePlatformEmail(ctx, { organizationId: organization._id, kind: "platform_invoice_past_due", invoiceId: invoiceRow.publicId, cycleKey, recipient, invoice: updated });
     }
     if (gymDue) {
       const gymReason = `Subscription invoice ${invoiceRow.publicId} is unpaid and the paid term has ended.`;

@@ -298,6 +298,11 @@ describe("settling card payments", () => {
     expect(audit).toMatchObject({ actorPublicId: "system:polar", entityPublicId: "INV-CARD", correlationId: "polar:msg-1", after: expect.objectContaining({ status: "paid", paymentReference: "order-1", paymentMethod: "card" }) });
     expect(audit).not.toHaveProperty("actorUserId");
     expect(after.emails.filter((row) => row.kind === "platform_invoice_paid").map((row) => row.dedupeKey)).toEqual(["polar.order.paid:INV-CARD:order-1"]);
+    // The paid notice says it was a card payment, not an offline one.
+    const paidEmail = after.emails.find((row) => row.kind === "platform_invoice_paid")!;
+    expect(paidEmail).toMatchObject({ templateVersion: "platform-invoice-paid-card-v1" });
+    expect(paidEmail.text).toContain("We received your card payment for this RIVET invoice.");
+    expect(paidEmail.text).not.toContain("offline");
     expect(after.events).toEqual([expect.objectContaining({ provider: "polar", webhookId: "msg-1", outcome: "applied", providerObjectId: "order-1", invoicePublicId: "INV-CARD" })]);
 
     // A redelivery and a second delivery of the same order change nothing.

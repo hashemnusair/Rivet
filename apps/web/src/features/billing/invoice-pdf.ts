@@ -57,6 +57,8 @@ export async function invoicePdf(invoice: PlatformBillingInvoice, customer: Invo
     status: invoice.status === "trial" ? "draft" : invoice.status,
     paidAt: invoice.paidAt,
     paymentReference: invoice.paymentReference,
+    paymentMethod: invoice.paymentMethod,
+    cardPayment: invoice.cardPayment,
     createdAt: invoice.issuedAt ?? invoice.date,
   }, customer, context));
   return { bytes, fileName: invoicePdfFilename(invoice.id) };

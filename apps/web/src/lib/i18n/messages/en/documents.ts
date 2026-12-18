@@ -50,6 +50,7 @@ export const documents = {
   "quoteReference": "Quote {reference} as the payment reference.",
   "suspensionNotice": "Under the subscription agreement, access may be suspended after 7 days' notice once an invoice is past due.",
   "paymentReference": "Payment reference {reference}.",
+  "paidByCard": "Paid by card through {provider}: {charged} charged in US dollars, including any tax. Order {reference}.",
   "plan": "{plan} plan",
   "platformSubscription": "RIVET platform subscription",
   "subscriptionLine": "{plan}, {interval} subscription",

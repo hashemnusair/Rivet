@@ -116,4 +116,26 @@ describe("invoice document", () => {
     expect(arabic).toContain("الاسم: RIVET Technologies");
     expect(arabic).toContain("حوالة بنكية");
   });
+
+  it("says a card-paid invoice was paid by card, with the US dollar charge and the order, and keeps manual wording otherwise", () => {
+    const stored = {
+      amountMinor: 199_000, currency: "JOD", status: "paid", paidAt: "2026-09-05T09:00:00.000Z", paymentReference: "ord_123", paymentMethod: "card",
+      cardPayment: { provider: "polar", orderId: "ord_123", currency: "USD", amountMinor: 29_469, taxAmountMinor: 1_400, paidAt: "2026-09-05T09:00:00.000Z" },
+      createdAt: "2026-09-03T09:00:00.000Z", dueAt: "2026-09-17T09:00:00.000Z", periodStart: "2026-09-27T09:00:00.000Z", periodEnd: "2026-10-27T09:00:00.000Z",
+    };
+    const projected = invoicePdfInput("INV-CARD", stored, { name: "Forge Fitness Club" });
+    expect(projected.payment?.card).toEqual({ orderId: "ord_123", charged: "USD 294.69" });
+    const blocks = JSON.stringify(invoicePdfBlocks(projected));
+    expect(blocks).toContain("Paid by card through Polar: USD 294.69 charged in US dollars, including any tax. Order ord_123.");
+    expect(blocks).not.toContain("Payment reference ord_123.");
+    // Arabic says the same.
+    const arabic = JSON.stringify(invoicePdfBlocks(invoicePdfInput("INV-CARD", stored, { name: "Forge Fitness Club" }, { locale: "ar" })));
+    expect(arabic).toContain("دُفعت بالبطاقة عبر Polar");
+    // A manual payment, or a card record that is incomplete, keeps the payment reference line.
+    const manual = JSON.stringify(invoicePdfBlocks(invoicePdfInput("INV-CLIQ", { ...stored, paymentMethod: undefined, cardPayment: undefined, paymentReference: "CLIQ-8F2K19" }, { name: "Gym" })));
+    expect(manual).toContain("Payment reference CLIQ-8F2K19.");
+    expect(manual).not.toContain("Paid by card");
+    const partial = JSON.stringify(invoicePdfBlocks(invoicePdfInput("INV-X", { ...stored, cardPayment: { orderId: "ord_123" } }, { name: "Gym" })));
+    expect(partial).toContain("Payment reference ord_123.");
+  });
 });

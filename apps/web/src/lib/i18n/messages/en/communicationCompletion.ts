@@ -44,6 +44,7 @@ export const communicationCompletion = {
       invoiceAmount: "Amount",
       period: "Billing period",
       dueDate: "Due date",
+      termEnds: "Current paid term ends",
     },
     period: "{start} – {end}",
     /** RIVET's own words to the gym, as written by a RIVET administrator. */
@@ -141,17 +142,18 @@ export const communicationCompletion = {
       },
       platform_invoice_reminder: {
         subject: "Your RIVET subscription ends soon",
-        body: "Your paid RIVET term ends soon and your renewal invoice is not paid yet. Pay it before the due date below so your team keeps access. If you already paid, send us the payment details from the payment page.",
+        body: "Your paid RIVET term ends soon and your renewal invoice is not paid yet. Pay it by the due date below so we can confirm it before your term ends. If you already paid, send us the payment details from the payment page.",
         action: "Pay now",
       },
       platform_invoice_paid: {
         subject: "Your RIVET invoice was marked paid",
         body: "An offline payment was recorded against your platform invoice. Sign in to RIVET to view the reference and status.",
+        bodyCard: "We received your card payment for this RIVET invoice. Your card pays each new term automatically until you stop it. Sign in to RIVET to see the invoice.",
         action: "View invoice",
       },
       platform_invoice_past_due: {
         subject: "Your RIVET invoice is past due",
-        body: "A platform invoice was marked past due. Sign in to RIVET to review the authoritative invoice and contact support if needed.",
+        body: "This RIVET invoice was not paid by its due date. Pay it now from the payment page. If you already paid, send us the payment details there.",
         action: "View invoice",
       },
       platform_payment_returned: {

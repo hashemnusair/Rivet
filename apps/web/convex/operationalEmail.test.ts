@@ -4,7 +4,7 @@ import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { Webhook } from "svix";
 import schema from "./schema";
-import { enqueueOperationalEmail } from "./operationalEmail";
+import { enqueueOperationalEmail, operationalEmailContent } from "./operationalEmail";
 
 declare global { interface ImportMeta { glob(pattern: string): Record<string, () => Promise<unknown>>; } }
 const modules = import.meta.glob("./**/*.ts");
@@ -124,9 +124,36 @@ describe("durable operational email", () => {
     await t.mutation(internal.operationalEmail.enqueue, { organizationId, kind: "platform_invoice_reminder", templateVersion: "platform-invoice-reminder-v2", recipientReference: "email-owner", recipientEmail: "owner@example.test", dedupeKey: "invoice-reminder-copy" });
     const row = await t.run((ctx) => ctx.db.query("operationalEmailDeliveries").withIndex("by_dedupe", (q) => q.eq("dedupeKey", "invoice-reminder-copy")).unique());
     expect(row?.subject).toBe("Your RIVET subscription ends soon");
-    expect(row?.text).toContain("Pay it before the due date below");
+    expect(row?.text).toContain("Pay it by the due date below so we can confirm it before your term ends.");
+    // The pay-by date comes before the term ends: missing it does not touch access.
+    expect(row?.text).not.toContain("keeps access");
     expect(row?.text).toContain("/billing");
     expect(row?.text).not.toContain("due in three days");
+  });
+
+  it("says when to pay by and when the paid term ends, and never that access is affected before the term ends", () => {
+    const facts = { type: "invoice" as const, invoiceNumber: "INV-R", amountMinor: 199_000, currency: "JOD", periodStart: "2027-03-01T08:00:00.000Z", periodEnd: "2027-04-01T08:00:00.000Z", dueAt: "2027-02-19T08:00:00.000Z", termEndsAt: "2027-03-01T08:00:00.000Z" };
+    for (const kind of ["platform_invoice_issued", "platform_invoice_reminder", "platform_invoice_past_due"]) {
+      const email = operationalEmailContent(kind, "en", { timeZone: "Asia/Amman" }, undefined, facts);
+      expect(email.text, kind).toMatch(/Due date\W+19 Feb 2027/);
+      expect(email.text, kind).toMatch(/Current paid term ends\W+1 Mar 2027/);
+      expect(email.text, kind).not.toMatch(/access|suspend/i);
+      const arabic = operationalEmailContent(kind, "ar", { timeZone: "Asia/Amman" }, undefined, facts);
+      expect(arabic.text, kind).toContain("نهاية المدة المدفوعة الحالية");
+    }
+    expect(operationalEmailContent("platform_invoice_past_due", "en", {}, undefined, facts).text).toContain("This RIVET invoice was not paid by its due date. Pay it now from the payment page.");
+  });
+
+  it("tells a gym its invoice was paid by card, and keeps the offline wording for manual payments", () => {
+    const facts = { type: "invoice" as const, invoiceNumber: "INV-C", amountMinor: 199_000, currency: "JOD" };
+    const card = operationalEmailContent("platform_invoice_paid", "en", {}, undefined, { ...facts, paidBy: "card" });
+    expect(card.text).toContain("We received your card payment for this RIVET invoice.");
+    expect(card.text).not.toContain("offline");
+    expect(card.text).toMatch(/Method\W+Card/);
+    expect(operationalEmailContent("platform_invoice_paid", "ar", {}, undefined, { ...facts, paidBy: "card" }).text).toContain("استلمنا دفعتك بالبطاقة");
+    const manual = operationalEmailContent("platform_invoice_paid", "en", {}, undefined, facts);
+    expect(manual.text).toContain("An offline payment was recorded against your platform invoice.");
+    expect(manual.text).not.toContain("Card");
   });
 
   it("sends a confirmed enabled category through Resend and persists only provider-safe outcome data", async () => {

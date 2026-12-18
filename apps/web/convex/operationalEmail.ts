@@ -199,6 +199,10 @@ export type OperationalEmailFacts =
   /** Dates are YYYY-MM-DD calendar dates or ISO instants; instants render on the gym's calendar day. */
   | {
       type: "invoice"; invoiceNumber: string; amountMinor: number; currency: string; periodStart?: string; periodEnd?: string; dueAt?: string;
+      /** A renewal's current paid term end, so the gym sees the pay-by date and the term end side by side. */
+      termEndsAt?: string;
+      /** Set when a verified card charge paid the invoice; manual payments leave it unset. */
+      paidBy?: "card";
       /** RIVET's own words to the gym, such as why a payment was sent back. Shown as written, never translated. */
       message?: string;
     };
@@ -232,6 +236,8 @@ function factRows(facts: OperationalEmailFacts | undefined, language: Language, 
   ];
   if (facts.periodStart && facts.periodEnd) rows.push({ label: t("communicationCompletion.email.rows.period"), value: t("communicationCompletion.email.period", { start: format.date(facts.periodStart), end: format.date(facts.periodEnd) }) });
   if (facts.dueAt) rows.push({ label: t("communicationCompletion.email.rows.dueDate"), value: format.date(facts.dueAt) });
+  if (facts.termEndsAt) rows.push({ label: t("communicationCompletion.email.rows.termEnds"), value: format.date(facts.termEndsAt) });
+  if (facts.paidBy === "card") rows.push({ label: t("communicationCompletion.email.rows.method"), value: t("domain.paymentMethod.card") });
   return rows;
 }
 
@@ -242,8 +248,10 @@ function factRows(facts: OperationalEmailFacts | undefined, language: Language, 
  */
 export function operationalEmailContent(kind: string, language: Language, context: BrandContext = {}, attachments?: QueueOperationalEmailInput["attachments"], facts?: OperationalEmailFacts) {
   const t = createTranslator(language);
+  // A card charge is not an offline payment: the paid notice says how it was paid.
+  const cardPaid = kind === "platform_invoice_paid" && facts?.type === "invoice" && facts.paidBy === "card";
   const copy = isServiceKind(kind)
-    ? { subject: t(`communicationCompletion.email.kinds.${kind}.subject`), body: t(`communicationCompletion.email.kinds.${kind}.body`), action: t(`communicationCompletion.email.kinds.${kind}.action`) }
+    ? { subject: t(`communicationCompletion.email.kinds.${kind}.subject`), body: cardPaid ? t("communicationCompletion.email.kinds.platform_invoice_paid.bodyCard") : t(`communicationCompletion.email.kinds.${kind}.body`), action: t(`communicationCompletion.email.kinds.${kind}.action`) }
     : { subject: t("communicationCompletion.email.fallback.subject"), body: t("communicationCompletion.email.fallback.body"), action: t("communicationCompletion.email.fallback.action") };
   const meta = KIND_AUDIENCE[kind] ?? { audience: "gym" as EmailAudience, path: "/dashboard" };
   const siteUrl = (context.siteUrl ?? process.env.RIVET_SITE_URL ?? "https://www.rivetjo.com").replace(/\/$/, "");

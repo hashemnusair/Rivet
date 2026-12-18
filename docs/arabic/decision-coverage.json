@@ -2855,7 +2855,8 @@
       "id": "card",
       "keys": [
         "domain.paymentMethod.card",
-        "salesWorkspace.card"
+        "salesWorkspace.card",
+        "commerce.methods.card"
       ],
       "rules": [],
       "candidateOccurrences": [
@@ -2877,7 +2878,7 @@
         }
       ],
       "status": "in progress",
-      "remaining": "Exact Arabic catalog mapping: domain.paymentMethod.card, salesWorkspace.card. 4 current source locations remain candidates only; verify contextual usage and missing states before completion."
+      "remaining": "Exact Arabic catalog mapping: domain.paymentMethod.card, salesWorkspace.card, commerce.methods.card. 4 current source locations remain candidates only; verify contextual usage and missing states before completion."
     },
     {
       "id": "bank-transfer",

@@ -928,7 +928,7 @@ function platformInvoiceFacts(invoiceId: string, invoice: Data): OperationalEmai
   if (typeof amountMinor !== "number" || !Number.isSafeInteger(amountMinor)) return undefined;
   // Calendar dates stay dates; instants are shown on the gym's own calendar day.
   const when = (value: unknown) => typeof value === "string" && Number.isFinite(Date.parse(value)) ? value : undefined;
-  return { type: "invoice", invoiceNumber: invoiceId, amountMinor, currency: stringValue(invoice.currency, "JOD"), periodStart: when(invoice.periodStart), periodEnd: when(invoice.periodEnd), dueAt: when(invoice.dueAt) };
+  return { type: "invoice", invoiceNumber: invoiceId, amountMinor, currency: stringValue(invoice.currency, "JOD"), periodStart: when(invoice.periodStart), periodEnd: when(invoice.periodEnd), dueAt: when(invoice.dueAt), ...(invoice.paymentMethod === "card" ? { paidBy: "card" as const } : {}) };
 }
 
 /** "Bill to" on an invoice: the gym, its owner, and the plan it is on. */
@@ -1137,7 +1137,7 @@ export async function settlePlatformInvoicePayment(ctx: MutationCtx, input: {
   if (recipient && notice) await queueOperationalEmail(ctx, {
     organizationId: recipient.organization._id,
     kind: "platform_invoice_paid",
-    templateVersion: "platform-invoice-paid-v2",
+    templateVersion: payer.kind === "card" ? "platform-invoice-paid-card-v1" : "platform-invoice-paid-v2",
     ...notice,
     facts: platformInvoiceFacts(invoiceId, updated),
     recipientReference: publicUserId(recipient.user),
