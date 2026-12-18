@@ -1,5 +1,61 @@
 # GymOS / RIVET current implementation state
 
+## Agreement 1.4 and Terms 1.4: renewal due dates and card payment terms · 18 December 2026
+
+Branch `claude/agreement-payment-terms`, committed, not pushed, merged or
+deployed. **Not reviewed by a lawyer.** Closes the agreement gap recorded
+under "RIVET card payments" below: the 3-day card lockout now has contract
+text, and binds only gyms that agreed to it.
+
+- **Agreement 1.4 / 1.4-ar** (`convex/legalAgreementText.ts`,
+  `legalAgreementArabic.ts`) change only section 4: paragraph 2 adds that a
+  renewal invoice is issued before the renewal date, normally 24 days ahead,
+  and (unless paid by automatic card payment) is due 14 days after issue or
+  10 days before the renewal date, whichever is later; the old overdue and
+  suspension wording is kept. New paragraph 3: card payments through RIVET's
+  payment partner, in US dollars instead of dinars (shown card price, else
+  0.709 JOD per USD) plus a 2% fee on the total, tax added by the partner,
+  charged on each renewal date until stopped, email and in-product notice when
+  RIVET learns a card renewal failed, suspension if the renewal invoice is not
+  paid within 3 days after the renewal date. 1.1, 1.2, 1.3, 1.2-ar, 1.3-ar are
+  byte-for-byte unchanged; every fingerprint (and the new 1.4 ones) is pinned
+  in `convex/legalAgreementText.test.ts`.
+- **Terms 1.4 · 18 December 2026** (`legal-versions.ts`): section 05 `text029`
+  gains the renewal due date and new `text099` the card paragraph, applying
+  only to a Customer that agreed to it. English and Arabic. The sub-processor
+  list already names "payments"; unchanged.
+- **Who is bound** (`organizations.cardPaymentTerms`, additive and optional):
+  signing 1.4 records it (`source: "agreement"`). A gym on 1.1 to 1.3 gets a
+  required tick box in the card panel (`card-payment.tsx`, `card.termsRequired`
+  / `termsVersion`, link to `/terms#fees`); the client sends
+  `acceptCardTerms` + `cardTermsVersion`, and `polar.startCardCheckout` runs
+  `polar.acceptCardPaymentTerms` first (who, when, version; audit
+  `legal.card_terms.accept` and platform `subscription.card_terms.accepted`).
+  `polar.checkoutContext` refuses any card checkout without it
+  (`card_terms_required`). `subscriptionTerm.cardRenewalStage` takes
+  `cardTermsAgreed`: without it a failed or unpaid card renewal is `manual`
+  (never `failed`/`lockout`) in the hourly job, the payment page, the banner
+  and the mock; the failed-charge webhook gives such a gym the manual due date
+  and the `platform-card-payment-failed-manual-v1` email (`bodyManual`, no
+  access-stop sentence). Existing gyms are not asked to re-sign.
+- **Release:** backend first, as usual. New fields are optional both ways; an
+  old frontend against the new backend cannot start a card checkout for a gym
+  on an older agreement (a clear error), which only matters once
+  `RIVET_CARD_PAYMENTS_ENABLED` is on. No new Convex module, so no codegen.
+- **Docs:** docs/19 (agreement gap closed, what counsel must still review),
+  item 11 of `docs/legal-review/2026-10-07/REVIEW_BRIEF.md` (quotes both
+  languages), docs/12 env row. No new snapshot folder (the convention is one
+  review packet with dated addenda).
+- **Tests:** agreement text and fingerprints, Terms (en, ar), signing records
+  the acceptance, checkout refused / accepted / repeat, manual fallback in
+  `polar.test.ts`, `subscriptionReconciliation.test.ts`, mock and payment page.
+  Screenshot references: none expected to change (`/terms` is not shot; the
+  agreement shots show the seeded 1.2 record); watch
+  `pass-7-onboarding-agreement-*` in CI.
+- **Not done:** counsel review (docs/19 list); Arabic founder review of the new
+  legal and card-terms strings; `docs/arabic/source-inventory.json` not
+  regenerated (stale snapshot, regenerating rewrites the whole file).
+
 ## RIVET card payments: dollar prices, charge on the renewal date, 3-day lockout · 18 December 2026
 
 Branch `claude/card-payments-2`, committed, not pushed, merged or deployed.

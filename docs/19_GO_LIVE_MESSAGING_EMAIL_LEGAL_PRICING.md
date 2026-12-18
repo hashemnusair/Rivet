@@ -376,8 +376,8 @@ page currently contains a plural spelling in its prose.
 | Document | Where | Status |
 |---|---|---|
 | Privacy policy | `/privacy` | Draft 1.1 · 14 September 2026 (WhatsApp-only wording) |
-| Terms of service with the data processing addendum | `/terms` | Draft 1.2 · 15 October 2026: adds section 11, Beta period, for counsel review (see the review brief addendum). 1.1 · 14 September 2026 is in git and the 7 October snapshot. |
-| Subscription agreement, signed at onboarding | blocking modal in the app shell (owner); copy under `/settings?section=agreement`; `/platform/agreements` (RIVET) | Version 1.3 · 9 November 2026. Counsel review outstanding |
+| Terms of service with the data processing addendum | `/terms` | Draft 1.4 · 18 December 2026: section 05 adds the renewal due dates and the card payment terms (`text029`, `text099`). 1.2 (15 October) added section 11, Beta period; 1.3 (10 November) named the plans and member email. Earlier versions are in git; 1.1 is also in the 7 October snapshot. Counsel review outstanding |
+| Subscription agreement, signed at onboarding | blocking modal in the app shell (owner); copy under `/settings?section=agreement`; `/platform/agreements` (RIVET) | Version 1.4 · 18 December 2026 (1.4-ar in Arabic): section 4 adds the renewal due dates and the card payment terms. 1.1, 1.2, 1.2-ar, 1.3 and 1.3-ar stay byte-for-byte reproducible (fingerprints pinned in `convex/legalAgreementText.test.ts`). Counsel review outstanding |
 
 These are existing draft commitments, not verified legal approval. The Terms'
 12-month default and agreement's continuing term/30-day notice need review,
@@ -472,6 +472,10 @@ section 02 points to RIVET's written quote or published prices and section
   matching agreement version. See item 10 of the review brief.
 - Arabic versions of all three documents and which language prevails
   (Terms section 19 currently says English unless the law requires otherwise)
+- Agreement 1.4 and Terms 1.4 (18 December 2026): the renewal due dates and
+  the card payment terms, including the 3-day card lockout and how a gym on an
+  older agreement accepts it. Drafted without counsel; see "Agreement gap
+  closed by agreement 1.4" below and item 11 of the review brief.
 
 ### Branding: email, PDF and invoice
 
@@ -870,7 +874,12 @@ is a one-line change. **Not yet confirmed by the owner.**
   and upgrade quotes are unchanged.
 - This stays inside the signed agreement text ("payable within 14 days";
   suspension only after more than 14 days overdue plus 7 days' notice,
-  counted from the term end, which is later than the due date).
+  counted from the term end, which is later than the due date). Gyms on
+  agreement 1.1 to 1.3 are **not** asked to sign again for it: the 10-day due
+  date is never less than 14 days after the invoice is issued, because the
+  invoice is issued 24 days ahead (and a late invoice is due
+  `max(issued + 14 days, renewal − 10 days)`). Agreement 1.4 and Terms 1.4
+  (18 December 2026) write the rule down for new gyms.
 - Card payment: superseded by the owner's decisions of 18 December 2026
   below. Open question still for the owner: the 10-day reading itself.
 
@@ -903,7 +912,9 @@ card off every gym follows the manual rules above exactly as before):
    the gym works, gets an email and a warning with the day access stops.
    Stopping card auto-pay before the renewal date returns the gym to the
    manual rules (a transitional due date of at least 14 days when fewer than
-   24 days are left), not to the 3-day rule.
+   24 days are left), not to the 3-day rule. The rule applies only to a gym
+   that agreed to it (agreement 1.4, or the card panel's confirmation); see
+   "Agreement gap closed by agreement 1.4" below.
 4. **First invoices and upgrades by card.** A first invoice of one plain
    term is paid by card and renews by card; one with a setup fee, website or
    promo, and every upgrade, is paid once (Polar's one-time product). After
@@ -944,15 +955,59 @@ card off every gym follows the manual rules above exactly as before):
   twice: the second is refused and RIVET staff are alerted. Refunds of the
   extra charge are done by hand in Polar.
 
-**Legal note (must be resolved before card payments are switched on).** The
-3-day card lockout is shorter than the signed agreement's §02 (suspension only
-after more than 14 days overdue plus 7 days' written notice). The agreement
-and Terms text were **not** changed. The card panel states the rule before
-the owner pays ("If a card payment fails and is not paid within 3 days of
-your renewal date, your gym's access stops until it is paid", English and
-Arabic). Before `RIVET_CARD_PAYMENTS_ENABLED` is set in Production, the owner
-needs either a new agreement version that includes this rule or counsel's
-sign-off that the panel statement is enough.
+**Agreement gap closed by agreement 1.4 (18 December 2026). Not reviewed by
+a lawyer.** The 3-day card lockout was shorter than the signed agreement's
+section 4 (suspension only after more than 14 days overdue plus 7 days'
+written notice). Agreement **1.4** (English) and **1.4-ar** (Arabic) change
+only section 4: the second paragraph adds when a renewal invoice is issued
+and due, and a new third paragraph sets out card payments (US dollars, the 2%
+foreign currency fee, tax added by the payment partner, automatic charge on
+each renewal date until stopped, notice by email and in the platform when
+RIVET learns a card renewal failed, and suspension if the renewal invoice is
+not paid within 3 days after the renewal date). Terms of service **1.4**
+section 05 says the same (`publicTerms.text029`, `text099`) and applies the
+card paragraph only to a Customer that agreed to it. Every published version
+before 1.4 is unchanged and still signed under its own fingerprint.
+
+Who the 3-day rule binds (code: `organizations.cardPaymentTerms`,
+`subscriptionTerm.cardTermsAgreed`, `cardRenewalStage(..., cardTermsAgreed)`):
+
+- **New gyms** sign 1.4 at onboarding; the signature records the acceptance
+  (`source: "agreement"`, with the agreement reference). Nobody else is asked
+  to re-sign.
+- **A gym on 1.1 to 1.3 that chooses card** must tick a required confirmation
+  in the card panel that names the 3-day rule and links to `/terms#fees`
+  before the checkout starts. `polar.startCardCheckout` records the
+  acceptance first (`polar.acceptCardPaymentTerms`: who, when, terms version
+  `CARD_PAYMENT_TERMS_VERSION` = agreement 1.4; immutable `auditEvents`
+  `legal.card_terms.accept` and `platformAuditEvents`
+  `subscription.card_terms.accepted`), and `polar.checkoutContext` refuses
+  any card checkout (`card_terms_required`) for a gym with neither.
+- **A gym with neither** (for example a card subscription started before this
+  gate) is never locked out after 3 days: a failed card renewal gets the
+  manual due date (14 days to pay), the email says "by the due date below"
+  without an access-stop sentence (`platform-card-payment-failed-manual-v1`),
+  and suspension follows the signed agreement's window.
+
+**Still for counsel** (see item 11 of the review brief):
+
+- Whether a ticked box in the card panel binds a gym that signed 1.1 to 1.3
+  to the 3-day rule, given its agreement prevails over the Terms; whether a
+  manager with billing access (not only the owner) may accept it.
+- Suspension without the 7 days' written notice for card renewals: the only
+  notices sent are the failed-charge email and the in-product warning, both
+  sent when RIVET learns of the failure (a card charge that never happens and
+  never reports a failure gets no notice before day 3).
+- US-dollar pricing beside "Fees … in Jordanian dinars": the card paragraph
+  says "instead of Jordanian dinars"; the fixed rate 0.709, the 2% fee and
+  whether the 60-day fee-change notice covers card prices.
+- Polar as merchant of record: whether its own buyer terms apply to the card
+  charge, and whether naming it (the text says "RIVET's payment partner",
+  like the Terms' generic sub-processor list) is enough.
+- "Charged on each renewal date": Polar's trial is whole days, so the charge
+  can land up to 12 hours either side of the renewal instant.
+- The Arabic 1.4-ar and Terms 1.4 Arabic follow docs/arabic/STANDARD.md and
+  are not legally reviewed; English prevails per Terms section 19.
 
 ### Before this works in Production
 

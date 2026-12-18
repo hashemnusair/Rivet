@@ -178,6 +178,57 @@ remains unchanged at implementation `0f5a92f`:
       should the clause also address loss caused by a Platform error during
       the beta, alongside the liability section (now section 15)?
 
+11. **Added after the snapshot: agreement 1.4 and Terms 1.4, renewal due
+    dates and card payments (18 December 2026).** The founders decided new
+    payment rules: CliQ and bank transfer renewals are invoiced 24 days
+    before the renewal date and due 10 days before it; card payments go
+    through RIVET's payment partner (Polar, merchant of record) in US
+    dollars with a 2% foreign currency fee, renew automatically, and a card
+    renewal still unpaid 3 days after the renewal date suspends access.
+    Drafted without counsel. Agreement 1.4 / 1.4-ar change only section 4
+    (paragraph 2 replaced, paragraph 3 added); Terms 1.4 change only section
+    05 (`text029`, new `text099`). Earlier signed versions are unchanged.
+    Sources: `apps/web/convex/legalAgreementText.ts`
+    (`AGREEMENT_PAYMENT_PARAGRAPHS_V1_4`), `legalAgreementArabic.ts`
+    (`AGREEMENT_PAYMENT_PARAGRAPHS_AR_V1_4`), `src/lib/i18n/messages/{en,ar}/publicTerms.ts`.
+
+    Agreement 1.4, section 4, paragraphs 2 and 3 (English):
+
+    > Fees are invoiced in advance, monthly or yearly as agreed with RIVET, from the Contract Start Date. Invoices are payable within 14 days by bank transfer, CliQ, card or another method agreed in writing. RIVET issues each renewal invoice before the renewal date, normally 24 days before it. Unless the renewal is paid by automatic card payment under the next paragraph, a renewal invoice is due 14 days after it is issued or 10 days before the renewal date, whichever is later. If an invoice is more than 14 days overdue, RIVET may suspend access after 7 days' written notice, and will restore it on payment. Suspension does not reduce the Fees for the period. RIVET may change Fees with at least 60 days' written notice; a change takes effect from the first billing period that starts after the notice period ends.
+    >
+    > Card payments are processed by RIVET's payment partner and are priced and charged in US dollars instead of Jordanian dinars: the card price RIVET shows for the Plan before the Customer pays, where there is one, and any other amount converted at 0.709 Jordanian dinars to one US dollar, plus a foreign currency fee of 2% of the total, rounded to the nearest cent. Any tax the payment partner must collect is added on its payment page before the Customer pays. If the Customer turns on automatic card payment, the card is charged on each renewal date for the billing period that starts on that date, until the Customer stops automatic card payment; a renewal stopped before its renewal date is then payable as the previous paragraph sets out. If RIVET learns that a card payment for a renewal has failed, it tells the Customer at that time by email and with a notice in the platform, and the invoice may then be paid by card, bank transfer or CliQ. If the renewal invoice is not paid within 3 days after the renewal date, RIVET may suspend access until it is paid, without the overdue and notice periods in the previous paragraph, and automatic card payment ends. RIVET will restore access on payment. Suspension does not reduce the Fees for the period.
+
+    Arabic (1.4-ar):
+
+    > تُصدر الفواتير مقدمًا، شهريًا أو سنويًا حسب الاتفاق مع RIVET، ابتداءً من تاريخ بدء العقد. تستحق الفواتير الدفع خلال 14 يومًا بحوالة بنكية أو كليك أو بطاقة أو أي وسيلة أخرى يُتفق عليها كتابةً. يُصدر RIVET فاتورة التجديد قبل موعد التجديد، وعادةً قبله بـ 24 يومًا. وما لم يُدفع التجديد بالدفع التلقائي بالبطاقة وفق الفقرة التالية، تستحق فاتورة التجديد بعد 14 يومًا من إصدارها أو قبل موعد التجديد بـ 10 أيام، أيهما لاحق. إذا تجاوز التأخر في دفع فاتورة 14 يومًا، يجوز لـ RIVET تعليق الوصول بعد إشعار كتابي مدته 7 أيام، ويُعاد الوصول عند الدفع. لا يؤدي التعليق إلى تخفيض رسوم الفترة. يجوز لـ RIVET تغيير الرسوم بإشعار كتابي قبل 60 يومًا على الأقل؛ ويسري التغيير من أول فترة فوترة تبدأ بعد انتهاء مدة الإشعار.
+    >
+    > يعالج شريك الدفع لدى RIVET الدفعات بالبطاقة، وتُسعَّر هذه الدفعات وتُخصم بالدولار الأمريكي بدلًا من الدينار الأردني: سعر الدفع بالبطاقة الذي يعرضه RIVET للباقة قبل أن يدفع العميل، إن وُجد، وأي مبلغ آخر يُحوَّل بسعر 0.709 دينار أردني لكل دولار أمريكي، مضافًا إليها رسوم العملة الأجنبية بنسبة 2% من المجموع، مقرّبةً إلى أقرب سنت. يضيف شريك الدفع أي ضريبة يلزمه تحصيلها في صفحة الدفع الخاصة به قبل أن يدفع العميل. إذا شغّل العميل الدفع التلقائي بالبطاقة، يُخصم من البطاقة في كل موعد تجديد مبلغ فترة الفوترة التي تبدأ في ذلك الموعد، إلى أن يوقف العميل الدفع التلقائي بالبطاقة؛ وإذا أُوقف قبل موعد التجديد، تُدفع فاتورة ذلك التجديد وفق الفقرة السابقة. إذا علم RIVET بعدم نجاح دفعة بالبطاقة لتجديد، يُبلغ العميل بذلك في حينه بالبريد الإلكتروني وبإشعار في المنصة، ويجوز عندئذٍ دفع الفاتورة بالبطاقة أو بحوالة بنكية أو كليك. إذا لم تُدفع فاتورة التجديد خلال 3 أيام بعد موعد التجديد، يجوز لـ RIVET تعليق الوصول إلى أن تُدفع، دون مُهل التأخر والإشعار الواردة في الفقرة السابقة، وينتهي الدفع التلقائي بالبطاقة. ويُعاد الوصول عند الدفع. لا يؤدي التعليق إلى تخفيض رسوم الفترة.
+
+    How a gym becomes bound: new gyms sign 1.4. A gym on 1.1 to 1.3 that
+    chooses card ticks a required confirmation in the card panel naming the
+    3-day rule and linking to Terms section 05; RIVET records who, when and
+    the terms version (1.4) before the checkout opens. A gym with neither is
+    never held to the 3-day rule. Existing gyms are not asked to re-sign for
+    the 10-day due date, which stays within "payable within 14 days" because
+    the invoice is issued 24 days ahead.
+
+    **Questions for counsel:**
+    - Is the card-panel confirmation enough to bind a gym whose signed
+      agreement (1.1 to 1.3) prevails over the Terms, and may a manager with
+      billing access accept it, or only the owner who signed?
+    - Suspension of a card renewal without the 7 days' written notice: the
+      only notices are the failed-charge email and the in-product warning,
+      sent when RIVET learns of the failure. Is that adequate?
+    - US-dollar card pricing beside JOD Fees: the fixed 0.709 rate, the 2%
+      fee, tax added by the payment partner, and whether the 60-day
+      fee-change notice covers card prices.
+    - Polar as merchant of record: whose terms govern the card charge and
+      refunds, and whether the generic "payment partner" wording (as in the
+      Terms' sub-processor list) is sufficient.
+    - "Charged on each renewal date": the partner's charge can land up to 12
+      hours either side of the renewal instant.
+    - Arabic text accuracy and the English-prevails clause.
+
 Requested outputs: annotated English drafts, complete reviewed Arabic drafts,
 a decision list for founders, prioritized launch blockers, scope/fee estimate
 and expected turnaround. Counsel should distinguish legal requirements from
