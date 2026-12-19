@@ -50,6 +50,12 @@ describe("dashboard over a gym with history", () => {
 
     const views = await dashboardViews(t);
     const owner = views["owner, all branches"]!;
+    // A lapsed subscription stays in the retention queue but must not
+    // inflate a branch's count of active members.
+    expect(owner.branchRevenue).toEqual(expect.arrayContaining([
+      expect.objectContaining({ branchId: A, activeMembers: 6 }),
+      expect.objectContaining({ branchId: B, activeMembers: 3 }),
+    ]));
     expect(owner.kpis).toEqual({
       revenueToday: money(16_500),
       refundsToday: money(3_000),
@@ -61,7 +67,6 @@ describe("dashboard over a gym with history", () => {
       outstandingTotal: money(17_000),
       newMembersThisMonth: 1,
       renewalsDueNext7Days: 1,
-      expiredUnactioned: 2,
       checkInsToday: 2,
       activeLeads: 5,
       overdueFollowUps: 3,

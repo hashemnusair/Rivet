@@ -1,4 +1,3 @@
-export type RenewalMessageChannel = "whatsapp" | "sms";
 export type RenewalConsentStatus = "explicit_opt_in" | "explicit_opt_out" | "unknown";
 export type RenewalCheckpointKey = "14_day" | "7_day" | "3_day" | "1_day_call";
 
@@ -33,36 +32,59 @@ export function checkpointForDays(daysLeft: number) {
   return RENEWAL_CHECKPOINTS.find((checkpoint) => checkpoint.days === daysLeft);
 }
 
-export function renewalDedupeKey(input: { organizationId: string; membershipId: string; membershipEndDate: string; checkpoint: RenewalCheckpointKey; channel: RenewalMessageChannel | "staff_task" }): string {
+export function renewalDedupeKey(input: { organizationId: string; membershipId: string; membershipEndDate: string; checkpoint: RenewalCheckpointKey; channel: "staff_task" }): string {
   return `renewal:${input.organizationId}:${input.membershipId}:${input.membershipEndDate}:${input.checkpoint}:${input.channel}:${RENEWAL_POLICY_VERSION}`;
 }
 
-export function consentForRenewalChannel(member: UnknownRecord, channel: RenewalMessageChannel): {
+/**
+ * Legacy per-member flags from the retired WhatsApp journey. Nothing writes
+ * them any more, but stored member records may still carry them, so an old
+ * opt-out (or opt-in) keeps deciding what staff are offered.
+ */
+const LEGACY_OPT_OUT_FIELDS = ["whatsappOptedOut", "whatsappMarketingOptOut"] as const;
+const LEGACY_OPT_IN_FIELDS = ["whatsappOptIn", "whatsappMarketingOptIn"] as const;
+
+function firstBool(member: UnknownRecord, fields: readonly string[]): boolean | undefined {
+  for (const field of fields) {
+    const value = bool(member[field]);
+    if (value !== undefined) return value;
+  }
+  return undefined;
+}
+
+/**
+ * Whether a member agreed to be contacted with renewal and payment messages.
+ * RIVET has no automated WhatsApp or SMS sender: this only decides which
+ * staff-prepared drafts and hand-offs are offered. Consent is never inferred
+ * from the bare `marketingOptIn` flag; an explicit opt-out always wins.
+ */
+export function memberContactConsent(member: UnknownRecord): {
   status: RenewalConsentStatus;
   source?: string;
   changedAt?: number;
-  channelOptedOut: boolean;
+  optedOut: boolean;
 } {
   const preference = record(member.marketingPreference);
   const directStatus = text(member.marketingPreferenceStatus);
-  const legacyStatus: RenewalConsentStatus = directStatus === "explicit_opt_in" || directStatus === "explicit_opt_out" || directStatus === "unknown"
+  const recordedStatus: RenewalConsentStatus = directStatus === "explicit_opt_in" || directStatus === "explicit_opt_out" || directStatus === "unknown"
     ? directStatus
     : text(preference.status) === "explicit_opt_in" || text(preference.status) === "explicit_opt_out" || text(preference.status) === "unknown"
       ? text(preference.status) as RenewalConsentStatus
       : bool(preference.optedIn) !== undefined && text(preference.source) && text(preference.source) !== "system_default"
         ? bool(preference.optedIn) ? "explicit_opt_in" : "explicit_opt_out"
         : member.marketingOptIn === false || preference.optedIn === false ? "explicit_opt_out" : "unknown";
-  const channelOptOut = bool(member[`${channel}OptedOut`]) ?? bool(member[`${channel}MarketingOptOut`]);
-  const channelOptIn = bool(member[`${channel}OptIn`]) ?? bool(member[`${channel}MarketingOptIn`]);
-  const status = channelOptOut === true ? "explicit_opt_out" : channelOptIn === true ? "explicit_opt_in" : legacyStatus;
+  const legacyOptOut = firstBool(member, LEGACY_OPT_OUT_FIELDS);
+  const legacyOptIn = firstBool(member, LEGACY_OPT_IN_FIELDS);
+  const status = legacyOptOut === true ? "explicit_opt_out" : legacyOptIn === true ? "explicit_opt_in" : recordedStatus;
   return {
     status,
-    source: text(member.marketingPreferenceSource) ?? text(preference.source) ?? (channelOptOut !== undefined || channelOptIn !== undefined ? "member_channel_selected" : undefined),
+    source: text(member.marketingPreferenceSource) ?? text(preference.source) ?? (legacyOptOut !== undefined || legacyOptIn !== undefined ? "member_channel_selected" : undefined),
     changedAt: finiteNumber(member.marketingPreferenceChangedAt) ?? finiteNumber(preference.changedAt),
-    channelOptedOut: status === "explicit_opt_out" || channelOptOut === true,
+    optedOut: status === "explicit_opt_out",
   };
 }
 
+/** Why a staff-prepared renewal message should not be suggested as-is; the strings are mapped to translated labels in system-messages.ts. */
 export function renewalMessageSuppressionReason(consent: RenewalConsentStatus, phone: string | undefined): string | undefined {
   if (!phone) return "A valid member phone number is not available";
   if (consent === "explicit_opt_out") return "Recipient opted out of renewal messages";

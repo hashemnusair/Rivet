@@ -186,6 +186,17 @@ export async function agreementSummaryForOrganization(ctx: ReadContext, organiza
   return current ? agreementSummary(current, organizationName) : undefined;
 }
 
+/**
+ * The plan this gym is actually on. The agreement is a legal record, so it is
+ * never taken from the browser. Only a workspace that has no plan of its own
+ * (older rows) falls back to the plan on its application.
+ */
+async function organizationAgreementPlan(ctx: ReadContext, organization: Doc<"organizations">): Promise<(typeof AGREEMENT_PLANS)[number] | undefined> {
+  const plan = organization.subscriptionPlan
+    ?? (organization.publicId ? (await ctx.db.query("gymApplications").withIndex("by_provisioned_gym", q => q.eq("provisionedOrganizationId", organization.publicId)).unique())?.plan : undefined);
+  return AGREEMENT_PLANS.find((candidate) => candidate === plan);
+}
+
 async function signingContext(ctx: ReadContext, actor: ActorContext, language: "en" | "ar" = "en"): Promise<Data> {
   const organization = actor.organization;
   const current = await activeAgreement(ctx, organization._id);
@@ -194,9 +205,8 @@ async function signingContext(ctx: ReadContext, actor: ActorContext, language: "
   const textBody = sections ? canonicalAgreementText(version, sections) : "";
   const sha256 = current?.documentSha256 ?? await sha256Hex(textBody);
   const branches = await ctx.db.query("branches").withIndex("by_organization", (q) => q.eq("organizationId", organization._id)).collect();
-  const application = organization.publicId
-    ? (await ctx.db.query("gymApplications").collect()).find((row) => row.provisionedOrganizationId === organization.publicId)
-    : undefined;
+  const organizationRow = await ctx.db.get(organization._id);
+  const agreementPlan = await organizationAgreementPlan(ctx, organization);
   const timeZone = organization.timezone || "Asia/Amman";
   const startDate = organization.subscriptionStartedAt ? localDate(organization.subscriptionStartedAt, timeZone) : localDate(Date.now(), timeZone);
   const address = branches.find((branch) => branch.active && branch.address)?.address ?? branches[0]?.address;
@@ -214,9 +224,9 @@ async function signingContext(ctx: ReadContext, actor: ActorContext, language: "
       address,
       signatoryName: actor.user.fullName,
       email: actor.user.email,
-      plan: organization.subscriptionPlan ?? application?.plan ?? "Growth",
-      billingInterval: (await ctx.db.get(organization._id))?.billingInterval ?? "monthly",
-      feeLabel: await publishedFee(ctx, organization.subscriptionPlan ?? application?.plan ?? "Growth", (await ctx.db.get(organization._id))?.billingInterval, agreementLanguageForVersion(version), organization.subscriptionAddOns, (await ctx.db.get(organization._id))?.quotedPriceMinor),
+      plan: agreementPlan ?? "",
+      billingInterval: organizationRow?.billingInterval ?? "monthly",
+      feeLabel: agreementPlan ? await publishedFee(ctx, agreementPlan, organizationRow?.billingInterval, agreementLanguageForVersion(version), organization.subscriptionAddOns, organizationRow?.quotedPriceMinor) : undefined,
       startDate,
     },
     agreement: current ? agreementView(current, organization.name) : undefined,
@@ -447,8 +457,15 @@ async function signAgreement(ctx: MutationCtx, actor: ActorContext, input: Data)
   const email = (optionalTrimmed(signatory.email) ?? actor.user.email).toLowerCase();
   requireField(validEmail(email) && email.length <= 160, "email", "Enter the email address for the signed copy.", correlationId);
 
-  const plan = trimmed(subscription.plan) as (typeof AGREEMENT_PLANS)[number];
-  requireField(AGREEMENT_PLANS.includes(plan), "plan", "Choose a plan.", correlationId);
+  // The plan comes from the gym's own record. A browser that sends another
+  // plan (a stale tab after a plan change, or a tampered request) is refused,
+  // so the signed record and its fee can never name a plan the gym is not on.
+  const plan = await organizationAgreementPlan(ctx, actor.organization);
+  if (!plan) domainError("VALIDATION_ERROR", "This gym has no plan to sign for. Contact RIVET.", { correlationId, fieldErrors: { plan: ["No plan on file"] } });
+  const sentPlan = optionalTrimmed(subscription.plan);
+  if (sentPlan !== undefined && sentPlan !== plan) {
+    domainError("VALIDATION_ERROR", "The plan on this agreement has changed. Reload the agreement and sign again.", { correlationId, fieldErrors: { plan: ["Reload the agreement"] } });
+  }
   const startDate = trimmed(subscription.startDate);
   requireField(validCalendarDate(startDate), "startDate", "Enter the contract start date.", correlationId);
   const termMonths = subscription.termMonths === undefined || subscription.termMonths === null || subscription.termMonths === "" ? undefined : typeof subscription.termMonths === "number" ? subscription.termMonths : Number.parseInt(trimmed(subscription.termMonths), 10);

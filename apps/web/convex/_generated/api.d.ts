@@ -47,6 +47,7 @@ import type * as http from "../http.js";
 import type * as identity from "../identity.js";
 import type * as invariants from "../invariants.js";
 import type * as invitations from "../invitations.js";
+import type * as jobHeartbeat from "../jobHeartbeat.js";
 import type * as launchCatalogue from "../launchCatalogue.js";
 import type * as legalAgreement from "../legalAgreement.js";
 import type * as legalAgreementArabic from "../legalAgreementArabic.js";
@@ -153,6 +154,7 @@ declare const fullApi: ApiFromModules<{
   identity: typeof identity;
   invariants: typeof invariants;
   invitations: typeof invitations;
+  jobHeartbeat: typeof jobHeartbeat;
   launchCatalogue: typeof launchCatalogue;
   legalAgreement: typeof legalAgreement;
   legalAgreementArabic: typeof legalAgreementArabic;

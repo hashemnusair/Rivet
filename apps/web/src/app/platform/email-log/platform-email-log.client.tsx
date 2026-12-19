@@ -2,9 +2,11 @@
 import { useT, type TFunction, type TKey } from "@/lib/i18n/provider";
 import { useFormat } from "@/lib/i18n/format";
 
-import { MailX } from "lucide-react";
+import { MailX, RotateCw } from "lucide-react";
+import { toast } from "sonner";
 import { qk } from "@/lib/api/keys";
-import { useApiQuery } from "@/lib/hooks/use-api";
+import { useApiMutation, useApiQuery, useInvalidate } from "@/lib/hooks/use-api";
+import { Button } from "@/components/ui/button";
 import type { PlatformEmailDelivery } from "@/lib/domain/types";
 import { PageHeader } from "@/components/shared/chrome";
 import { PlatformPage, PlatformPanel } from "@/components/platform/platform-page";
@@ -85,6 +87,12 @@ export function PlatformEmailLog() {
   const t = useT();
   const f = useFormat();
   const query = useApiQuery(qk.platformEmailDeliveries, (api) => api.listPlatformEmailDeliveries());
+  const invalidate = useInvalidate();
+  // Only a message that failed for good can be sent again: the provider never took it, so it cannot arrive twice.
+  const resend = useApiMutation((api, deliveryId: string) => api.resendPlatformEmail(deliveryId), {
+    onSuccess: async () => { toast.success(t("platformConsole.emailLog.resendQueued")); await invalidate([qk.platformEmailDeliveries]); },
+    onError: () => toast.error(t("platformConsole.emailLog.resendFailed")),
+  });
   if (query.isLoading) return <PlatformPage><div className="space-y-3" role="status" aria-label={t("platformConsole.emailLog.loading")}><Skeleton className="h-8 w-56" /><Skeleton className="h-64 w-full" /></div></PlatformPage>;
   if (query.isError || !query.data) return <PlatformPage><QueryErrorState error={query.error} onRetry={() => void query.refetch()} /></PlatformPage>;
   const rows = query.data;
@@ -120,7 +128,10 @@ export function PlatformEmailLog() {
                     <TableCell dir="ltr" className="text-[12.5px]">{row.recipientEmail ?? "—"}</TableCell>
                     <TableCell className="text-[12.5px]" dir="auto">{row.gym}</TableCell>
                     <TableCell><Badge variant={status.variant} dot>{t(status.labelKey)}</Badge></TableCell>
-                    <TableCell className="max-w-[360px] text-[12px] text-ink-2" data-testid="email-log-outcome" dir="auto">{outcome(row, t)}</TableCell>
+                    <TableCell className="max-w-[360px] text-[12px] text-ink-2" data-testid="email-log-outcome" dir="auto">
+                      {outcome(row, t)}
+                      {row.status === "failed" ? <Button type="button" size="sm" variant="secondary" className="mt-2 block" data-testid="email-log-resend" loading={resend.isPending && resend.variables === row.id} onClick={() => resend.mutate(row.id)}><RotateCw aria-hidden /> {t("platformConsole.emailLog.resend")}</Button> : null}
+                    </TableCell>
                   </TableRow>
                 );
               })}

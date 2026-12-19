@@ -86,19 +86,22 @@ describe("promo codes", () => {
     // The old uncounted read is gone.
     await expect(t.query(api.domain.query, operation("public.promo.check", { code: "GUESS21", plan: "Pro" }))).rejects.toThrow();
   });
-  it("are checked publicly and explain why a code cannot be used", async () => {
+  it("are checked publicly and give a stranger one answer for every refusal", async () => {
     const t = convexTest(schema, modules);
     const platform = t.withIdentity({ subject: "clerk-platform" });
     await seedPendingGym(t, { slug: "seed" });
     const view = await platform.mutation(api.domain.mutate, operation("platform.promo.create", { code: "PRO20", note: "", target: "total", amountOffMinor: 20_000, plans: ["Pro"], maxRedemptions: 1, reason: "Pro campaign" })) as { promoCodes: Array<{ id: string; code: string; state: string }> };
     expect(view.promoCodes[0]).toMatchObject({ code: "PRO20", state: "active" });
     expect(await t.mutation(api.domain.mutate, operation("public.promo.check", { code: "pro20", plan: "Pro" }))).toMatchObject({ valid: true, promo: { code: "PRO20", target: "total", amountOffMinor: 20_000 } });
-    expect(await t.mutation(api.domain.mutate, operation("public.promo.check", { code: "PRO20", plan: "Starter" }))).toEqual({ valid: false, reason: "plan" });
+    expect(await t.mutation(api.domain.mutate, operation("public.promo.check", { code: "PRO20", plan: "Starter" }))).toEqual({ valid: false, reason: "not_found" });
     expect(await t.mutation(api.domain.mutate, operation("public.promo.check", { code: "NOPE", plan: "Pro" }))).toEqual({ valid: false, reason: "not_found" });
     await seedPendingGym(t, { slug: "used", plan: "Pro", promoCode: "PRO20" });
-    expect(await t.mutation(api.domain.mutate, operation("public.promo.check", { code: "PRO20", plan: "Pro" }))).toEqual({ valid: false, reason: "used_up" });
+    expect(await t.mutation(api.domain.mutate, operation("public.promo.check", { code: "PRO20", plan: "Pro" }))).toEqual({ valid: false, reason: "not_found" });
     await platform.mutation(api.domain.mutate, operation("platform.promo.set_active", { promoId: view.promoCodes[0]!.id, active: false, reason: "Campaign over" }));
-    expect(await t.mutation(api.domain.mutate, operation("public.promo.check", { code: "PRO20", plan: "Pro" }))).toEqual({ valid: false, reason: "paused" });
+    expect(await t.mutation(api.domain.mutate, operation("public.promo.check", { code: "PRO20", plan: "Pro" }))).toEqual({ valid: false, reason: "not_found" });
+    // The operator still sees the real state of the code.
+    const operatorView = await platform.query(api.domain.query, operation("platform.commerce.view")) as { promoCodes: Array<{ code: string; state: string }> };
+    expect(operatorView.promoCodes.find((row) => row.code === "PRO20")?.state).toBe("paused");
     const audit = await t.run((ctx) => ctx.db.query("platformAuditEvents").collect());
     expect(audit.map((event) => event.action)).toEqual(expect.arrayContaining(["promo.create", "promo.pause"]));
   });
@@ -107,8 +110,10 @@ describe("promo codes", () => {
     const t = convexTest(schema, modules);
     vi.stubEnv("RIVET_PUBLIC_REQUEST_PEPPER", "test-pepper");
     const application = { gymName: "Promo Gym", gymAddress: "Amman, Jordan", ownerName: "Promo Owner", email: "promo@example.com", contactNumber: "+962790000001", plan: "Basic" as const, billingInterval: "monthly" as const, promoCode: "MISSING", websiteRequested: true };
-    await expectCode(t.mutation(internal.gymApplications.create, application), "VALIDATION_ERROR");
+    // A refused code is returned, not thrown, so the guard it spent is kept.
+    expect(await t.mutation(internal.gymApplications.create, application)).toEqual({ promoRejected: true });
     const stored = await t.mutation(internal.gymApplications.create, { ...application, promoCode: undefined });
+    if ("promoRejected" in stored) throw new Error("expected a stored application");
     const row = await t.run((ctx) => ctx.db.get(stored.applicationDocumentId));
     expect(row).toMatchObject({ websiteRequested: true });
     expect(row?.promoCode).toBeUndefined();
@@ -384,6 +389,16 @@ describe("renewal warnings", () => {
     expect(await notice(Date.parse("2026-11-03T08:00:00Z"))).toMatchObject({ state: "payment_sent" });
     await t.run((ctx) => ctx.db.patch(invoiceId, { data: { status: "paid", amountMinor: 39_000, periodEnd: "2026-12-01T21:00:00.000Z" } }));
     expect(await notice(Date.parse("2026-11-01T08:00:00Z"))).toBeFalsy();
+  });
+
+  it("never warns a paid-up gym about an old plan-change invoice that was left open (SUB-04)", async () => {
+    const t = convexTest(schema, modules);
+    const end = Date.parse("2026-11-01T21:00:00Z");
+    const organizationId = await activeGym(t, end);
+    const notice = (now: number) => t.run(async (ctx) => billingNotice(ctx, (await ctx.db.get(organizationId))!, now));
+    await t.run((ctx) => ctx.db.insert("domainRecords", { organizationId, entityType: "platformInvoice", publicId: "INV-old-change", createdAt: 1, updatedAt: 1, data: { status: "open", amountMinor: 20_000, currency: "JOD", cycleKey: "change:org-renew:1", dueAt: "2026-10-05T21:00:00.000Z", periodStart: "2026-09-21T21:00:00.000Z", periodEnd: "2026-10-21T21:00:00.000Z" } }));
+    expect(await notice(Date.parse("2026-11-01T08:00:00Z"))).toBeFalsy();
+    expect(await notice(Date.parse("2026-11-03T08:00:00Z"))).toBeFalsy();
   });
 
   it("sends one reminder at 7, 3 and 1 days before the term ends", async () => {

@@ -290,3 +290,64 @@ export const provision = action({
     }
   },
 });
+
+
+/**
+ * Cancels a still-pending organization invitation. Clerk cannot resend an
+ * invitation email, so a resend is always cancel-then-create. An invitation
+ * that is already gone, revoked or expired needs no cancelling.
+ */
+async function revokePendingClerkInvitation(secret: string, input: { organizationId: string; invitationId: string; applicationId: string; organizationPublicId: string; email: string }): Promise<"revoked" | "not_pending"> {
+  const base = `https://api.clerk.com/v1/organizations/${encodeURIComponent(input.organizationId)}/invitations/${encodeURIComponent(input.invitationId)}`;
+  const found = await clerkRequest(secret, base, "GET");
+  if (found.status === 404) return "not_pending";
+  if (!found.ok) throw providerError("Clerk invitation lookup failed", found.status, found.payload);
+  const status = found.payload && typeof found.payload === "object" ? (found.payload as { status?: unknown }).status : undefined;
+  if (status === "revoked" || status === "expired") return "not_pending";
+  if (status === "accepted") throw new ClerkProviderError("The owner has already accepted this invitation. Refresh the application.", { status: 409 });
+  if (clerkId(found.payload) !== input.invitationId || !clerkInvitationMatches(found.payload, input)) {
+    throw new ClerkProviderError("The previous invitation could not be verified. Review the owner invitation in Clerk.", { status: 409 });
+  }
+  const revoked = await clerkRequest(secret, `${base}/revoke`, "POST", {});
+  if (!revoked.ok) throw providerError("Clerk could not cancel the old owner invitation", revoked.status, revoked.payload);
+  return "revoked";
+}
+
+/**
+ * Operator action: send a gym owner a fresh invitation, optionally to a
+ * corrected email address, for a gym whose owner has not signed in yet. The
+ * old invitation is cancelled first so the owner is never left with two live
+ * links, and the new one is stored on both records the sign-in claim compares.
+ */
+export const resendOwnerInvitation = action({
+  args: { applicationId: v.string(), email: v.optional(v.string()), correlationId: v.string() },
+  returns: v.any(),
+  handler: async (ctx, args): Promise<unknown> => {
+    const secret = process.env.CLERK_SECRET_KEY;
+    if (!secret) throw new ConvexError({ code: "CONFIGURATION_ERROR", message: "Clerk organization provisioning is not configured." } as never);
+    const plan = await ctx.runMutation(internal.platformProvisioning.planOwnerInvitation, args) as { leaseId: string; applicationId: string; currentEmail: string; targetEmail: string; clerkOrganizationId: string; organizationPublicId: string; previousInvitationId?: string };
+    try {
+      injectProvisioningFault(secret, "before_invitation");
+      const base = { organizationId: plan.clerkOrganizationId, applicationId: plan.applicationId, organizationPublicId: plan.organizationPublicId };
+      // The recorded id first; then any other pending invitation to the old
+      // address, in case the record was lost, so only one link stays live.
+      const lingering = await findPendingClerkInvitation(secret, { ...base, email: plan.currentEmail });
+      for (const invitationId of new Set([plan.previousInvitationId, lingering].filter((id): id is string => Boolean(id)))) {
+        await revokePendingClerkInvitation(secret, { ...base, email: plan.currentEmail, invitationId });
+      }
+      await ctx.runMutation(internal.platformProvisioning.retireOwnerInvitation, { leaseId: plan.leaseId, applicationId: plan.applicationId, targetEmail: plan.targetEmail, correlationId: args.correlationId });
+      const clerkInvitationId = await createOrFindClerkInvitation(secret, { ...base, email: plan.targetEmail });
+      const recorded = await ctx.runMutation(internal.platformProvisioning.recordOwnerInvitation, { leaseId: plan.leaseId, applicationId: plan.applicationId, clerkInvitationId, ...(plan.previousInvitationId ? { previousInvitationId: plan.previousInvitationId } : {}), correlationId: args.correlationId }) as { status: "pending" | "accepted" };
+      return { applicationId: plan.applicationId, ownerEmail: plan.targetEmail, clerkInvitationId, status: recorded.status, emailCorrected: plan.targetEmail !== plan.currentEmail };
+    } catch (error) {
+      const message = error instanceof ClerkProviderError && error.status === 409
+        ? "The previous invitation is no longer available for replacement. Check its status before retrying."
+        : "The owner invitation could not be sent. Check its status before retrying.";
+      // A conflict or validation answer (owner already signed in, address taken) is the operator's to read, not a provider fault to store.
+      const data = error && typeof error === "object" && "data" in error && typeof (error as { data?: unknown }).data === "object" ? (error as { data: { code?: unknown } }).data : undefined;
+      await ctx.runMutation(internal.platformProvisioning.failOwnerInvitation, { leaseId: plan.leaseId, applicationId: plan.applicationId, message, correlationId: args.correlationId });
+      if (!(error instanceof ClerkProviderError) && data?.code) throw error;
+      throw new ConvexError({ code: "PROVISIONING_FAILED", message } as never);
+    }
+  },
+});

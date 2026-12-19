@@ -399,6 +399,7 @@ export type CardUnavailableReason =
   | "payment_sent"
   | "already_on_card"
   | "already_scheduled"
+  | "quote_changed"
   | "below_minimum";
 
 /** Card auto-pay states in which a Polar subscription is still live. */
@@ -432,6 +433,8 @@ export function cardCheckoutAvailability(input: {
   recurringCharge?: CardCharge;
   /** The gym's next renewal date, for `setup`. */
   renewalAt?: number;
+  /** An upgrade quote that no longer settles (plan or paid term changed since): the card is never charged for it (launch review SUB-06). */
+  quoteStale?: boolean;
   now: number;
 }): CardAvailability {
   if (!input.configured) return { available: false, reason: "not_configured" };
@@ -454,6 +457,9 @@ export function cardCheckoutAvailability(input: {
   const claim = invoice.paymentClaim;
   if (claim && typeof claim === "object" && (claim as Record<string, unknown>).status === "submitted") return { available: false, reason: "payment_sent" };
   if (invoice.cardSchedule && input.cardAutoPay === "scheduled") return { available: false, reason: "already_scheduled" };
+  // An upgrade quote that ran out, or that the plan or term moved away from,
+  // is blocked before the card is charged, as the CliQ path does.
+  if (invoice.planChange && (input.quoteStale === true || (typeof invoice.quoteValidUntil === "string" && Date.parse(invoice.quoteValidUntil) <= input.now))) return { available: false, reason: "quote_changed" };
   const charge = input.invoiceCharge;
   if (!charge) return { available: false, reason: "amount_changed" };
   if (charge.totalCents < POLAR_MIN_USD_CENTS) return { available: false, reason: "below_minimum" };

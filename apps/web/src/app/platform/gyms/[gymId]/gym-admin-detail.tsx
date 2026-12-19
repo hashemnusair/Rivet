@@ -2,10 +2,10 @@
 import { useLocale, useT } from "@/lib/i18n/provider";
 import { useFormat } from "@/lib/i18n/format";
 
-import { Archive, ArrowLeft, Check, ChevronLeft, ChevronRight, CircleAlert, ExternalLink, MapPin, Receipt, Search } from "lucide-react";
+import { Archive, ArchiveRestore, ArrowLeft, Check, ChevronLeft, ChevronRight, CircleAlert, ExternalLink, MapPin, Receipt, Search } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { PlatformGymLogo } from "@/components/platform/platform-gym-logo";
@@ -14,7 +14,8 @@ import { SubscriptionStatusBadge, subscriptionStatusLabel } from "@/components/p
 import { useApiMutation, useInvalidate } from "@/lib/hooks/use-api";
 import { useRealtimeApiQuery } from "@/lib/hooks/use-realtime-api";
 import { qk } from "@/lib/api/keys";
-import type { ArchivePlatformGymInput, BillingInterval, PlatformData, PlatformGymActivity, PlatformGymDetail, PlatformGymMember, PlatformGymStaff } from "@/lib/api/GymOSApi";
+import { getApi } from "@/lib/api/client";
+import type { ArchivePlatformGymInput, RestorePlatformGymInput, BillingInterval, PlatformData, PlatformGymActivity, PlatformGymDetail, PlatformGymMember, PlatformGymStaff } from "@/lib/api/GymOSApi";
 import { ACTIVITY_PAGE_SIZES, useClientPage } from "@/lib/hooks/use-client-page";
 import { DataPagination } from "@/components/shared/chrome";
 import { Switch } from "@/components/ui/switch";
@@ -31,8 +32,6 @@ import { ContextLabel } from "@/components/ui/typography";
 import { membershipStatusLabel, roleLabel } from "@/lib/i18n/labels";
 import { searchKey } from "@/lib/utils/text";
 import { replaceQueryInPlace } from "@/lib/routing/replace-query";
-
-type GymArchiveApi = { archivePlatformGym?: (input: ArchivePlatformGymInput) => Promise<void> };
 
 type GymTab = "info" | "members" | "team" | "settings";
 const GYM_TABS: readonly GymTab[] = ["info", "members", "team", "settings"];
@@ -67,6 +66,20 @@ export default function GymAdminDetail({ gymId }: { gymId: string }) {
   const [deleteConfirmation, setDeleteConfirmation] = useState("");
   const [deleteReason, setDeleteReason] = useState("");
   const [deleteError, setDeleteError] = useState<string>();
+  const [restoreOpen, setRestoreOpen] = useState(false);
+  const [restoreReason, setRestoreReason] = useState("");
+  const [restoreError, setRestoreError] = useState<string>();
+
+  // Opening a gym's record shows its members, staff and invoices to RIVET
+  // staff, so the opening is written to the audit trail. The server writes it
+  // once per ten minutes per operator; a failure never blocks the page.
+  const viewRecorded = useRef<string | undefined>(undefined);
+  const detailLoaded = Boolean(detail);
+  useEffect(() => {
+    if (!detailLoaded || viewRecorded.current === gymId) return;
+    viewRecorded.current = gymId;
+    void getApi().recordPlatformGymView(gymId).catch(() => undefined);
+  }, [detailLoaded, gymId]);
 
   useEffect(() => {
     if (!detail) return;
@@ -95,11 +108,7 @@ export default function GymAdminDetail({ gymId }: { gymId: string }) {
     successMessage: t("platformFinance.detail.publishSuccess"),
   });
 
-  const archive = useApiMutation<void, ArchivePlatformGymInput>((api, input) => {
-    const archivePlatformGym = (api as typeof api & GymArchiveApi).archivePlatformGym;
-    if (!archivePlatformGym) throw new Error(t("platformFinance.detail.archiveUnavailable"));
-    return archivePlatformGym.call(api, input);
-  }, {
+  const archive = useApiMutation<void, ArchivePlatformGymInput>((api, input) => api.archivePlatformGym(input), {
     onSuccess: async () => {
       await invalidate([qk.platformGymDetail(gymId)]);
       toast.success(t("platformFinance.detail.archivedSuccess"));
@@ -107,6 +116,16 @@ export default function GymAdminDetail({ gymId }: { gymId: string }) {
       router.push("/platform/gyms");
     },
     onError: (error) => setDeleteError(error.message || t("platformFinance.detail.archiveFailure")),
+  });
+
+  const restore = useApiMutation<void, RestorePlatformGymInput>((api, input) => api.restorePlatformGym(input), {
+    onSuccess: async () => {
+      await invalidate([qk.platformGymDetail(gymId)]);
+      toast.success(t("platformFinance.detail.restoredSuccess"));
+      setRestoreOpen(false);
+      setRestoreReason("");
+    },
+    onError: (error) => setRestoreError(error.message || t("platformFinance.detail.restoreFailure")),
   });
 
   if (detailQuery.isLoading || !detail) {
@@ -308,13 +327,23 @@ export default function GymAdminDetail({ gymId }: { gymId: string }) {
             ) : <UnavailableBlock field={detail.activity} empty={t("platformFinance.detail.noTimeline")} />}
           </PlatformPanel>
 
-          <PlatformPanel className="flex flex-wrap items-center justify-between gap-4 border-danger/25 px-4 py-4 sm:px-5">
-            <div className="min-w-0 flex-1">
-              <h2 className="text-[15px] font-semibold">{t("platformFinance.detail.removeAccess")}</h2>
-              <p className="mt-1 max-w-2xl text-[12.5px] leading-relaxed text-ink-2">{t("platformFinance.detail.archiveDescription")}</p>
-            </div>
-            <Button variant="danger" onClick={() => { setDeleteError(undefined); setDeleteConfirmation(""); setDeleteReason(""); setDeleteOpen(true); }}><Archive />{t("platformFinance.detail.archiveGym")}</Button>
-          </PlatformPanel>
+          {detail.controls.isArchived ? (
+            <PlatformPanel className="flex flex-wrap items-center justify-between gap-4 border-warning/30 px-4 py-4 sm:px-5">
+              <div className="min-w-0 flex-1">
+                <h2 className="text-[15px] font-semibold">{t("platformFinance.detail.restoreTitle")}</h2>
+                <p className="mt-1 max-w-2xl text-[12.5px] leading-relaxed text-ink-2">{t("platformFinance.detail.restoreDescription")}</p>
+              </div>
+              <Button onClick={() => { setRestoreError(undefined); setRestoreReason(""); setRestoreOpen(true); }}><ArchiveRestore />{t("platformFinance.detail.restoreGym")}</Button>
+            </PlatformPanel>
+          ) : (
+            <PlatformPanel className="flex flex-wrap items-center justify-between gap-4 border-danger/25 px-4 py-4 sm:px-5">
+              <div className="min-w-0 flex-1">
+                <h2 className="text-[15px] font-semibold">{t("platformFinance.detail.removeAccess")}</h2>
+                <p className="mt-1 max-w-2xl text-[12.5px] leading-relaxed text-ink-2">{t("platformFinance.detail.archiveDescription")}</p>
+              </div>
+              <Button variant="danger" onClick={() => { setDeleteError(undefined); setDeleteConfirmation(""); setDeleteReason(""); setDeleteOpen(true); }}><Archive />{t("platformFinance.detail.archiveGym")}</Button>
+            </PlatformPanel>
+          )}
         </TabsContent>
       </Tabs>
 
@@ -330,6 +359,23 @@ export default function GymAdminDetail({ gymId }: { gymId: string }) {
           <DialogFooter>
             <Button variant="secondary" onClick={() => setPublishPageOpen(false)} disabled={publishPage.isPending}>{t("common.action.cancel")}</Button>
             <Button loading={publishPage.isPending} disabled={!publishPageReason.trim()} onClick={() => publishPage.mutate()}><Check />{t("platformFinance.detail.publishDraftAction")}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={restoreOpen} onOpenChange={(open) => { if (!restore.isPending) setRestoreOpen(open); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t("platformFinance.detail.restoreDialogTitle", { gym: isolate(detail.name) })}</DialogTitle>
+            <DialogDescription>{t("platformFinance.detail.restoreDialogDescription")}</DialogDescription>
+          </DialogHeader>
+          <DialogBody className="grid gap-4">
+            <Field label={t("platformFinance.detail.reason")} htmlFor="restore-gym-reason"><Textarea id="restore-gym-reason" value={restoreReason} onChange={(event) => { setRestoreReason(event.target.value); setRestoreError(undefined); }} placeholder={t("platformFinance.detail.auditReasonPlatformPlaceholder")} /></Field>
+            {restoreError ? <p className="rounded-md border border-danger/30 bg-danger-bg px-3 py-2.5 text-[12.5px] text-danger" role="alert">{restoreError}</p> : null}
+          </DialogBody>
+          <DialogFooter>
+            <Button variant="secondary" onClick={() => setRestoreOpen(false)} disabled={restore.isPending}>{t("common.action.cancel")}</Button>
+            <Button loading={restore.isPending} disabled={!restoreReason.trim()} onClick={() => restore.mutate({ gymId, reason: restoreReason.trim() })}><ArchiveRestore />{t("platformFinance.detail.restoreGym")}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

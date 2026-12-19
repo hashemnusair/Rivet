@@ -5,9 +5,9 @@ import schema from "./schema";
 
 declare global { interface ImportMeta { glob(pattern: string): Record<string, () => Promise<unknown>>; } }
 const modules = import.meta.glob("./**/*.ts");
-const previous = { live: process.env.RIVET_OPERATIONAL_EMAIL_LIVE, key: process.env.RESEND_API_KEY, from: process.env.RESEND_FROM_EMAIL };
+const previous = { live: process.env.RIVET_EMAIL_MODE, key: process.env.RESEND_API_KEY, from: process.env.RESEND_FROM_EMAIL };
 afterEach(() => {
-  for (const [key, value] of Object.entries({ RIVET_OPERATIONAL_EMAIL_LIVE: previous.live, RESEND_API_KEY: previous.key, RESEND_FROM_EMAIL: previous.from })) {
+  for (const [key, value] of Object.entries({ RIVET_EMAIL_MODE: previous.live, RESEND_API_KEY: previous.key, RESEND_FROM_EMAIL: previous.from })) {
     if (value === undefined) delete process.env[key]; else process.env[key] = value;
   }
 });
@@ -18,7 +18,7 @@ function isoDate(offsetDays: number): string {
 
 describe("membership lifecycle reminder job", () => {
   it("queues exact seven-day and one-day reminders once and notifies the linked member", async () => {
-    process.env.RIVET_OPERATIONAL_EMAIL_LIVE = "true";
+    process.env.RIVET_EMAIL_MODE = "live";
     process.env.RESEND_API_KEY = "re_test";
     process.env.RESEND_FROM_EMAIL = "noreply@rivetjo.com";
     const t = convexTest(schema, modules);
@@ -61,7 +61,7 @@ async function seedReminder(t: ReturnType<typeof convexTest>, suffix: string, op
 
 describe("renewal email recipient boundaries", () => {
   it("queues separately for identical membership IDs in different gyms, while retaining legacy dedupe", async () => {
-    process.env.RIVET_OPERATIONAL_EMAIL_LIVE = "true";
+    process.env.RIVET_EMAIL_MODE = "live";
     process.env.RESEND_API_KEY = "re_test";
     process.env.RESEND_FROM_EMAIL = "noreply@rivetjo.com";
     const t = convexTest(schema, modules);

@@ -11,7 +11,7 @@ import { isApiError, localizeApiError } from "@/lib/api/errors";
 import { qk } from "@/lib/api/keys";
 import { useApiMutation, useApiQuery, useInvalidate } from "@/lib/hooks/use-api";
 import { useApp } from "@/lib/providers/app-providers";
-import type { CashShift, ShiftTotals, UUID } from "@/lib/domain/types";
+import type { CashShift, UUID } from "@/lib/domain/types";
 import { createTranslator, type TFunction } from "@/lib/i18n/core";
 import { useFormat } from "@/lib/i18n/format";
 import { isolate } from "@/lib/i18n/bidi";
@@ -24,6 +24,7 @@ import { Field } from "@/components/ui/field";
 import { Input, Textarea } from "@/components/ui/input";
 import { cn } from "@/lib/utils/cn";
 import { ErrorState } from "@/components/ui/states";
+import { authoritativeExpectedCash } from "./expected-cash";
 
 // ---------------------------------------------------------------------------
 // Open shift
@@ -126,13 +127,7 @@ const DENOMS: Array<{ label: string; minor: number }> = [
   { label: "0.10", minor: 100 },
 ];
 
-export function authoritativeExpectedCash(
-  shift: CashShift,
-  current: { shift: CashShift; totals: ShiftTotals } | null | undefined,
-): number | undefined {
-  if (!current || current.shift.id !== shift.id || current.shift.status !== "open") return undefined;
-  return shift.openingFloat.amount + current.totals.cashPayments.amount - current.totals.cashRefunds.amount - current.totals.supplierCashPayments.amount + current.totals.supplierCashReversals.amount;
-}
+export { authoritativeExpectedCash };
 
 export function CloseShiftDialog({
   open,

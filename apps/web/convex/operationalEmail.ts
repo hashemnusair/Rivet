@@ -2,8 +2,8 @@ import { validateAddOns } from "./subscriptionAddOns";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
-import { internalAction, internalMutation, type MutationCtx } from "./_generated/server";
-import { notifyOrganizationSupervisors } from "./notificationDelivery";
+import { internalAction, internalMutation, type MutationCtx, type QueryCtx } from "./_generated/server";
+import { notifyOrganizationSupervisors, notifyPlatformAdmins } from "./notificationDelivery";
 import { parseEmailAllowlist, resolveEmailMode, routeEmail, sandboxSubject } from "./emailMode";
 import { attachmentSizeLabel, renderBrandedEmail, type EmailAudience, type EmailRow, type EmailStatusTone } from "./emailTemplate";
 import { rivetSender } from "../src/lib/release/beta";
@@ -11,13 +11,20 @@ import { createTranslator, type TKey } from "../src/lib/i18n/core";
 import { makeFormatters } from "../src/lib/i18n/formatters";
 import { resolveRecipientLanguage, type CommunicationLanguageSource } from "../src/lib/i18n/communication";
 import { systemMessage } from "../src/lib/i18n/system-messages";
+import { isolate, isolateLtr } from "../src/lib/i18n/bidi";
 import { communicationCompletion as enCommunication } from "../src/lib/i18n/messages/en/communicationCompletion";
 import { domain as enDomain } from "../src/lib/i18n/messages/en/domain";
 import { resolveBrandColor } from "./brand";
 import { BRAND_CONTACT } from "./brandTokens";
 import { findPlan, isCurrentPlan, COMMERCIAL_TERMS_VERSION } from "./planCatalogue";
 
-const RETRY_MINUTES = [1, 5, 30] as const;
+/**
+ * Waits before each retry of a retryable failure (timeouts, 408/409/425/429,
+ * 5xx). The whole ladder is about 20.6 hours, inside the 24 hours the
+ * provider honours an Idempotency-Key for, so a late retry can never turn one
+ * accepted message into two. A terminal 4xx still fails on the first attempt.
+ */
+const RETRY_MINUTES = [1, 5, 30, 120, 360, 720] as const;
 const MAX_ATTEMPTS = RETRY_MINUTES.length + 1;
 const LEASE_MS = 2 * 60 * 1000;
 const OPERATIONAL_EMAIL_QUOTA_TIME_ZONE = "Asia/Amman";
@@ -52,16 +59,24 @@ type Delivery = Doc<"operationalEmailDeliveries">;
  * retry sends, so a later catalogue edit never reaches a queued message; this
  * records which wording it carries.
  */
-export const OPERATIONAL_EMAIL_COPY_VERSION = "communication-2026-10-03";
+export const OPERATIONAL_EMAIL_COPY_VERSION = "communication-2026-12-19";
 
-const MANDATORY_PLATFORM_KINDS = new Set(["platform_invoice_issued", "platform_invoice_reminder", "platform_invoice_paid", "platform_invoice_past_due", "platform_payment_returned", "platform_card_payment_failed", "platform_subscription_suspended", "platform_subscription_cancelled", "subscription_agreement_signed", "subscription_agreement_countersigned", "subscription_agreement_copy"]);
+/**
+ * Mail the owner's checkboxes cannot switch off: RIVET's own billing and
+ * agreement notices to a gym, and RIVET support's answers to a gym's staff.
+ * Keep in step with MANDATORY_PLATFORM_EMAIL_KINDS in domain.ts.
+ */
+const MANDATORY_PLATFORM_KINDS = new Set(["support_acknowledgement", "support_reply", "support_resolved", "platform_invoice_issued", "platform_invoice_reminder", "platform_invoice_paid", "platform_invoice_past_due", "platform_payment_returned", "platform_card_payment_failed", "platform_subscription_suspended", "platform_subscription_cancelled", "subscription_agreement_signed", "subscription_agreement_countersigned", "subscription_agreement_copy"]);
+
+/** The held reason `enqueueOperationalEmail` records while an owner has not yet confirmed. */
+export const OWNER_UNCONFIRMED_REASON = "The gym owner has not confirmed operational email preferences";
 
 function providerConfigured(): boolean {
   return Boolean(process.env.RESEND_API_KEY?.trim() && process.env.RESEND_FROM_EMAIL?.trim());
 }
 
 /** The worker runs in every mode except off, and only with a configured provider. */
-function deliveryEnabled(): boolean {
+export function deliveryEnabled(): boolean {
   return resolveEmailMode().mode !== "off" && providerConfigured();
 }
 
@@ -196,6 +211,10 @@ const KIND_AUDIENCE: Readonly<Record<string, { audience: EmailAudience; path: st
 
 /** The exact figures a receipt or invoice notice repeats from the authoritative record. */
 export type OperationalEmailFacts =
+  /** A renewal or expiry reminder: the term the member can act on, so the message states it instead of sending them to sign in to find it. */
+  | { type: "membership"; planName?: string; endDate: string; hasAccount: boolean }
+  /** A trial visit's outcome, so the message says what happened instead of "was updated". */
+  | { type: "trial"; status: "confirmed" | "completed" | "no_show" | "cancelled"; date?: string; time?: string; hasAccount: boolean }
   | { type: "receipt"; receiptNumber: string; amountMinor: number; currency: string; method: string; paidAt: number; outstandingMinor?: number }
   /** Dates are YYYY-MM-DD calendar dates or ISO instants; instants render on the gym's calendar day. */
   | {
@@ -214,6 +233,8 @@ export type OperationalEmailFacts =
 
 interface BrandContext {
   gymName?: string;
+  /** The gym's own phone (its branch's), shown to members so they call the gym, not RIVET. */
+  gymPhone?: string;
   accent?: string;
   siteUrl?: string;
   timeZone?: string;
@@ -223,6 +244,18 @@ function factRows(facts: OperationalEmailFacts | undefined, language: Language, 
   if (!facts) return undefined;
   const t = createTranslator(language);
   const format = makeFormatters(language, "", timeZone);
+  if (facts.type === "membership") {
+    return [
+      ...(facts.planName ? [{ label: t("communicationCompletion.email.rows.membership"), value: facts.planName }] : []),
+      { label: t("communicationCompletion.email.rows.endsOn"), value: format.date(facts.endDate), strong: true },
+    ];
+  }
+  if (facts.type === "trial") {
+    return [
+      ...(facts.date ? [{ label: t("communicationCompletion.email.rows.visitDate"), value: format.date(facts.date) }] : []),
+      ...(facts.time ? [{ label: t("communicationCompletion.email.rows.visitTime"), value: format.clock(facts.time) }] : []),
+    ];
+  }
   const money = (amount: number) => format.money({ amount, currency: facts.currency });
   if (facts.type === "receipt") {
     const methodKey = `domain.paymentMethod.${facts.method}`;
@@ -253,11 +286,18 @@ function factRows(facts: OperationalEmailFacts | undefined, language: Language, 
  */
 export function operationalEmailContent(kind: string, language: Language, context: BrandContext = {}, attachments?: QueueOperationalEmailInput["attachments"], facts?: OperationalEmailFacts) {
   const t = createTranslator(language);
+  // Names, dates and phone numbers keep their own direction inside an Arabic sentence.
+  const bidiSafe = (value: string) => language === "ar" ? isolate(value) : value;
   // A card charge is not an offline payment: the paid notice says how it was paid.
   const cardPaid = kind === "platform_invoice_paid" && facts?.type === "invoice" && facts.paidBy === "card";
   const cardSuspended = kind === "platform_subscription_suspended" && facts?.type === "invoice" && facts.cardFailure === true;
   const cardFailedManual = kind === "platform_card_payment_failed" && facts?.type === "invoice" && facts.cardManualTerms === true;
-  const body = cardPaid
+  const dated = facts?.type === "membership" && (kind === "renewal_reminder" || kind === "membership_expiry")
+    ? t(`communicationCompletion.email.kinds.${kind}.bodyDated` as TKey, { date: bidiSafe(makeFormatters(language, "", context.timeZone || "UTC").date(facts.endDate)) })
+    : facts?.type === "trial" && kind === "trial_status" && Object.hasOwn(enCommunication.email.kinds.trial_status.bodyByStatus, facts.status)
+      ? t(`communicationCompletion.email.kinds.trial_status.bodyByStatus.${facts.status}` as TKey)
+      : undefined;
+  const body = dated ? dated : cardPaid
     ? t("communicationCompletion.email.kinds.platform_invoice_paid.bodyCard")
     : cardSuspended ? t("communicationCompletion.email.kinds.platform_subscription_suspended.bodyCard")
       : cardFailedManual ? t("communicationCompletion.email.kinds.platform_card_payment_failed.bodyManual") : t(`communicationCompletion.email.kinds.${kind}.body` as TKey);
@@ -277,7 +317,12 @@ export function operationalEmailContent(kind: string, language: Language, contex
     accent: context.accent,
     siteUrl,
     status: meta.status ? { label: t(`communicationCompletion.email.status.${meta.status.key}`), tone: meta.status.tone } : undefined,
-    button: { label: copy.action, href: `${siteUrl}${meta.path}` },
+    // A member the front desk added may have no RIVET login: do not send them
+    // to sign in. Their way forward is the gym's own phone, below.
+    button: (facts?.type === "membership" || facts?.type === "trial") && !facts.hasAccount ? undefined : { label: copy.action, href: `${siteUrl}${meta.path}` },
+    note: meta.audience === "member" && context.gymName && context.gymPhone
+      ? t("communicationCompletion.email.gymContact", { gym: bidiSafe(context.gymName), phone: language === "ar" ? isolateLtr(context.gymPhone) : context.gymPhone })
+      : undefined,
     attachment: attachment ? { filename: attachment.filename, sizeLabel: attachmentSizeLabel(attachment.contentBase64.length) } : undefined,
   });
 }
@@ -346,7 +391,11 @@ export async function enqueueOperationalEmail(ctx: MutationCtx, input: QueueOper
     : resolveRecipientLanguage(undefined, organization?.defaultLanguage);
   const language: Language = resolved.language;
   const brand = organization ? resolveBrandColor(organization.brandPaletteKey, organization.brandPrimaryColor) : undefined;
-  const content = operationalEmailContent(input.kind, language, { gymName: organization?.name, accent: brand?.primaryColor, siteUrl: process.env.RIVET_SITE_URL, timeZone: organization?.timezone }, input.attachments, input.facts);
+  const branch = input.branchId && KIND_AUDIENCE[input.kind]?.audience === "member" ? await ctx.db.get(input.branchId) : null;
+  // Public forms and operator alerts supply a complete, pre-rendered template.
+  const content = input.subject !== undefined && input.html !== undefined && input.text !== undefined
+    ? { subject: input.subject, html: input.html, text: input.text }
+    : operationalEmailContent(input.kind, language, { gymName: organization?.name, gymPhone: branch?.phone?.trim() || undefined, accent: brand?.primaryColor, siteUrl: process.env.RIVET_SITE_URL, timeZone: organization?.timezone }, input.attachments, input.facts);
   const recipientEmail = cleanEmail(input.recipientEmail);
   let suppressionReason = input.suppressionReason ?? (!recipientEmail ? "A valid recipient email is not available" : undefined);
   if (!suppressionReason && recipientEmail) {
@@ -357,7 +406,7 @@ export async function enqueueOperationalEmail(ctx: MutationCtx, input: QueueOper
     if (!deliveryEnabled()) suppressionReason = resolveEmailMode().mode === "off" ? "Operational email mode is off (RIVET_EMAIL_MODE)" : "The email provider is not configured";
     else if (input.organizationId && !MANDATORY_PLATFORM_KINDS.has(input.kind)) {
       const settings = await ctx.db.query("operationalEmailSettings").withIndex("by_organization", (q) => q.eq("organizationId", input.organizationId!)).unique();
-      if (!settings?.ownerConfirmedAt) suppressionReason = "The gym owner has not confirmed operational email preferences";
+      if (!settings?.ownerConfirmedAt) suppressionReason = OWNER_UNCONFIRMED_REASON;
       else if (!settings.enabledKinds.includes(input.kind)) suppressionReason = "This operational email type is not enabled";
     } else if (!input.organizationId) {
       const enabledKinds = (process.env.RIVET_OPERATIONAL_EMAIL_GLOBAL_TYPES ?? "").split(",").map((item) => item.trim()).filter(Boolean);
@@ -522,24 +571,39 @@ async function reserveOperationalEmailQuota(
   return { allowed: true };
 }
 
+// Read only the oldest eligible rows of each queue. Filter leases before the
+// limit so an in-flight email cannot conceal another worker's expired lease.
+async function dueEmails(ctx: Pick<QueryCtx, "db">, now: number, limit: number): Promise<Delivery[]> {
+  const byStatus = (status: "queued" | "retrying" | "leased") =>
+    ctx.db.query("operationalEmailDeliveries")
+      .withIndex("by_status_next_attempt", (q) => q.eq("status", status).lte("nextAttemptAt", now));
+  const rows = await Promise.all([
+    byStatus("queued").take(limit),
+    byStatus("retrying").take(limit),
+    byStatus("leased").filter((q) => q.or(q.eq(q.field("leaseExpiresAt"), undefined), q.lte(q.field("leaseExpiresAt"), now))).take(limit),
+  ]);
+  return rows.flat().sort((left, right) => (left.nextAttemptAt ?? left.createdAt) - (right.nextAttemptAt ?? right.createdAt)).slice(0, limit);
+}
+
+/** The public health check can only see a timestamp, never a recipient or message. */
+export async function oldestDueEmailAt(ctx: QueryCtx, now: number): Promise<number | undefined> {
+  const [oldest] = await dueEmails(ctx, now, 1);
+  return oldest?.nextAttemptAt ?? oldest?.createdAt;
+}
+
 export const leaseDue = internalMutation({
   args: { limit: v.number(), now: v.optional(v.number()) },
   returns: v.array(v.any()),
   handler: async (ctx, args) => {
     const now = args.now ?? Date.now();
-    const queued = await ctx.db.query("operationalEmailDeliveries").withIndex("by_status_next_attempt", (q) => q.eq("status", "queued")).collect();
-    const retrying = await ctx.db.query("operationalEmailDeliveries").withIndex("by_status_next_attempt", (q) => q.eq("status", "retrying")).collect();
-    const expiredLeases = await ctx.db.query("operationalEmailDeliveries").withIndex("by_status_next_attempt", (q) => q.eq("status", "leased")).collect();
-    const candidates = [...queued, ...retrying, ...expiredLeases]
-      .filter((delivery) => (delivery.nextAttemptAt ?? 0) <= now && (delivery.status !== "leased" || (delivery.leaseExpiresAt ?? 0) <= now))
-      .sort((left, right) => (left.nextAttemptAt ?? left.createdAt) - (right.nextAttemptAt ?? right.createdAt));
+    const candidates = await dueEmails(ctx, now, Math.max(0, Math.min(Math.floor(args.limit), 50)));
     const quotaLimits = await persistedOperationalEmailLimits(ctx);
     const quotaLimitByOrganization = new Map<string, number>();
     const mode = resolveEmailMode().mode;
     const sandboxTo = process.env.RIVET_EMAIL_SANDBOX_TO;
     const allowlist = parseEmailAllowlist(process.env.RIVET_EMAIL_ALLOWLIST);
     const leased: Delivery[] = [];
-    for (const delivery of candidates.slice(0, Math.max(0, Math.min(args.limit, 50)))) {
+    for (const delivery of candidates) {
       const addressSuppression = await findEmailSuppression(ctx, cleanEmail(delivery.recipientEmail));
       if (addressSuppression) {
         await ctx.db.patch(delivery._id, { status: "suppressed", suppressionReason: publicSuppressionReason(addressSuppression.reason), nextAttemptAt: undefined, leaseToken: undefined, leaseExpiresAt: undefined, updatedAt: now });
@@ -588,6 +652,69 @@ export const leaseDue = internalMutation({
   },
 });
 
+/**
+ * A required RIVET email (invoice, agreement, support answer) that ended in
+ * terminal failure reaches the operators in their own notices; before this
+ * only the gym's owner heard of it. One notice per message.
+ */
+async function alertPlatformOfFailedMandatoryEmail(ctx: MutationCtx, delivery: Delivery, attempts: number) {
+  if (!MANDATORY_PLATFORM_KINDS.has(delivery.kind)) return;
+  await notifyPlatformAdmins(ctx, {
+    organizationId: delivery.organizationId,
+    kind: "platform_email_failed",
+    title: "A required RIVET email could not be delivered",
+    body: `A required email could not be delivered after ${attempts} attempts. Open the email log to send it again.`,
+    titleMessage: systemMessage("communicationCompletion.notifications.platformEmailFailed"),
+    bodyMessage: systemMessage("communicationCompletion.notifications.platformEmailFailedAttempts", { count: attempts }),
+    href: "/platform/email-log",
+    dedupeKey: `platform-email-failed:${delivery.publicId}`,
+  });
+}
+
+/**
+ * A platform operator sends a message that ended in `failed` again. The same
+ * row, dedupe key and stored bytes go back to the queue with a fresh retry
+ * budget. Only a terminal failure can be re-sent: a provider failure means the
+ * provider never accepted it, so this cannot duplicate a delivered message.
+ */
+export async function resendFailedDelivery(ctx: MutationCtx, publicId: string): Promise<Delivery | null> {
+  const delivery = await ctx.db.query("operationalEmailDeliveries").withIndex("by_public_id", (q) => q.eq("publicId", publicId)).unique();
+  if (!delivery) return null;
+  if (delivery.status !== "failed") return delivery;
+  const now = Date.now();
+  await ctx.db.patch(delivery._id, { status: "queued", nextAttemptAt: now, attemptsBaseline: delivery.attempts.length, leaseToken: undefined, leaseExpiresAt: undefined, lastErrorCode: undefined, updatedAt: now });
+  const updated = (await ctx.db.get(delivery._id))!;
+  await mirrorDelivery(ctx, updated);
+  await syncRelatedApplicationStatus(ctx, updated);
+  return updated;
+}
+
+/**
+ * Puts a service reminder that was held only because the owner had not yet
+ * confirmed email preferences back in the queue, once the owner has confirmed
+ * and enabled its kind. Anything held for another reason stays held, and a
+ * message that was sent, failed or deferred is never touched. When the caller
+ * has the term's facts the message is rendered again, so a reminder queued
+ * before it carried a date goes out with the date.
+ */
+export async function releaseOwnerHeldDelivery(ctx: MutationCtx, delivery: Delivery, facts?: OperationalEmailFacts): Promise<boolean> {
+  if (delivery.status !== "suppressed" || delivery.suppressionReason !== OWNER_UNCONFIRMED_REASON || !delivery.organizationId || MANDATORY_PLATFORM_KINDS.has(delivery.kind)) return false;
+  if (!deliveryEnabled() || !await kindEnabled(ctx, delivery)) return false;
+  if (delivery.recipientEmail && await findEmailSuppression(ctx, cleanEmail(delivery.recipientEmail))) return false;
+  const now = Date.now();
+  let rendered: { subject: string; html: string; text: string } | undefined;
+  if (facts) {
+    const organization = await ctx.db.get(delivery.organizationId);
+    const branch = delivery.branchId ? await ctx.db.get(delivery.branchId) : null;
+    const brand = organization ? resolveBrandColor(organization.brandPaletteKey, organization.brandPrimaryColor) : undefined;
+    rendered = operationalEmailContent(delivery.kind, delivery.language, { gymName: organization?.name, gymPhone: branch?.phone?.trim() || undefined, accent: brand?.primaryColor, siteUrl: process.env.RIVET_SITE_URL, timeZone: organization?.timezone }, delivery.attachments, facts);
+  }
+  await ctx.db.patch(delivery._id, { status: "queued", suppressionReason: undefined, nextAttemptAt: now, ...(rendered ? { subject: rendered.subject, html: rendered.html, text: rendered.text, copyVersion: OPERATIONAL_EMAIL_COPY_VERSION } : {}), updatedAt: now });
+  const updated = (await ctx.db.get(delivery._id))!;
+  await mirrorDelivery(ctx, updated);
+  return true;
+}
+
 export const recordAttempt = internalMutation({
   args: {
     deliveryId: v.id("operationalEmailDeliveries"),
@@ -618,7 +745,10 @@ export const recordAttempt = internalMutation({
       mode: args.mode,
       deliveredTo: args.deliveredTo,
     }];
-    const exhausted = attempts.length >= MAX_ATTEMPTS;
+    // A platform operator's "send again" restarts the retry budget from the
+    // attempts already made, so the history stays whole and the ladder is fresh.
+    const attemptsThisRound = attempts.length - (delivery.attemptsBaseline ?? 0);
+    const exhausted = attemptsThisRound >= MAX_ATTEMPTS;
     const status = suppressed
       ? "suppressed" as const
       : args.accepted
@@ -628,7 +758,7 @@ export const recordAttempt = internalMutation({
           : addressSuppression
             ? "suppressed" as const
             : "failed" as const;
-    const nextAttemptAt = status === "retrying" ? now + (RETRY_MINUTES[Math.min(attempts.length - 1, RETRY_MINUTES.length - 1)] ?? RETRY_MINUTES[RETRY_MINUTES.length - 1] ?? 30) * 60_000 : undefined;
+    const nextAttemptAt = status === "retrying" ? now + (RETRY_MINUTES[Math.min(attemptsThisRound - 1, RETRY_MINUTES.length - 1)] ?? RETRY_MINUTES[RETRY_MINUTES.length - 1] ?? 30) * 60_000 : undefined;
     await ctx.db.patch(delivery._id, {
       attempts,
       status,
@@ -658,6 +788,7 @@ export const recordAttempt = internalMutation({
         dedupeKey: `operational-email-failed:${delivery.publicId}`,
       });
     }
+    if (status === "failed") await alertPlatformOfFailedMandatoryEmail(ctx, updated, attemptsThisRound);
     return null;
   },
 });
@@ -743,6 +874,7 @@ export const recordWebhook = internalMutation({
         dedupeKey: `operational-email-failed:${delivery.publicId}`,
       });
     }
+    if (nextStatus === "failed") await alertPlatformOfFailedMandatoryEmail(ctx, updated, updated.attempts.length);
     return null;
   },
 });
@@ -815,3 +947,82 @@ export const processDue = internalAction({
     return { processed, disabled: false };
   },
 });
+
+/**
+ * Internal emails to RIVET's own operators for events that cannot wait for
+ * someone to open the console: a gym that sent its first payment and is locked
+ * out until RIVET looks, a workspace that failed to set up, an approved
+ * application nobody has set up.
+ *
+ * Recipients come only from deployment configuration, never from a request.
+ * `RIVET_PAYMENT_RECIPIENTS` wins when set; otherwise the applications inbox
+ * (`RIVET_APPLICATION_RECIPIENTS`) is used, so no new setting is required.
+ * Each message kind still has to be allowed in
+ * `RIVET_OPERATIONAL_EMAIL_GLOBAL_TYPES` like every other platform email; until
+ * it is, the row is stored as suppressed and shows in the email log.
+ *
+ * The in-app notification stays the primary record. This is the copy that
+ * reaches an inbox.
+ */
+export const OPERATOR_ALERT_KINDS = [
+  "platform_payment_submitted_internal",
+  "platform_provisioning_failed_internal",
+  "platform_approval_unprovisioned_internal",
+] as const;
+export type OperatorAlertKind = (typeof OPERATOR_ALERT_KINDS)[number];
+
+export function operatorAlertRecipients(env: Readonly<Record<string, string | undefined>> = process.env): string[] {
+  const configured = env.RIVET_PAYMENT_RECIPIENTS?.trim() ? env.RIVET_PAYMENT_RECIPIENTS : env.RIVET_APPLICATION_RECIPIENTS;
+  return (configured ?? "")
+    .split(",")
+    .map((item) => item.trim().toLowerCase())
+    .filter((item, index, all) => item && all.indexOf(item) === index);
+}
+
+export interface OperatorAlertInput {
+  kind: OperatorAlertKind;
+  /** One alert per event: the same key never queues twice for the same recipient. */
+  dedupeKey: string;
+  subject: string;
+  headline: string;
+  paragraphs: string[];
+  rows?: EmailRow[];
+  /** Console path, for example `/platform/billing?invoice=INV-1`. */
+  consolePath: string;
+  buttonLabel: string;
+  relatedEntityType: string;
+  relatedEntityPublicId: string;
+}
+
+/** Queues one internal email per configured recipient. Returns how many rows were queued (suppressed rows included). */
+export async function queueOperatorAlert(ctx: MutationCtx, input: OperatorAlertInput): Promise<number> {
+  const origin = (process.env.RIVET_SITE_URL ?? "https://www.rivetjo.com").replace(/\/$/, "");
+  const rendered = renderBrandedEmail(input.subject, {
+    language: "en",
+    audience: "public",
+    headline: input.headline,
+    paragraphs: input.paragraphs,
+    rows: input.rows ?? [],
+    button: { label: input.buttonLabel, href: `${origin}${input.consolePath}` },
+    reason: "Sent to RIVET's operator inbox. The same alert is in the console.",
+    siteUrl: origin,
+  });
+  const recipients = operatorAlertRecipients();
+  // With no recipient configured, still write one suppressed row so the email
+  // log shows the alert was raised and could not be addressed.
+  const targets: Array<string | undefined> = recipients.length > 0 ? recipients : [undefined];
+  await Promise.all(targets.map((recipient, index) => enqueueOperationalEmail(ctx, {
+    kind: input.kind,
+    templateVersion: "operator-alert-v1",
+    language: "en",
+    recipientReference: recipient ?? "platform-operators",
+    recipientEmail: recipient,
+    dedupeKey: `${input.dedupeKey}:${index}`,
+    relatedEntityType: input.relatedEntityType,
+    relatedEntityPublicId: input.relatedEntityPublicId,
+    subject: rendered.subject,
+    html: rendered.html,
+    text: rendered.text,
+  })));
+  return targets.length;
+}

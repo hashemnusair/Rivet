@@ -98,3 +98,15 @@ export async function enforcePublicRateLimit(
     lastRequestAt: now,
   });
 }
+
+/**
+ * The one budget every promo-code check on the public site spends, whether it
+ * comes from the form's "Apply" button or from an application that carries a
+ * code. Convex gives no caller address, so the budget is shared by all
+ * visitors: 20 a minute and 200 an hour. It bounds how many codes anyone can
+ * try, at the cost of asking a real applicant to wait during a guessing run.
+ */
+export async function enforcePromoCheckBudget(ctx: MutationCtx, correlationId?: string): Promise<void> {
+  await enforcePublicRateLimit(ctx, { scope: "promo-check-minute", fingerprint: "all-visitors", maxRequests: 20, windowMs: 60_000, correlationId });
+  await enforcePublicRateLimit(ctx, { scope: "promo-check-hour", fingerprint: "all-visitors", maxRequests: 200, windowMs: 3_600_000, correlationId });
+}

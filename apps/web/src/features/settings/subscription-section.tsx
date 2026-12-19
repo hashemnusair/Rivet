@@ -18,7 +18,6 @@ import { useApp } from "@/lib/providers/app-providers";
 import { useExperience } from "@/lib/providers/experience-provider";
 import { useFormat } from "@/lib/i18n/format";
 import { money } from "@/lib/utils/money";
-import { formatBillingDate } from "@/lib/platform/subscription-billing";
 import { invoicePdfIntent, openInvoicePdf, usePaymentDetailsLoader } from "@/features/billing/invoice-pdf";
 import { SettingsPanel, SettingsSection } from "@/features/settings/settings-layout";
 import { Badge } from "@/components/ui/badge";
@@ -63,7 +62,8 @@ function SubscriptionSummary() {
   const plan = subscription.effectivePlan ?? saasPlans.find((candidate) => candidate.name === subscription.plan) ?? findPlan(subscription.plan);
   const cadence = subscription.billingInterval ?? "monthly";
   const term = subscription.status === "trial" ? subscription.trialEndsAt : subscription.currentPeriodEndsAt;
-  const termDate = term ? (locale === "en" ? formatBillingDate(new Date(term)) : f.date(term)) : undefined;
+  // The gym's own calendar day, the same one the invoice, the emails and the Arabic page print.
+  const termDate = term ? f.date(term) : undefined;
   // The server prices the gym's own plan (an Enterprise gym's quote); the
   // public catalogue stands in until that answer arrives.
   const monthlyPriceMinor = plans?.monthlyPriceMinor ?? (subscription.plan === "Enterprise" ? undefined : plan?.priceMinor);
@@ -231,6 +231,10 @@ export function SubscriptionSection() {
 };
 
   const DESCRIPTION = t("settingsDetails.text127");
+  // An upgrade the gym asked for and has not paid is a quote, not yet a bill.
+  const statusOf = (invoice: PlatformBillingInvoice) => invoice.planChange?.to && ["open", "past_due"].includes(invoice.status)
+    ? { label: t("commerce.settings.upgradeQuote"), variant: "neutral" as const }
+    : STATUS[invoice.status] ?? { label: invoice.status, variant: "neutral" as const };
 
   const { session } = useApp();
   const f = useFormat(session?.organization.timezone);
@@ -269,7 +273,7 @@ export function SubscriptionSection() {
         <SettingsPanel title={t("settingsDetails.text139")} description={t("settingsDetails.text140")} bodyClassName="p-0">
           <ul className="divide-y divide-line md:hidden" aria-label={t("settingsDetails.text139")}>
             {invoices.map((invoice) => {
-              const status = STATUS[invoice.status] ?? { label: invoice.status, variant: "neutral" as const };
+              const status = statusOf(invoice);
               return (
                 <li key={invoice.id} className="flex items-center gap-3 px-4 py-3">
                   <div className="min-w-0 flex-1">
@@ -297,7 +301,7 @@ export function SubscriptionSection() {
             </TableHeader>
             <TableBody>
               {invoices.map((invoice) => {
-                const status = STATUS[invoice.status] ?? { label: invoice.status, variant: "neutral" as const };
+                const status = statusOf(invoice);
                 return (
                   <TableRow key={invoice.id} data-testid="subscription-invoice-row">
                     <TableCell><span className="font-mono text-[12px]" dir="ltr">{invoice.id}</span></TableCell>

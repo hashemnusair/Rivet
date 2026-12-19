@@ -6,6 +6,7 @@ import {
   Gauge,
   KanbanSquare,
   ListFilter,
+  History,
   ScrollText,
   Settings,
   ShieldCheck,
@@ -86,7 +87,7 @@ export const NAV_SECTIONS: NavSection[] = [
     label: "Admin",
     labelKey: "nav.section.admin",
     items: [
-      { href: "/audit", label: "Activity log", labelKey: "nav.item.activityLog", icon: ScrollText, anyPermission: ["audit.read"] },
+      { href: "/audit", label: "Activity log", labelKey: "nav.item.activityLog", icon: History, anyPermission: ["audit.read"] },
       { href: "/exports", label: "Downloads", labelKey: "nav.item.downloads", icon: Download, anyPermission: ["members.read", "crm.read", "reports.financial.read", "audit.read", "pt.reports.read", "operations.manage"] },
       { href: "/support", label: "Support", labelKey: "nav.item.support", icon: CircleHelp },
       { href: "/settings", label: "Settings", labelKey: "nav.item.settings", icon: Settings },

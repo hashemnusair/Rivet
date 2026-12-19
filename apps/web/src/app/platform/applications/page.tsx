@@ -23,6 +23,7 @@ import { money, readMoneyInput, toMajorString } from "@/lib/utils/money";
 import { isQuotedPlan } from "../../../../convex/planCatalogue";
 import { PlatformReviewBrief } from "@/features/assist/platform-review-brief";
 import { replaceQueryInPlace } from "@/lib/routing/replace-query";
+import { OwnerInvitation } from "./owner-invitation";
 
 type Filter = "all" | GymApplicationStatus;
 
@@ -394,6 +395,8 @@ export default function PlatformApplicationsPage() {
                   onSaveNote={saveNote}
                   onProvision={() => void provision({ applicationId: selected.id })}
                   onRefresh={() => void loadApplications(true)}
+                  onFeedback={(message) => { setError(undefined); setFeedback(message); }}
+                  onError={(message) => { setFeedback(undefined); setError(message); }}
                 />
               ) : null}
             </div>
@@ -409,7 +412,7 @@ export default function PlatformApplicationsPage() {
  * without scrolling: who applied, the decision, and (once approved) the
  * gym's workspace. Every tab stays mounted, only hidden.
  */
-function ApplicationDetail({ application, allApplications, tab, onTabChange, onBack, note, setNote, quote, setQuote, busyDecision, busyNote, busyProvisioning, refreshing, onReview, onSaveNote, onProvision, onRefresh }: { application: PlatformGymApplication; allApplications: readonly PlatformGymApplication[]; tab: ApplicationTab; onTabChange: (tab: ApplicationTab) => void; onBack: () => void; note: string; setNote: (value: string) => void; quote: string; setQuote: (value: string) => void; busyDecision?: ReviewGymApplicationInput["decision"]; busyNote: boolean; busyProvisioning: boolean; refreshing: boolean; onReview: (decision: ReviewGymApplicationInput["decision"]) => Promise<void>; onSaveNote: () => Promise<void>; onProvision: () => void; onRefresh: () => void }) {
+function ApplicationDetail({ application, allApplications, tab, onTabChange, onBack, note, setNote, quote, setQuote, busyDecision, busyNote, busyProvisioning, refreshing, onReview, onSaveNote, onProvision, onRefresh, onFeedback, onError }: { application: PlatformGymApplication; allApplications: readonly PlatformGymApplication[]; tab: ApplicationTab; onTabChange: (tab: ApplicationTab) => void; onBack: () => void; note: string; setNote: (value: string) => void; quote: string; setQuote: (value: string) => void; busyDecision?: ReviewGymApplicationInput["decision"]; busyNote: boolean; busyProvisioning: boolean; refreshing: boolean; onReview: (decision: ReviewGymApplicationInput["decision"]) => Promise<void>; onSaveNote: () => Promise<void>; onProvision: () => void; onRefresh: () => void; onFeedback: (message: string) => void; onError: (message: string) => void }) {
   const t = useT();
   const f = useFormat();
   const { isolate } = useLocale();
@@ -498,6 +501,7 @@ function ApplicationDetail({ application, allApplications, tab, onTabChange, onB
           <TabsContent value="workspace" forceMount hidden={tab !== "workspace"} className={panelClass}>
             <div className="max-w-3xl space-y-4">
               <ProvisioningCard application={application} busy={busyProvisioning} refreshing={refreshing} onProvision={onProvision} onRefresh={onRefresh} />
+              {application.provisioningStatus === "completed" ? <OwnerInvitation application={application} onFeedback={onFeedback} onError={onError} onRefresh={onRefresh} /> : null}
               <p className="text-[12.5px] leading-relaxed text-ink-3">{t("platformConsole.applications.provisioningExplainer")}</p>
             </div>
           </TabsContent>

@@ -5,7 +5,7 @@ import type { MutationCtx, QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { domainError, publicOrganizationId, publicUserId, requireBillingActor, requirePlatformAdmin, requireReason, type ActorContext, type RequestArgs } from "./security";
 import { gymMonthlyPriceMinor, termPriceMinor } from "./planCatalogue";
-import { CARD_PAYMENT_LOCKOUT_DAYS, DAY_MS, MANUAL_PAYMENT_ADVANCE_DAYS, PAYMENT_TERM_DAYS, cardLockoutAt, cardRenewalStage, cardTermsAgreed, fundedSubscriptionValue, invoiceAccessEndsAt, upgradeActivation, termChange, termEnd, type BillingInterval, type CardRenewalStage, type OutgoingTerm } from "./subscriptionTerm";
+import { CARD_PAYMENT_LOCKOUT_DAYS, DAY_MS, MANUAL_PAYMENT_ADVANCE_DAYS, PAYMENT_TERM_DAYS, accessEndsAt, cardRenewalFor, cardTermsAgreed, fundedSubscriptionValue, renewalBoundaryOf, upgradeActivation, termChange, termEnd, type BillingInterval, type OutgoingTerm } from "./subscriptionTerm";
 import { CARD_CHARGE_CURRENCY_CODE, CARD_FOREIGN_CURRENCY_FEE_BASIS_POINTS, cardCheckoutAvailability, cardPaymentsOpenTo, isLiveCardState, polarConfig, type CardUnavailableReason } from "./polarModel";
 import { invoiceCardCharge, loadPlanPrices, recurringCardCharge } from "./renewalInvoice";
 import { pendingOnboardingFee } from "./onboardingBilling";
@@ -23,8 +23,8 @@ import {
   type PromoTarget,
 } from "./firstPayment";
 import { notifyPlatformAdmins } from "./notificationDelivery";
-import { enforcePublicRateLimit } from "./publicAbuse";
-import { enqueueOperationalEmail, type OperationalEmailFacts } from "./operationalEmail";
+import { enforcePromoCheckBudget } from "./publicAbuse";
+import { enqueueOperationalEmail, queueOperatorAlert, type OperationalEmailFacts } from "./operationalEmail";
 import { systemMessage } from "../src/lib/i18n/system-messages";
 
 /**
@@ -57,6 +57,7 @@ export const COMMERCE_MUTATIONS = [
   "platform.promo.create",
   "platform.promo.set_active",
   "platform.invoice.payment_reject",
+  "platform.invoice.card_review_clear",
   "billing.payment.submit",
   "billing.payment.correction_request",
   "billing.plan_change.request",
@@ -358,19 +359,7 @@ function pendingPlanChange(rows: Doc<"domainRecords">[]): Doc<"domainRecords"> |
 }
 
 /** The renewal date a card gym's next charge is for. */
-function cardBoundary(organization: Doc<"organizations">): number | undefined {
-  const boundary = organization.status === "trial" ? organization.trialEndsAt : organization.currentPeriodEndsAt ?? organization.trialEndsAt;
-  return boundary !== undefined && Number.isFinite(boundary) ? boundary : undefined;
-}
-
-/** Where the gym's next card renewal stands (`subscriptionTerm.cardRenewalStage`), and the day access stops if it stays unpaid. */
-export function cardRenewalFor(organization: Doc<"organizations">, now: number): { stage: CardRenewalStage; lockoutAt?: number } {
-  const boundary = cardBoundary(organization);
-  if (boundary === undefined) return { stage: "manual" };
-  const input = { state: organization.cardAutoPay, failedBoundary: organization.cardAutoPayFailedBoundary, boundary, providerPeriodEndsAt: organization.cardAutoPayPeriodEndsAt, now, cardTermsAgreed: cardTermsAgreed(organization) };
-  const stage = cardRenewalStage(input);
-  return stage === "manual" ? { stage } : { stage, lockoutAt: cardLockoutAt(input) };
-}
+const cardBoundary = renewalBoundaryOf;
 
 /**
  * Card payment for this gym and the invoice on its payment page: whether a
@@ -390,6 +379,11 @@ export async function cardPaymentView(ctx: ReadContext, organization: Doc<"organ
   const recurring = recurringCardCharge(organization, await loadPlanPrices(ctx));
   const invoiceCharge = invoice ? invoiceCardCharge(invoice, organization) : undefined;
   const boundary = cardBoundary(organization);
+  // An upgrade whose quote no longer settles is never offered for card payment.
+  let quoteStale = false;
+  if (invoice && isPlanChange(invoice) && UNPAID_STATUSES.includes(text(invoice.status))) {
+    try { await prepareUpgradeActivation(ctx, organization, invoice, now); } catch { quoteStale = true; }
+  }
   const availability = cardCheckoutAvailability({
     configured: cardOpen,
     canPay: allowed,
@@ -399,6 +393,7 @@ export async function cardPaymentView(ctx: ReadContext, organization: Doc<"organ
     invoiceCharge,
     recurringCharge: recurring,
     ...(boundary !== undefined ? { renewalAt: boundary } : {}),
+    quoteStale,
     now,
   });
   const autoPay = organization.cardAutoPay;
@@ -456,13 +451,10 @@ async function checkoutView(ctx: ReadContext, actor: ActorContext): Promise<Data
   const { paymentDetails } = await commercialSettings(ctx);
   const row = await checkoutInvoiceRow(ctx, organization);
   const invoice = row ? record(row.data) : undefined;
-  const renewal = invoice !== undefined && !isPlanChange(invoice) && text(invoice.cycleKey).startsWith("subscription:");
   // A card renewal stops access three days after the renewal date (never the
   // manual 21 days); every other invoice keeps the manual rule.
-  const cardRenewal = renewal && (isLiveCardState(organization.cardAutoPay) || organization.cardAutoPayFailedBoundary !== undefined) ? cardRenewalFor(organization, Date.now()) : undefined;
-  const accessEndsAt = invoice && !isPlanChange(invoice)
-    ? cardRenewal?.lockoutAt !== undefined && text(invoice.periodStart) === iso(cardBoundary(organization) ?? 0) ? cardRenewal.lockoutAt : invoiceAccessEndsAt(invoice)
-    : undefined;
+  const renewal = invoice !== undefined && !isPlanChange(invoice) && text(invoice.cycleKey).startsWith("subscription:");
+  const accessEndsAtMs = invoice && !isPlanChange(invoice) ? accessEndsAt({ organization, invoice, now: Date.now() }).at : undefined;
   return {
     gym: {
       id: publicOrganizationId(organization),
@@ -481,7 +473,7 @@ async function checkoutView(ctx: ReadContext, actor: ActorContext): Promise<Data
     // the day its access stops if this invoice stays unpaid. For a renewal
     // that counts from the end of the paid term, never from the earlier
     // manual pay-by date.
-    ...(accessEndsAt !== undefined && organization.status !== "pending_payment" && organization.status !== "suspended" ? { accessEndsAt: iso(accessEndsAt) } : {}),
+    ...(accessEndsAtMs !== undefined && organization.status !== "pending_payment" && organization.status !== "suspended" ? { accessEndsAt: iso(accessEndsAtMs) } : {}),
     // What the page needs to explain the payment rules in plain words.
     paymentRules: {
       paymentTermDays: PAYMENT_TERM_DAYS,
@@ -490,7 +482,7 @@ async function checkoutView(ctx: ReadContext, actor: ActorContext): Promise<Data
       // after the renewal date a card gym has to pay before access stops.
       cardGraceDays: CARD_PAYMENT_LOCKOUT_DAYS,
       ...(invoice && typeof invoice.dueAt === "string" ? { payBy: invoice.dueAt } : {}),
-      ...(renewal && typeof invoice.periodStart === "string" ? { renewalDate: invoice.periodStart } : {}),
+      ...(renewal && invoice && typeof invoice.periodStart === "string" ? { renewalDate: invoice.periodStart } : {}),
     },
     card: await cardPaymentView(ctx, organization, row, canPay(actor)),
   };
@@ -563,6 +555,31 @@ async function submitPayment(ctx: MutationCtx, input: Data, request: RequestArgs
     bodyMessage: systemMessage("communicationCompletion.notifications.facts2", { a: actor.organization.name, b: { amountMinor: claim.amountMinor, currency: "JOD" } }),
     href: `/platform/billing?invoice=${row.publicId}`,
     dedupeKey: `payment-claim:${row.publicId}:${claim.submittedAt}`,
+  });
+  // The owner is told "within one working day", and the gym is locked out until
+  // RIVET looks, so this must reach an inbox and not only the console bell.
+  await queueOperatorAlert(ctx, {
+    kind: "platform_payment_submitted_internal",
+    dedupeKey: `payment-claim-internal:${row.publicId}:${claim.submittedAt}`,
+    subject: `Gym payment to confirm · ${actor.organization.name}`,
+    headline: "A gym sent its payment details",
+    paragraphs: [
+      `${actor.organization.name} says it paid ${amountLabel(claim.amountMinor)} and is waiting for RIVET to confirm.`,
+      "Check the payment in your bank or CliQ app, then confirm or return it in the console.",
+    ],
+    rows: [
+      { label: "Gym", value: actor.organization.name, strong: true },
+      { label: "Amount", value: amountLabel(claim.amountMinor), strong: true },
+      { label: "Method", value: String(claim.method) },
+      { label: "Reference", value: claim.reference, mono: true },
+      { label: "Paid by", value: claim.payerName },
+      { label: "Paid on", value: claim.paidOn },
+      { label: "Invoice", value: row.publicId, mono: true },
+    ],
+    consolePath: `/platform/billing?invoice=${row.publicId}`,
+    buttonLabel: "Open the payment",
+    relatedEntityType: "platform_invoice",
+    relatedEntityPublicId: row.publicId,
   });
   await openPaymentRequest(ctx, actor, row, claim);
   return await checkoutView(ctx, actor);
@@ -638,6 +655,28 @@ async function rejectPayment(ctx: MutationCtx, input: Data, request: RequestArgs
       dedupeKey: `platform-payment-returned:${row.publicId}:${text(claim.submittedAt) || iso(now)}`,
     });
   }
+  return { id: row.publicId, ...updated };
+}
+
+/**
+ * Clears the "needs review" flag a card payment that did not match left on an
+ * invoice. The flag holds suspension off; once a person has checked the
+ * charge (settled it by hand, or refunded it) they clear it with a reason and
+ * the normal clock applies again (launch review SUB-03).
+ */
+async function clearCardReview(ctx: MutationCtx, input: Data, request: RequestArgs): Promise<Data> {
+  const admin = await requirePlatformAdmin(ctx, request.correlationId);
+  requireReason(input.reason, admin.correlationId);
+  const reason = input.reason.trim().slice(0, 500);
+  const invoiceId = text(input.invoiceId, 80);
+  const row = await ctx.db.query("domainRecords").withIndex("by_entity_type_public_id", (q) => q.eq("entityType", "platformInvoice").eq("publicId", invoiceId)).unique();
+  if (!row) domainError("NOT_FOUND", "Invoice not found.", { correlationId: admin.correlationId });
+  const invoice = record(row.data);
+  if (!invoice.cardReview) domainError("CONFLICT", "No card payment is waiting for review on this invoice.", { correlationId: admin.correlationId });
+  const { cardReview, ...rest } = invoice;
+  const updated = { ...rest, updatedAt: iso(Date.now()) };
+  await ctx.db.patch(row._id, { data: updated, updatedAt: Date.now() });
+  await platformAudit(ctx, admin, { action: "invoice.card_review_cleared", entityType: "platform_invoice", entityPublicId: row.publicId, entityLabel: row.publicId, summary: "Cleared the card payment review flag", reason, before: { cardReview }, after: { cardReview: null } });
   return { id: row.publicId, ...updated };
 }
 
@@ -1100,12 +1139,10 @@ export async function billingNotice(ctx: ReadContext, organization: Doc<"organiz
   if (organization.status !== "active" && organization.status !== "past_due") return undefined;
   const end = organization.currentPeriodEndsAt;
   if (end === undefined) return undefined;
-  const rows = await organizationInvoices(ctx, organization._id);
-  const paidAhead = rows.some((row) => {
-    const invoice = record(row.data);
-    return invoice.status === "paid" && (timestamp(invoice.periodEnd) ?? 0) > end;
-  });
-  if (paidAhead) return undefined;
+  // An unpaid invoice for a term that ended before the date the gym has paid
+  // through is stale (a plan-change invoice left open after the renewal was
+  // paid): it must not warn a paid-up gym (launch review SUB-04).
+  const rows = (await organizationInvoices(ctx, organization._id)).filter((row) => (timestamp(record(row.data).periodEnd) ?? end) >= end);
   // Card auto-pay will pay this renewal on the renewal date: nothing to warn
   // about. Once the card charge has failed, the warning names the day access
   // stops (3 days after the renewal date), not the manual-payment date.
@@ -1118,6 +1155,9 @@ export async function billingNotice(ctx: ReadContext, organization: Doc<"organiz
   if (!unpaid) return undefined;
   const invoice = record(unpaid.data);
   const claim = record(invoice.paymentClaim);
+  // One rule for the day access stops (`subscriptionTerm.accessEndsAt`): the card lockout
+  // for a card renewal, else never earlier than the end of the paid term plus the suspension window.
+  const accessEnds = accessEndsAt({ organization, invoice, now, fallbackBoundary: end }).at ?? end;
   if (card.stage === "failed" || card.stage === "lockout") {
     return {
       state: claim.status === "submitted" ? "payment_sent" : "overdue",
@@ -1125,7 +1165,7 @@ export async function billingNotice(ctx: ReadContext, organization: Doc<"organiz
       invoiceId: unpaid.publicId,
       amountMinor: typeof invoice.amountMinor === "number" ? invoice.amountMinor : undefined,
       currency: text(invoice.currency) || "JOD",
-      accessEndsAt: iso(card.lockoutAt ?? end),
+      accessEndsAt: iso(card.lockoutAt ?? accessEnds),
       cardFailed: true,
       ...(claim.status === "rejected" ? { paymentReturned: true } : {}),
     };
@@ -1136,8 +1176,7 @@ export async function billingNotice(ctx: ReadContext, organization: Doc<"organiz
     invoiceId: unpaid.publicId,
     amountMinor: typeof invoice.amountMinor === "number" ? invoice.amountMinor : undefined,
     currency: text(invoice.currency) || "JOD",
-    // Never earlier than the end of the paid term plus the suspension window.
-    accessEndsAt: iso(invoiceAccessEndsAt(invoice, end) ?? end),
+    accessEndsAt: iso(accessEnds),
     ...(claim.status === "rejected" ? { paymentReturned: true } : {}),
   };
 }
@@ -1321,22 +1360,22 @@ export async function commerceQuery(ctx: QueryCtx, operation: string, input: Dat
 export async function commerceMutation(ctx: MutationCtx, operation: string, input: Data, requestArgs: RequestArgs): Promise<unknown> {
   const request = operation.startsWith("billing.") && typeof input.organizationId === "string" ? { ...requestArgs, organizationId: input.organizationId, activeBranchId: input.organizationId === requestArgs.organizationId ? requestArgs.activeBranchId : undefined } : requestArgs;
   if (operation === "public.promo.check") {
-    // A mutation, not a query, so every check is counted. Convex gives no
-    // caller address, so the cap is shared by all visitors: it bounds how many
-    // codes anyone can try (20 a minute, 200 an hour) at the cost of asking a
-    // real applicant to wait during a guessing run. The application itself
-    // re-checks the code when it is submitted.
-    await enforcePublicRateLimit(ctx, { scope: "promo-check-minute", fingerprint: "all-visitors", maxRequests: 20, windowMs: 60_000, correlationId: request.correlationId });
-    await enforcePublicRateLimit(ctx, { scope: "promo-check-hour", fingerprint: "all-visitors", maxRequests: 200, windowMs: 3_600_000, correlationId: request.correlationId });
+    // A mutation, not a query, so every check is counted. The budget is shared
+    // with the application form (see enforcePromoCheckBudget), which re-checks
+    // the code when the application is submitted. A stranger gets one answer
+    // for every refusal, so the form cannot be used to learn which codes exist;
+    // the console shows the exact state of each code to the operator.
+    await enforcePromoCheckBudget(ctx, request.correlationId);
     const plan = planName(input.plan) ?? "Starter";
     const result = await checkPromo(ctx, input.code, plan, Date.now());
-    return result.valid ? result : { valid: false, reason: result.reason };
+    return result.valid ? result : { valid: false, reason: "not_found" };
   }
   if (operation === "platform.commerce.website_offer.update") return await updateWebsiteOffer(ctx, input, request);
   if (operation === "platform.commerce.payment_details.update") return await updatePaymentDetails(ctx, input, request);
   if (operation === "platform.promo.create") return await createPromo(ctx, input, request);
   if (operation === "platform.promo.set_active") return await setPromoActive(ctx, input, request);
   if (operation === "platform.invoice.payment_reject") return await rejectPayment(ctx, input, request);
+  if (operation === "platform.invoice.card_review_clear") return await clearCardReview(ctx, input, request);
   if (operation === "billing.payment.submit") return await submitPayment(ctx, input, request);
   if (operation === "billing.payment.correction_request") return await requestPaymentCorrection(ctx, input, request);
   if (operation === "billing.plan_change.request") return await requestPlanChange(ctx, input, request);

@@ -162,6 +162,7 @@ describe("collection efficiency", () => {
       ],
       { from: "2026-06-01", to: "2026-06-30" },
       TZ,
+      "2026-06-30",
     );
     expect(report).toMatchObject({
       chargedCount: 1,
@@ -174,6 +175,40 @@ describe("collection efficiency", () => {
       refundedMinor: 15_000,
       outstandingNowMinor: 50_000,
     });
+  });
+});
+
+describe("collections: money owed", () => {
+  const range = { from: "2026-06-01", to: "2026-06-30" };
+  const charge = (over: Record<string, unknown>) => ({ createdAt: "2026-06-01T08:00:00.000Z", issueDate: "2026-06-01", totalMinor: 30_000, outstandingMinor: 30_000, ...over });
+
+  it("counts only charges already due as owed, and totals the ones due later on their own", () => {
+    const report = collectionsReport(
+      [
+        charge({ dueDate: "2026-06-10" }),
+        charge({ dueDate: "2026-06-30", outstandingMinor: 5_000 }),
+        charge({ dueDate: "2026-07-15", outstandingMinor: 20_000 }),
+        charge({ dueDate: undefined, outstandingMinor: 1_000 }),
+      ],
+      [],
+      range,
+      TZ,
+      "2026-06-30",
+    );
+    // The same figure as the dashboard's Unpaid: due today or earlier. A charge with no due date is due on its issue date.
+    expect(report.outstandingNowMinor).toBe(36_000);
+    expect(report.notDueYetMinor).toBe(20_000);
+  });
+
+  it("never counts a void or refunded charge as owed or as coming", () => {
+    const report = collectionsReport(
+      [charge({ status: "void", dueDate: "2026-06-10" }), charge({ status: "refunded", dueDate: "2026-07-15" }), charge({ status: "partial", dueDate: "2026-06-10", outstandingMinor: 4_000 })],
+      [],
+      range,
+      TZ,
+      "2026-06-30",
+    );
+    expect(report).toMatchObject({ outstandingNowMinor: 4_000, notDueYetMinor: 0 });
   });
 });
 

@@ -230,6 +230,52 @@ describe("immutable management-accounting ledger", () => {
     await expectCode(manager.mutation(api.domain.mutate, operation("accounting.source_postings.refresh", { branchId: "accounting-branch-b" })), "FORBIDDEN");
   });
 
+  it("adds every ready item in batches, never twice, and leaves closed months alone", async () => {
+    const { owner, manager, t } = await seeded();
+    // More ready payments than one batch (50) can take.
+    await t.run(async (ctx) => {
+      const organization = await ctx.db.query("organizations").withIndex("by_public_id", (q) => q.eq("publicId", "accounting-org-a")).unique();
+      const branch = await ctx.db.query("branches").withIndex("by_organization_public_id", (q) => q.eq("organizationId", organization!._id).eq("publicId", "accounting-branch-a")).unique();
+      const now = Date.now();
+      for (let index = 0; index < 120; index += 1) {
+        const id = `accounting-bulk-payment-${index}`;
+        await ctx.db.insert("domainRecords", { organizationId: organization!._id, entityType: "payment", publicId: id, branchId: branch!._id, createdAt: now, updatedAt: now, data: { id, branchId: "accounting-branch-a", type: "payment", status: "completed", amount: { amount: 1_000 + index, currency: "JOD" }, method: "cash", occurredAt: new Date(now).toISOString() } });
+      }
+    });
+    await manager.mutation(api.domain.mutate, operation("accounting.source_postings.refresh", { sourceTypes: ["payment"] }));
+    await expectCode(manager.mutation(api.domain.mutate, operation("accounting.source.post_ready", { branchId: "accounting-branch-b" })), "FORBIDDEN");
+
+    let posted = 0;
+    let rounds = 0;
+    for (;;) {
+      const result = await manager.mutation(api.domain.mutate, operation("accounting.source.post_ready", { sourceType: "payment" })) as { posted: number; notPosted: number; skippedClosedPeriod: number; moreReady: boolean };
+      rounds += 1;
+      posted += result.posted;
+      expect(result.posted).toBeLessThanOrEqual(50);
+      if (!result.moreReady) break;
+      expect(rounds).toBeLessThan(10);
+    }
+    expect(posted).toBe(121);
+    expect(rounds).toBeGreaterThanOrEqual(3);
+    const pending = await manager.query(api.domain.query, operation("accounting.source_postings.list", { status: "pending", sourceType: "payment", pageSize: 1 })) as { totalItems: number };
+    expect(pending.totalItems).toBe(0);
+    // Running it again posts nothing new.
+    await expect(manager.mutation(api.domain.mutate, operation("accounting.source.post_ready", { sourceType: "payment" }))).resolves.toMatchObject({ posted: 0, moreReady: false });
+
+    // A source in a month the owner has already closed is left alone.
+    const entries = await owner.query(api.domain.query, operation("accounting.journal_entries.list", { pageSize: 1 })) as { items: Array<{ periodId: string }> };
+    const periodId = entries.items[0]!.periodId;
+    await owner.mutation(api.domain.mutate, operation("accounting.period.close", { periodId, reason: "Month-end owner review complete" }));
+    await t.run(async (ctx) => {
+      const organization = await ctx.db.query("organizations").withIndex("by_public_id", (q) => q.eq("publicId", "accounting-org-a")).unique();
+      const branch = await ctx.db.query("branches").withIndex("by_organization_public_id", (q) => q.eq("organizationId", organization!._id).eq("publicId", "accounting-branch-a")).unique();
+      const now = Date.now();
+      await ctx.db.insert("domainRecords", { organizationId: organization!._id, entityType: "payment", publicId: "accounting-late-payment", branchId: branch!._id, createdAt: now, updatedAt: now, data: { id: "accounting-late-payment", branchId: "accounting-branch-a", type: "payment", status: "completed", amount: { amount: 4_000, currency: "JOD" }, method: "cash", occurredAt: new Date(now).toISOString() } });
+    });
+    await manager.mutation(api.domain.mutate, operation("accounting.source_postings.refresh", { sourceTypes: ["payment"] }));
+    await expect(manager.mutation(api.domain.mutate, operation("accounting.source.post_ready", { sourceType: "payment" }))).resolves.toMatchObject({ posted: 0, skippedClosedPeriod: 1, moreReady: false });
+  });
+
   it("records truthful unconfigured source state and protects closed periods", async () => {
     const { owner, manager } = await seeded();
     const missing = await manager.mutation(api.domain.mutate, operation("accounting.source.post", { sourceType: "payment", sourceId: "accounting-payment-void", idempotencyKey: "voided-payment", reason: "Review voided source" })) as { status: string; journalEntryId?: string };

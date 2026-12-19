@@ -23,7 +23,7 @@ The original documentation checkpoint was on **`arabic-localisation`**, built di
 
 Do not silently refresh v1 from a mutable live room. New jointly approved wording becomes a new version with a decision diff and explicit supersession. A changed draft in the room does not by itself replace this approved checkpoint. Preserve old snapshots and their checksums.
 
-The original main-branch review-room README and downloadable implementation prompt describe the questionnaire workflow. During integration, preserve that operational documentation under a review-room section or separate file, and update both the repository prompt and its public download to point to this approved standard. Preserve the public name picker, saved choices and collaborative behavior.
+The original main-branch review-room README and downloadable implementation prompt describe the questionnaire workflow. During integration, preserve that operational documentation under a review-room section or separate file, and use the repository prompt for this approved standard. The 19 December launch review retired the public copy of the prompt. Preserve the public name picker, saved choices and collaborative behavior.
 
 ## Current integration
 

@@ -12,7 +12,7 @@ import { createTranslator } from "../src/lib/i18n/core";
 import { makeFormatters } from "../src/lib/i18n/formatters";
 import { isRenderableSystemMessage, type SystemMessage } from "../src/lib/i18n/system-messages";
 import { resolveRecipientLanguage, type CommunicationLanguage } from "../src/lib/i18n/communication";
-import { consentForRenewalChannel, isRenewalQuietHours, nextRenewalQuietHoursEnd, renewalMessageSuppressionReason, renewalStopReason, type RenewalConsentStatus } from "./renewalPolicy";
+import { isRenewalQuietHours, memberContactConsent, nextRenewalQuietHoursEnd, renewalMessageSuppressionReason, renewalStopReason, type RenewalConsentStatus } from "./renewalPolicy";
 
 /**
  * Connected staff follow-up assistance: the pure logic shared by the server
@@ -458,7 +458,7 @@ export function buildMemberFollowUpContext(input: FollowUpContextInput): MemberF
   const stopReason = membership
     ? renewalStopReason({ membership: { ...membership, status: membership.cancelledAt ? "cancelled" : membership.status }, member: { status: input.member.status ?? "active", ...input.member.consent }, today: input.today, hasSuccessor })
     : "member_or_membership_not_found";
-  const consent = consentForRenewalChannel(input.member.consent, "whatsapp");
+  const consent = memberContactConsent(input.member.consent);
   const suppressionReason = renewalMessageSuppressionReason(consent.status, input.member.phone);
   const quietNow = isRenewalQuietHours(input.timezone, input.quietHours.start, input.quietHours.end, new Date(input.now));
   const evidence = input.timeline
@@ -500,7 +500,7 @@ export function buildMemberFollowUpContext(input: FollowUpContextInput): MemberF
     messaging: {
       consent: consent.status,
       consentSource: consent.source,
-      channelOptedOut: consent.channelOptedOut,
+      channelOptedOut: consent.optedOut,
       suppressionReason,
       quietHours: { start: input.quietHours.start, end: input.quietHours.end, activeNow: quietNow, resumesAt: quietNow ? new Date(nextRenewalQuietHoursEnd(input.now, input.timezone, input.quietHours.start, input.quietHours.end)).toISOString() : undefined },
       deliveryMode: input.deliveryMode,

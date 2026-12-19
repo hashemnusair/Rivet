@@ -1,39 +1,16 @@
 "use client";
 
-import type { AddOnKey } from "../../../convex/subscriptionAddOns";
+import { invoiceLineItems, type InvoiceLineItem } from "../../../convex/subscriptionAddOns";
 import type { PlatformBillingInvoice } from "@/lib/api/GymOSApi";
 import { useFormat } from "@/lib/i18n/format";
 import { useLocale } from "@/lib/i18n/provider";
 import { cn } from "@/lib/utils/cn";
 
-export interface InvoiceLine {
-  key: "subscription" | "onboarding" | "website" | "promo" | "credit" | AddOnKey;
-  quantity?: number;
-  amountMinor: number;
-  /** A free website still shows what it would have cost. */
-  listMinor?: number;
-  free?: boolean;
-}
+export type InvoiceLine = InvoiceLineItem;
 
-/**
- * The lines a RIVET invoice is made of, from its stored amounts. The
- * subscription line is what is left of the subtotal once the one-time parts
- * are taken out, so the lines always add up to the total.
- */
+/** The lines a RIVET invoice is made of: one rule for the screen, the PDF and the emails (`invoiceLineItems`). */
 export function invoiceLines(invoice: PlatformBillingInvoice): InvoiceLine[] {
-  const total = invoice.amountMinor ?? 0;
-  const onboarding = invoice.onboardingFeeMinor ?? 0;
-  const website = invoice.websiteMinor ?? 0;
-  const discount = invoice.discountMinor ?? 0;
-  const credit = invoice.creditMinor ?? 0;
-  const subtotal = invoice.subtotalMinor ?? total + discount + credit;
-  const itemized = invoice.lines && invoice.lines.reduce((sum, line) => sum + line.amountMinor, 0) === subtotal - onboarding - website;
-  const lines: InvoiceLine[] = itemized ? invoice.lines!.map(line => ({ key: line.key === "base" ? "subscription" : line.key, quantity: line.quantity, amountMinor: line.amountMinor })) : [{ key: "subscription", amountMinor: subtotal - onboarding - website }];
-  if (onboarding > 0) lines.push({ key: "onboarding", amountMinor: onboarding });
-  if (invoice.websiteFree !== undefined) lines.push({ key: "website", amountMinor: website, listMinor: invoice.websiteListMinor, free: invoice.websiteFree });
-  if (discount > 0) lines.push({ key: "promo", amountMinor: -discount });
-  if (credit > 0) lines.push({ key: "credit", amountMinor: -credit });
-  return lines;
+  return invoiceLineItems(invoice);
 }
 
 export function InvoiceLines({ invoice, plan, className }: { invoice: PlatformBillingInvoice; plan?: string; className?: string }) {

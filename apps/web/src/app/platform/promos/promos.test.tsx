@@ -45,6 +45,7 @@ describe("platform promos", () => {
     await user.type(within(dialog).getByRole("textbox"), "Campaign over");
     await user.click(within(dialog).getByRole("button", { name: "Pause" }));
     expect(await within(codes).findByText("Paused")).toBeInTheDocument();
-    expect(await api.checkPromoCode({ code: "LAUNCH50", plan: "Starter" })).toEqual({ valid: false, reason: "paused" });
+    // The operator sees the real state. Public visitors cannot distinguish a paused code from an unknown one.
+    expect(await api.checkPromoCode({ code: "LAUNCH50", plan: "Starter" })).toEqual({ valid: false, reason: "not_found" });
   });
 });

@@ -245,4 +245,11 @@ export const ledgerWorkspace = {
   accounts: plural({"one": "{count} account", "other": "{count} accounts"}),
   entries: plural({"one": "{count} entry", "other": "{count} entries"}),
   scanned: plural({"one": "List refreshed. Checked {count} item.", "other": "List refreshed. Checked {count} items."}),
+  addAllReady: "Add all ready items ({count})",
+  addedReady: plural({"one": "Added {count} item to the books.", "other": "Added {count} items to the books."}),
+  addedReadyNotPosted: plural({"one": "{count} item could not be added and stays in the list.", "other": "{count} items could not be added and stay in the list."}),
+  addedReadyClosed: plural({"one": "{count} item is in a closed month and was left alone.", "other": "{count} items are in a closed month and were left alone."}),
+  addedReadyMore: "More items are waiting. Press the button again.",
+  sourcePage: "Page {page} of {pages} · {total} items",
+  backToStatements: "Back to statements",
 };

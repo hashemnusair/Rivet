@@ -60,4 +60,37 @@ describe("payments to confirm", () => {
     await renderWithApp(<PaymentConfirmations invoices={[{ ...CLAIMED, paymentClaim: undefined }]} onUpdated={vi.fn()} />);
     expect(screen.getByText("No payments waiting.")).toBeInTheDocument();
   });
+  it("shows how long a payment has waited and says when it is holding a suspension (SUB-03)", async () => {
+    const day = 86_400_000;
+    const at = (offset: number) => new Date(Date.now() + offset * day).toISOString();
+    const waiting: PlatformBillingInvoice = { ...CLAIMED, dueAt: at(-40), periodStart: at(-40), paymentClaim: { ...CLAIMED.paymentClaim!, submittedAt: at(-9) } };
+    await renderWithApp(<PaymentConfirmations invoices={[waiting]} onUpdated={vi.fn()} />);
+    expect(screen.getByTestId("claim-age")).toHaveTextContent("Days waiting: 9");
+    expect(screen.getByTestId("claim-holds-suspension")).toBeInTheDocument();
+  });
+
+  it("does not claim a hold before the gym's access date", async () => {
+    const day = 86_400_000;
+    const at = (offset: number) => new Date(Date.now() + offset * day).toISOString();
+    const early: PlatformBillingInvoice = { ...CLAIMED, dueAt: at(5), periodStart: at(5), paymentClaim: { ...CLAIMED.paymentClaim!, submittedAt: at(-1) } };
+    await renderWithApp(<PaymentConfirmations invoices={[early]} onUpdated={vi.fn()} />);
+    expect(screen.queryByTestId("claim-holds-suspension")).not.toBeInTheDocument();
+  });
+
+  it("lists card payments flagged for review and clears one with a reason (SUB-03, SUB-05)", async () => {
+    const user = userEvent.setup();
+    const onUpdated = vi.fn();
+    const flagged: PlatformBillingInvoice = { ...CLAIMED, id: "INV-card", paymentClaim: undefined, cardReview: { orderId: "order-77", amountMinor: 100, currency: "USD", reason: "amount_mismatch", at: new Date().toISOString() } };
+    const { api } = await renderWithApp(<PaymentConfirmations invoices={[flagged]} onUpdated={onUpdated} />);
+    (api as unknown as { platformInvoices: PlatformBillingInvoice[] }).platformInvoices.unshift(structuredClone(flagged));
+    const panel = screen.getByTestId("card-payments-to-check");
+    expect(within(panel).getByText("order-77")).toBeInTheDocument();
+    await user.click(within(panel).getByTestId("clear-card-review"));
+    const dialog = await screen.findByRole("dialog", { name: "Clear the card review for Forge Fitness Club" });
+    const confirm = within(dialog).getByRole("button", { name: "Clear review" });
+    expect(confirm).toBeDisabled();
+    await user.type(within(dialog).getByRole("textbox"), "Refunded in Polar.");
+    await user.click(confirm);
+    await vi.waitFor(() => expect(onUpdated).toHaveBeenCalledWith(expect.objectContaining({ id: "INV-card" })));
+  });
 });

@@ -279,6 +279,8 @@ or indexes are removed.
 
 ### Before flipping `RIVET_EMAIL_MODE` to `live`
 
+> Historical checklist. Use the [launch checklist](12_SYSTEM_MAPS_AND_RELEASE_RUNBOOK.md#launch-checklist) for current release gates. The Resend webhook was configured on 9 November and operational mail went live on 10 November. DMARC advanced to quarantine. See [dated evidence](../CURRENT_STATE.md).
+
 **Switched to `live` by Elias on 10 November 2026**, before the two-week
 pilot, so real gyms' owners, staff and members get operational email. The
 open boxes below were not completed first; treat them as follow-up checks on

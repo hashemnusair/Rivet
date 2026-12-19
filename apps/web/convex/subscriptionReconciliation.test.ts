@@ -306,6 +306,69 @@ describe("subscription reconciliation lifecycle", () => {
     expect(after.audits.map((event) => event.action)).toContain("subscription.payment_review_required");
   });
 
+  it("never goes quiet when an operator voids a renewal: tells the operators each day and counts it in the preview (SUB-01)", async () => {
+    const t = convexTest(schema, modules);
+    const day = 86_400_000;
+    const boundary = Date.parse("2026-08-31T12:00:00.000Z");
+    await seed(t, { interval: "monthly", status: "active", boundary });
+    await t.mutation(internal.subscriptionReconciliation.reconcile, { now: boundary - 24 * day });
+    await t.run(async (ctx) => {
+      const row = (await ctx.db.query("domainRecords").withIndex("by_entity_type", (q) => q.eq("entityType", "platformInvoice")).unique())!;
+      await ctx.db.patch(row._id, { data: { ...(row.data as Record<string, unknown>), status: "void" } });
+    });
+    const notices = async () => (await t.run(async (ctx) => await ctx.db.query("operationalNotifications").collect())).filter((row) => row.kind === "platform_renewal_voided");
+
+    // Before the term begins the void is still a choice: no alert.
+    await t.mutation(internal.subscriptionReconciliation.reconcile, { now: boundary - day });
+    expect(await notices()).toHaveLength(0);
+
+    expect(await t.query(internal.subscriptionReconciliation.preview, { now: boundary + day })).toMatchObject({ voidedRenewalsToResolve: 1 });
+    await t.mutation(internal.subscriptionReconciliation.reconcile, { now: boundary + day });
+    await t.mutation(internal.subscriptionReconciliation.reconcile, { now: boundary + day + 1000 });
+    expect(await notices()).toHaveLength(1);
+    await t.mutation(internal.subscriptionReconciliation.reconcile, { now: boundary + 2 * day });
+    expect(await notices()).toHaveLength(2);
+    const audits = await t.run(async (ctx) => (await ctx.db.query("platformAuditEvents").collect()).filter((event) => event.action === "subscription.renewal_void_unresolved"));
+    // The audit trail records the first day only; the notification repeats daily.
+    expect(audits).toHaveLength(1);
+    // Nothing was billed again and the gym was not suspended on its own account.
+    const invoices = await t.run(async (ctx) => await ctx.db.query("domainRecords").withIndex("by_entity_type", (q) => q.eq("entityType", "platformInvoice")).collect());
+    expect(invoices).toHaveLength(1);
+  });
+
+  it("attaches the invoice PDF to the issued email with the payment details (SUB-10)", async () => {
+    const t = convexTest(schema, modules);
+    const day = 86_400_000;
+    const boundary = Date.parse("2026-08-31T12:00:00.000Z");
+    await seed(t, { interval: "monthly", status: "active", boundary });
+    await t.mutation(internal.subscriptionReconciliation.reconcile, { now: boundary - 24 * day });
+    const emails = await t.run(async (ctx) => await ctx.db.query("operationalEmailDeliveries").collect());
+    const issued = emails.find((row) => row.kind === "platform_invoice_issued");
+    expect(issued?.attachments?.[0]).toMatchObject({ contentType: "application/pdf" });
+    expect(issued?.attachments?.[0]?.filename).toMatch(/\.pdf$/);
+    // A reminder is a nudge, not a second copy of the invoice.
+    await t.mutation(internal.subscriptionReconciliation.reconcile, { now: boundary - 17 * day });
+    const reminder = (await t.run(async (ctx) => await ctx.db.query("operationalEmailDeliveries").collect())).find((row) => row.kind === "platform_invoice_reminder");
+    expect(reminder?.attachments ?? []).toHaveLength(0);
+  });
+
+  it("tells the operators once about a plan-change invoice that stays unpaid (SUB-04)", async () => {
+    const t = convexTest(schema, modules);
+    const day = 86_400_000;
+    const boundary = Date.parse("2026-08-31T12:00:00.000Z");
+    await seed(t, { interval: "monthly", status: "active", boundary });
+    await t.run(async (ctx) => {
+      const organization = (await ctx.db.query("organizations").withIndex("by_public_id", (q) => q.eq("publicId", "org-reconcile")).unique())!;
+      await ctx.db.insert("domainRecords", { organizationId: organization._id, entityType: "platformInvoice", publicId: "INV-CHANGE", createdAt: boundary - 20 * day, updatedAt: boundary - 20 * day, data: { id: "INV-CHANGE", gym: "Reconcile Gym", amountMinor: 100_000, currency: "JOD", status: "open", issuedAt: new Date(boundary - 20 * day).toISOString(), dueAt: new Date(boundary - 6 * day).toISOString(), periodStart: new Date(boundary - 20 * day).toISOString(), periodEnd: new Date(boundary + 10 * day).toISOString(), cycleKey: `change:org-reconcile:${boundary - 20 * day}` } });
+    });
+    const notices = async () => (await t.run(async (ctx) => await ctx.db.query("operationalNotifications").collect())).filter((row) => row.dedupeKey.startsWith("subscription-change-unpaid:"));
+    await t.mutation(internal.subscriptionReconciliation.reconcile, { now: boundary - 7 * day });
+    expect(await notices()).toHaveLength(0);
+    await t.mutation(internal.subscriptionReconciliation.reconcile, { now: boundary - 5 * day });
+    await t.mutation(internal.subscriptionReconciliation.reconcile, { now: boundary - 4 * day });
+    expect(await notices()).toHaveLength(1);
+  });
+
   it("never locks out a card gym that has not agreed to the card terms: the unpaid renewal follows the manual rules", async () => {
     const t = convexTest(schema, modules);
     const day = 86_400_000;

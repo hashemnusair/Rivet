@@ -21,6 +21,15 @@ export function deriveServerMembershipStatus(input: { cancelledAt?: unknown; fre
   return "active";
 }
 
+/**
+ * Whether a term counts as a current subscriber: running, about to end, or
+ * paused by a freeze. One rule for the Plans page and the dashboard's branch
+ * member counts, so the two screens agree.
+ */
+export function countsAsActiveSubscriber(status: string): boolean {
+  return status === "active" || status === "expiring" || status === "frozen";
+}
+
 export function isValidMinorUnit(amount: unknown, allowNegative = false): amount is number {
   return typeof amount === "number" && Number.isSafeInteger(amount) && (allowNegative || amount >= 0);
 }

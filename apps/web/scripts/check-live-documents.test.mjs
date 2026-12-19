@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { documentProblem, LIVE_DOCUMENTS } from "./check-live-documents.mjs";
+import { deployOrderProblem, documentProblem, LIVE_DOCUMENTS } from "./check-live-documents.mjs";
 
 const page = '<!DOCTYPE html><html lang="en" dir="ltr"><head><title>RIVET</title></head><body><main>Gym team</main></body></html>';
 // What Production sent for every page on 25 November 2026.
@@ -30,4 +30,14 @@ test("covers every host people sign in on", () => {
   for (const host of ["www.rivetjo.com", "dashboard.rivetjo.com", "app.rivetjo.com", "platform.rivetjo.com"]) {
     assert.ok(LIVE_DOCUMENTS.some((url) => new URL(url).hostname === host), host);
   }
+});
+
+test("requires health and an explicitly compatible backend version", () => {
+  const report = (extra) => JSON.stringify({ status: "ok", web: "ok", convex: "ok", ...extra });
+  assert.equal(deployOrderProblem({ status: 200, body: report({ deployOrder: "in_step", backendVersion: 1 }) }), null);
+  assert.equal(deployOrderProblem({ status: 200, body: report({ deployOrder: "backend_ahead", backendVersion: 1 }) }), null);
+  assert.match(deployOrderProblem({ status: 200, body: report({ deployOrder: "backend_behind", backendVersion: 2 }) }), /backend is behind/);
+  assert.match(deployOrderProblem({ status: 503, body: report({ status: "degraded" }) }), /healthy backend/);
+  assert.match(deployOrderProblem({ status: 200, body: report({}) }), /deployment order/);
+  assert.match(deployOrderProblem({ status: 503, body: "<html>" }), /without a health report/);
 });

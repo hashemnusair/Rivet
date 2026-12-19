@@ -66,7 +66,6 @@ describe("Convex finance and reconciliation lifecycle", () => {
     expect(approved.varianceApprovalStatus).toBe("approved");
     expect(await manager.query(api.domain.query, operation("audit.list", { approvalStatus: "pending", entityId: shiftOne.id }))).toMatchObject({ totalItems: 0 });
     expect(await manager.query(api.domain.query, operation("approvals.list", {}))).not.toContainEqual(expect.objectContaining({ id: closeId }));
-    expect((await manager.query(api.domain.query, operation("dashboard", {})) as { alerts: unknown[] }).alerts).not.toContainEqual(expect.objectContaining({ id: closeId }));
     await expectCode(manager.mutation(api.domain.mutate, operation("approvals.review", { auditEventId: closeId, decision: "rejected", note: "Late conflicting decision" })), "VALIDATION_ERROR");
     const approvedAudit = await manager.query(api.domain.query, operation("audit.list", { approvalStatus: "approved", pageSize: 1 })) as { items: Array<{ approvalStatus?: string }>; totalItems: number };
     expect(approvedAudit.totalItems).toBeGreaterThan(0);

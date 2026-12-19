@@ -77,6 +77,49 @@ export const purgeExpiredExports = internalMutation({
   },
 });
 
+const MEMBER_COUNT_PAGE_SIZE = 1000;
+/** A fresh total is not rewritten (and its readers not woken) more often than this unless it changed. */
+const MEMBER_COUNT_REWRITE_MS = 6 * 3_600_000;
+
+/**
+ * Hourly: start a recount of active members for every gym. The operator
+ * console and the public gym directory show this total, and reading every
+ * member record of every gym to compute it fails once the platform is large.
+ * One scheduled job per gym keeps each read inside the per-function limits.
+ */
+export const recountMemberCounts = internalMutation({
+  args: {},
+  returns: v.number(),
+  handler: async (ctx) => {
+    const organizations = await ctx.db.query("organizations").collect();
+    await Promise.all(organizations.map((organization) => ctx.scheduler.runAfter(0, internal.qolMaintenance.recountMemberPage, { organizationId: organization._id })));
+    return organizations.length;
+  },
+});
+
+/** Counts one page of a gym's members, then continues with the next page or stores the total. */
+export const recountMemberPage = internalMutation({
+  args: { organizationId: v.id("organizations"), cursor: v.optional(v.union(v.string(), v.null())), counted: v.optional(v.number()), pageSize: v.optional(v.number()) },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const page = await ctx.db.query("domainRecords")
+      .withIndex("by_organization_type", (q) => q.eq("organizationId", args.organizationId).eq("entityType", "member"))
+      .paginate({ numItems: args.pageSize ?? MEMBER_COUNT_PAGE_SIZE, cursor: args.cursor ?? null });
+    const counted = (args.counted ?? 0) + page.page.filter((row) => ((row.data as Record<string, unknown> | null)?.status ?? "active") === "active").length;
+    if (!page.isDone) {
+      await ctx.scheduler.runAfter(0, internal.qolMaintenance.recountMemberPage, { organizationId: args.organizationId, cursor: page.continueCursor, counted, ...(args.pageSize ? { pageSize: args.pageSize } : {}) });
+      return null;
+    }
+    const organization = await ctx.db.get(args.organizationId);
+    if (!organization) return null;
+    const now = Date.now();
+    if (organization.activeMemberCount !== counted || now - (organization.activeMemberCountAt ?? 0) >= MEMBER_COUNT_REWRITE_MS) {
+      await ctx.db.patch(organization._id, { activeMemberCount: counted, activeMemberCountAt: now });
+    }
+    return null;
+  },
+});
+
 /** Backfills identity keys used by authenticated member reads in bounded runs. */
 export const backfillCustomerMembershipIdentity = internalMutation({
   args: {},

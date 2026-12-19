@@ -255,8 +255,6 @@ async function classView(ctx: ReadContext, actor: ActorContext, session: ClassSe
     imageAssetId: session.imageAssetId,
     ...image,
     notes: session.notes,
-    roster: session.roster.map((entry) => ({ memberId: entry.memberId, name: entry.name, bookedAt: new Date(entry.bookedAt).toISOString(), attended: entry.attended })),
-    attendedCount: session.roster.filter((entry) => entry.attended).length,
     createdAt: new Date(session.createdAt).toISOString(),
     updatedAt: new Date(session.updatedAt).toISOString(),
   };
@@ -409,7 +407,6 @@ async function upsertClassSession(ctx: MutationCtx, actor: ActorContext, input: 
       domainError("FORBIDDEN", "Your role cannot manage classes for this branch.", { correlationId: actor.correlationId });
     }
     if (existing.branchId !== branch._id) domainError("VALIDATION_ERROR", "A class cannot move between branches.", { correlationId: actor.correlationId });
-    if (capacity < existing.roster.length) domainError("VALIDATION_ERROR", `Capacity cannot drop below the ${existing.roster.length} people already in the class.`, { message: { key: "apiErrors.classCapacity", params: { count: String(existing.roster.length) } }, correlationId: actor.correlationId });
     // Upcoming dated classes already carry bookings against the old numbers;
     // nobody loses a confirmed place because the timetable shrank.
     const scheduled = await scheduledOccurrencesFor(ctx, actor, existing);
@@ -447,6 +444,8 @@ async function upsertClassSession(ctx: MutationCtx, actor: ActorContext, input: 
     imageAssetId,
     notes,
     status: "scheduled",
+    // Legacy weekly-template roster, kept only because the schema requires it.
+    // People are booked on dated occurrences (classBookings), never here.
     roster: [],
     createdAt: now,
     updatedAt: now,
@@ -464,58 +463,6 @@ async function deleteClassSession(ctx: MutationCtx, actor: ActorContext, input: 
   if (session.imageAssetId) await activateClassImage(ctx, actor, undefined, session.imageAssetId);
   await ctx.db.delete(session._id);
   return { id: session.publicId };
-}
-
-async function rosterMember(ctx: ReadContext, actor: ActorContext, memberId: unknown): Promise<{ id: string; name: string }> {
-  const id = optionalText(memberId);
-  const record = id
-    ? await ctx.db.query("domainRecords").withIndex("by_organization_type_public_id", (q) => q.eq("organizationId", actor.organization._id).eq("entityType", "member").eq("publicId", id)).unique()
-    : null;
-  const value = record?.data && typeof record.data === "object" && !Array.isArray(record.data) ? record.data as Data : undefined;
-  const status = typeof value?.status === "string" ? value.status : undefined;
-  if (!record || !value || status === "archived") domainError("NOT_FOUND", "Member not found.", { correlationId: actor.correlationId });
-  return { id: record.publicId, name: typeof value.fullName === "string" ? value.fullName : record.publicId };
-}
-
-async function addClassAttendee(ctx: MutationCtx, actor: ActorContext, input: Data): Promise<Data> {
-  requireRosterPermission(actor);
-  const session = await sessionByPublicId(ctx, actor, input.sessionId);
-  const member = await rosterMember(ctx, actor, input.memberId);
-  if (session.roster.some((entry) => entry.memberId === member.id)) return await classView(ctx, actor, session);
-  if (session.roster.length >= session.capacity) domainError("VALIDATION_ERROR", "This class is full.", { correlationId: actor.correlationId });
-  const now = Date.now();
-  await ctx.db.patch(session._id, { roster: [...session.roster, { memberId: member.id, name: member.name, bookedAt: now, attended: false }], updatedAt: now });
-  const updated = (await ctx.db.get(session._id))!;
-  await classAudit(ctx, actor, { action: "classes.roster.add", branchId: updated.branchId, entityId: updated.publicId, entityLabel: session.name, summary: `Added ${member.name} to ${session.name}` });
-  return await classView(ctx, actor, updated);
-}
-
-async function removeClassAttendee(ctx: MutationCtx, actor: ActorContext, input: Data): Promise<Data> {
-  requireRosterPermission(actor);
-  const session = await sessionByPublicId(ctx, actor, input.sessionId);
-  const memberId = optionalText(input.memberId);
-  const entry = session.roster.find((candidate) => candidate.memberId === memberId);
-  if (!entry) return await classView(ctx, actor, session);
-  const now = Date.now();
-  await ctx.db.patch(session._id, { roster: session.roster.filter((candidate) => candidate.memberId !== memberId), updatedAt: now });
-  const updated = (await ctx.db.get(session._id))!;
-  await classAudit(ctx, actor, { action: "classes.roster.remove", branchId: updated.branchId, entityId: updated.publicId, entityLabel: session.name, summary: `Removed ${entry.name} from ${session.name}` });
-  return await classView(ctx, actor, updated);
-}
-
-async function setClassAttendance(ctx: MutationCtx, actor: ActorContext, input: Data): Promise<Data> {
-  requireRosterPermission(actor);
-  const session = await sessionByPublicId(ctx, actor, input.sessionId);
-  const memberId = optionalText(input.memberId);
-  const attended = input.attended === true;
-  const entry = session.roster.find((candidate) => candidate.memberId === memberId);
-  if (!entry) domainError("NOT_FOUND", "This member is not in the class.", { correlationId: actor.correlationId });
-  if (entry.attended === attended) return await classView(ctx, actor, session);
-  const now = Date.now();
-  await ctx.db.patch(session._id, { roster: session.roster.map((candidate) => candidate.memberId === memberId ? { ...candidate, attended } : candidate), updatedAt: now });
-  const updated = (await ctx.db.get(session._id))!;
-  await classAudit(ctx, actor, { action: "classes.attendance.set", branchId: updated.branchId, entityId: updated.publicId, entityLabel: session.name, summary: `${attended ? "Marked" : "Unmarked"} ${entry.name} ${attended ? "present in" : "for"} ${session.name}` });
-  return await classView(ctx, actor, updated);
 }
 
 function membershipStatusOn(value: Data, date: string): string {
@@ -850,7 +797,17 @@ async function promoteWaitlist(ctx: MutationCtx, organization: Organization, occ
   const waitlist = (await ctx.db.query("classBookings").withIndex("by_occurrence", (q) => q.eq("organizationId", organization._id).eq("occurrenceId", occurrence._id)).collect())
     .filter((booking) => booking.status === "waitlisted")
     .sort((left, right) => (left.waitlistedAt ?? left.bookedAt) - (right.waitlistedAt ?? right.bookedAt) || left.publicId.localeCompare(right.publicId));
-  const promoted = waitlist[0];
+  // The place goes to the first person who can still use it. A membership that
+  // expired, was cancelled or was frozen after the person joined the waitlist no
+  // longer qualifies for this date; that person keeps their place in line but is skipped.
+  const occurrenceBranch = await ctx.db.get(occurrence.branchId);
+  const policy = await classPolicy(ctx, organization._id);
+  let promoted: ClassBooking | undefined;
+  for (const candidate of waitlist) {
+    if (occurrenceBranch && !(await membershipEligibility(ctx, organization, candidate.memberPublicId, undefined, occurrenceBranch, occurrence.date, policy)).membership) continue;
+    promoted = candidate;
+    break;
+  }
   if (!promoted) return undefined;
   const now = Date.now();
   await ctx.db.patch(promoted._id, { status: "booked", promotedAt: now, fromWaitlist: true, updatedAt: now });
@@ -1159,9 +1116,6 @@ export async function classesMutation(ctx: MutationCtx, actor: ActorContext, ope
   switch (operation) {
     case "classes.session.upsert": return await upsertClassSession(ctx, actor, input);
     case "classes.session.delete": return await deleteClassSession(ctx, actor, input);
-    case "classes.roster.add": return await addClassAttendee(ctx, actor, input);
-    case "classes.roster.remove": return await removeClassAttendee(ctx, actor, input);
-    case "classes.attendance.set": return await setClassAttendance(ctx, actor, input);
     case "classes.occurrence.roster.add": return await addOccurrenceAttendee(ctx, actor, input);
     case "classes.occurrence.roster.remove": return await removeOccurrenceAttendee(ctx, actor, input);
     case "classes.occurrence.attendance.set": return await setOccurrenceAttendance(ctx, actor, input);

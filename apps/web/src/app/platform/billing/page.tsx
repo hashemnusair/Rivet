@@ -275,6 +275,7 @@ function InvoiceActionDialog({ action, onOpenChange, onPayment, onVoid, saving }
           <DialogDescription>{payment ? t("platformFinance.billingPage.markPaidBody") : t("platformFinance.billingPage.voidBody")}</DialogDescription>
         </DialogHeader>
         <DialogBody className="grid gap-4">
+          {!payment && action?.invoice.cycleKey?.startsWith("subscription:") ? <p role="note" className="text-sm text-warning-fg" data-testid="void-renewal-note">{t("platformFinance.billingPage.voidRenewalNote")}</p> : null}
           {payment ? <Field label={t("platformFinance.billingPage.reference")} htmlFor="platform-invoice-reference" required><Input id="platform-invoice-reference" value={reference} onChange={(event) => setReference(event.target.value)} dir="ltr" autoComplete="off" /></Field> : null}
           <Field label={t("platformFinance.billingPage.reason")} htmlFor="platform-invoice-reason" required><Textarea id="platform-invoice-reason" value={reason} onChange={(event) => setReason(event.target.value)} rows={2} dir="auto" /></Field>
         </DialogBody>

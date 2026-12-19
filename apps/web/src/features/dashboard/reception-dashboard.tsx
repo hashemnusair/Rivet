@@ -18,6 +18,7 @@ import { useApp } from "@/lib/providers/app-providers";
 import { todayISODate } from "@/lib/utils/dates";
 import { dashboardInput as dashboardRange } from "@/lib/navigation/route-reads";
 import { money } from "@/lib/utils/money";
+import { expectedCashMinor } from "@/features/finance/expected-cash";
 import { visibleBranchId } from "@/lib/domain/branch-scope";
 
 import { useGreeting } from "./dashboard-scope";
@@ -72,12 +73,7 @@ export function ReceptionDashboard() {
   const branchName = session?.branches.find((branch) => branch.id === branchId)?.name ?? "Your branch";
   const greeting = useGreeting(session?.user.name.split(" ")[0] ?? "", undefined, session?.organization.timezone);
   const expectedCash = shift.data
-    ? money(
-        shift.data.shift.openingFloat.amount +
-          shift.data.totals.cashPayments.amount -
-          shift.data.totals.cashRefunds.amount,
-        shift.data.shift.openingFloat.currency,
-      )
+    ? money(expectedCashMinor(shift.data.shift, shift.data.totals), shift.data.shift.openingFloat.currency)
     : money(0);
 
   const outstandingCount = outstanding.data?.totalItems ?? 0;

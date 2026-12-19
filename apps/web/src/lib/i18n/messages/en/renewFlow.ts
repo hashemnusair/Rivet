@@ -210,7 +210,9 @@ export const renewFlow = {
       descriptionRunning:
         "{name} · frozen since {date}. Unused freeze days are given back. The end date moves earlier by the same number of days.",
       descriptionScheduled:
-        "{name} · this freeze runs from {start} to {end}. You can only end a freeze early after it has started.",
+        "{name} · this freeze is set for {start} to {end} and has not started. Cancelling it gives back all of its days. The end date moves earlier by the same number of days.",
+      titleScheduled: "Cancel scheduled freeze",
+      submitScheduled: "Cancel scheduled freeze",
       reasonPlaceholder: "For example: Member returned early, at the desk now",
       submit: "End freeze today",
       reasonRequired: "Add a reason",

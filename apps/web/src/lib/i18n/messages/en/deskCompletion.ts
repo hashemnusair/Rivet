@@ -51,6 +51,7 @@ export const deskCompletion = {
       }),
       checkSpelling: "Check the spelling, or try the phone number instead.",
       addMember: "Add as a new member",
+      askManagerToAdd: "Ask a manager to add this member.",
       chooseMember: "Choose the member",
       skipCandidates: "Scan their code or enter their member number to skip this list.",
       anotherBranch: "Another branch",
@@ -203,7 +204,6 @@ export const deskCompletion = {
     },
     charts: {
       revenueAria: "Collected amounts for the last 30 days",
-      funnelAria: "Sales pipeline by stage",
     },
   },
 };

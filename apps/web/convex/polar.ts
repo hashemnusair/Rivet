@@ -26,12 +26,13 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { action, internalAction, internalMutation, internalQuery, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { domainError, publicOrganizationId, publicUserId, requireBillingActor } from "./security";
 import { canPayPlatformInvoices, cardPaymentView, checkoutInvoiceRow } from "./platformCommerce";
-import { settlePlatformInvoicePayment } from "./domain";
+import { settlementBlocker, settlePlatformInvoicePayment } from "./domain";
 import { notifyPlatformAdmins } from "./notificationDelivery";
+import { systemMessage } from "../src/lib/i18n/system-messages";
 import { enqueueOperationalEmail } from "./operationalEmail";
 import { intervalOf, invoiceCardCharge, loadPlanPrices, recurringCardCharge, renewalCycleKey, renewalInvoiceData } from "./renewalInvoice";
 import { submittedPayment } from "./subscriptionInvoiceProtection";
-import { cardEndedManualDueAt, cardLockoutAt, cardTermsAgreed } from "./subscriptionTerm";
+import { cardEndedManualDueAt, cardLockoutAt, cardTermsAgreed, renewalBoundaryOf } from "./subscriptionTerm";
 import { CARD_PAYMENT_TERMS_VERSION } from "./legalAgreementText";
 import {
   CARD_CHARGE_CURRENCY_CODE,
@@ -43,6 +44,7 @@ import {
   isLiveCardState,
   cardPaymentsOpenTo,
   orderAmountMatches,
+  parsePolarEvent,
   polarConfig,
   polarProductFor,
   recurringPriceKey,
@@ -97,7 +99,7 @@ class PolarRequestError extends Error {
   }
 }
 
-async function polarRequest(baseUrl: string, accessToken: string, method: "POST" | "PATCH" | "DELETE", path: string, body?: Record<string, unknown>): Promise<Data> {
+async function polarRequest(baseUrl: string, accessToken: string, method: "GET" | "POST" | "PATCH" | "DELETE", path: string, body?: Record<string, unknown>): Promise<Data> {
   let response: Response;
   try {
     response = await fetch(`${baseUrl}${path}`, {
@@ -111,7 +113,7 @@ async function polarRequest(baseUrl: string, accessToken: string, method: "POST"
   }
   if (!response.ok) {
     // The status only: Polar's error body can echo request details.
-    console.error(`[polar] ${method} ${path.replace(/\/[0-9a-f-]{20,}/gi, "/:id")} failed with HTTP ${response.status}.`);
+    console.error(`[polar] ${method} ${path.split("?")[0]!.replace(/\/[0-9a-f-]{20,}/gi, "/:id")} failed with HTTP ${response.status}.`);
     throw new PolarRequestError(response.status, path);
   }
   return record(await response.json().catch(() => ({})));
@@ -129,10 +131,7 @@ async function organizationInvoices(ctx: ReadCtx, organizationId: Id<"organizati
   return await ctx.db.query("domainRecords").withIndex("by_organization_type", (q) => q.eq("organizationId", organizationId).eq("entityType", "platformInvoice")).collect();
 }
 
-function renewalBoundary(organization: Doc<"organizations">): number | undefined {
-  const boundary = organization.status === "trial" ? organization.trialEndsAt : organization.currentPeriodEndsAt ?? organization.trialEndsAt;
-  return boundary !== undefined && Number.isFinite(boundary) ? boundary : undefined;
-}
+const renewalBoundary = renewalBoundaryOf;
 
 // ---------------------------------------------------------------- Starting a card payment
 
@@ -558,13 +557,18 @@ async function applyOrder(ctx: MutationCtx, base: EventBase, order: PolarOrderFa
     const cycleKey = renewalCycleKey(organization, intervalOf(organization.billingInterval), boundary);
     row = (await organizationInvoices(ctx, organizationId)).find((candidate) => record(candidate.data).cycleKey === cycleKey) ?? null;
     if (!row) {
-      // Check before writing: a charge for a price RIVET no longer bills
-      // raises nothing and is left for an operator.
+      // Keep a mismatched payment attached to the invoice for operator review.
       const planPrices = await loadPlanPrices(ctx);
       const expected = recurringCardCharge(organization, planPrices);
-      if (!expected || !orderAmountMatches(order, expected.totalCents)) return await reject("amount_mismatch", { organizationId });
       row = await ensureCardCycleInvoice(ctx, { organization, boundary, dueAt: now, now, issuedBy: "card_auto_pay", reason: `Polar renewal order ${order.id}.`, correlationId: `polar:${base.webhookId}` });
       if (!row) return await reject("invoice_write_failed", { organizationId });
+      if (!expected || !orderAmountMatches(order, expected.totalCents)) {
+        // Money moved for a price RIVET no longer bills. The cycle invoice is
+        // raised and flagged so the gym is not locked out while a person looks
+        // at it (launch review SUB-05); nothing is settled.
+        await ctx.db.patch(row._id, { data: { ...record(row.data), cardReview: { orderId: order.id, amountMinor: order.netAmount, currency: order.currency.toUpperCase(), reason: "amount_mismatch", at: iso(now) } }, updatedAt: now });
+        return await reject("amount_mismatch", { organizationId, invoicePublicId: row.publicId });
+      }
     }
   }
 
@@ -579,6 +583,23 @@ async function applyOrder(ctx: MutationCtx, base: EventBase, order: PolarOrderFa
     // lockout while a person looks at it.
     if (!purchase && !create) await ctx.db.patch(row._id, { data: { ...invoice, cardReview: { orderId: order.id, amountMinor: order.netAmount, currency: order.currency.toUpperCase(), reason: "amount_mismatch", at: iso(now) } }, updatedAt: now });
     return await reject("amount_mismatch", { organizationId, invoicePublicId: row.publicId });
+  }
+
+  // An upgrade that can no longer settle must never throw here: the throw would
+  // roll back the alert and Polar would redeliver the paid order for ever.
+  const blocker = await settlementBlocker(ctx, row);
+  if (blocker) {
+    await ctx.db.patch(row._id, { data: { ...invoice, cardReview: { orderId: order.id, amountMinor: order.netAmount, currency: order.currency.toUpperCase(), reason: "settlement_failed", at: iso(now) } }, updatedAt: now });
+    await notifyPlatformAdmins(ctx, {
+      kind: "platform_card_payment_attention",
+      title: "A card payment could not be applied",
+      titleMessage: systemMessage("communicationCompletion.notifications.cardChargeNotAppliedTitle"),
+      body: `${organization.name} · ${row.publicId}`,
+      bodyMessage: systemMessage("communicationCompletion.notifications.cardChargeNotAppliedBody", { gym: organization.name, invoice: row.publicId }),
+      href: `/platform/billing?invoice=${row.publicId}`,
+      dedupeKey: `polar-charge-not-applied:${order.id}`,
+    });
+    return await reject("settlement_failed", { organizationId, invoicePublicId: row.publicId });
   }
 
   const claimWaiting = submittedPayment(invoice);
@@ -611,7 +632,17 @@ async function applyOrder(ctx: MutationCtx, base: EventBase, order: PolarOrderFa
     });
   }
   if (claimWaiting) {
+    // The gym paid twice, by transfer and by card: one task to give the transfer back.
     await alertOperators(ctx, { webhookId: base.webhookId, detail: "card_paid_with_transfer_claim_waiting", providerObjectId: order.id, organization });
+    await notifyPlatformAdmins(ctx, {
+      kind: "platform_card_payment_attention",
+      title: "Give a transfer back",
+      titleMessage: systemMessage("communicationCompletion.notifications.transferToReturnTitle"),
+      body: `${organization.name} · ${row.publicId}`,
+      bodyMessage: systemMessage("communicationCompletion.notifications.transferToReturnBody", { gym: organization.name, invoice: row.publicId }),
+      href: `/platform/billing?invoice=${row.publicId}`,
+      dedupeKey: `polar-return-transfer:${row.publicId}`,
+    });
   }
   await scheduleCardSync(ctx, organizationId);
   return await recordEvent(ctx, { ...event, outcome: "applied", organizationId, invoicePublicId: row.publicId });
@@ -793,12 +824,33 @@ export const applyWebhookEvent = internalMutation({
     receivedAt: v.number(),
     order: v.optional(orderValidator),
     subscription: v.optional(subscriptionValidator),
+    recoveryOrganizationId: v.optional(v.id("organizations")),
   },
   returns: v.object({ outcome: v.union(v.literal("applied"), v.literal("ignored"), v.literal("rejected"), v.literal("duplicate")), detail: v.optional(v.string()) }),
   handler: async (ctx, args): Promise<Outcome> => {
     const duplicate = await ctx.db.query("paymentProviderEvents").withIndex("by_provider_webhook_id", (q) => q.eq("provider", "polar").eq("webhookId", args.webhookId)).unique();
     if (duplicate) return { outcome: "duplicate" };
     const base = { webhookId: args.webhookId, eventType: args.eventType, receivedAt: args.receivedAt };
+    if (args.recoveryOrganizationId) {
+      // A provider listing is history, not a stream of new payments. In
+      // particular a previously rejected order must stay with its review.
+      const gym = await ctx.db.get(args.recoveryOrganizationId);
+      const order = args.order;
+      if (!gym || gym.archivedAt !== undefined || !isLiveCardState(gym.cardAutoPay) || !order?.subscriptionId ||
+          order.subscriptionId !== gym.polarSubscriptionId ||
+          (order.externalCustomerId ?? order.metadataOrganizationId) !== publicOrganizationId(gym)) {
+        return { outcome: "ignored", detail: "recovery_subscription_changed" };
+      }
+      const seen = await ctx.db.query("paymentProviderEvents").withIndex("by_provider_object", (q) =>
+        q.eq("provider", "polar").eq("providerObjectId", order.id)).first();
+      if (seen) return { outcome: "duplicate" };
+      // A renewal is applied to the next unpaid term. Never assign an old
+      // provider order to a later term, even if its event history is missing.
+      const boundary = renewalBoundary(gym);
+      if (order.billingReason === "subscription_cycle" && (boundary === undefined || order.createdAt < boundary - 86_400_000)) {
+        return { outcome: "ignored", detail: "earlier_billing_period" };
+      }
+    }
     if (args.eventType === "order.paid" && args.order) return await applyOrder(ctx, base, args.order);
     if (args.eventType.startsWith("subscription.") && args.subscription) return await applySubscription(ctx, base, args.subscription);
     return await recordEvent(ctx, { ...base, outcome: "ignored", detail: "unhandled_event" });
@@ -977,5 +1029,65 @@ export const syncCardSubscription = internalAction({
         await fail("date", error);
       }
     }
+  },
+});
+
+// ---------------------------------------------------------------- Healing a missed webhook
+
+/** One page of gyms with a live card subscription. */
+export const cardOrganizationsPage = internalQuery({
+  args: { cursor: v.union(v.string(), v.null()) },
+  returns: v.object({ subscriptions: v.array(v.object({ organizationId: v.id("organizations"), subscriptionId: v.string() })), cursor: v.union(v.string(), v.null()), done: v.boolean() }),
+  handler: async (ctx, args) => {
+    const page = await ctx.db.query("organizations").paginate({ numItems: 20, cursor: args.cursor });
+    const subscriptions = page.page
+      .filter((organization) => organization.polarSubscriptionId && isLiveCardState(organization.cardAutoPay) && organization.archivedAt === undefined)
+      .map((organization) => ({ organizationId: organization._id, subscriptionId: organization.polarSubscriptionId! }));
+    return { subscriptions, cursor: page.continueCursor, done: page.isDone };
+  },
+});
+
+/**
+ * Daily: RIVET learns of a card payment only from the `order.paid` webhook, so
+ * a webhook that never arrives (Polar's endpoint disabled, an outage) would
+ * leave a paid gym unpaid until its lockout. This reads each live card
+ * subscription's recent orders from Polar and replays the paid ones through
+ * the same idempotent `applyWebhookEvent` (a delivery id of its own, and
+ * `orderAlreadyApplied` by order id), so an order already applied changes
+ * nothing. Inert without the Polar token. Launch review SUB-05.
+ */
+export const reconcileCardOrders = internalAction({
+  args: { cursor: v.optional(v.string()) },
+  returns: v.object({ checked: v.number(), replayed: v.number() }),
+  handler: async (ctx, args): Promise<{ checked: number; replayed: number }> => {
+    const config = polarConfig(process.env);
+    if (!config.accessToken) return { checked: 0, replayed: 0 };
+    const page: { subscriptions: { organizationId: Id<"organizations">; subscriptionId: string }[]; cursor: string | null; done: boolean } =
+      await ctx.runQuery(internal.polar.cardOrganizationsPage, { cursor: args.cursor ?? null });
+    if (!page.done && page.cursor) await ctx.scheduler.runAfter(0, internal.polar.reconcileCardOrders, { cursor: page.cursor });
+    let replayed = 0;
+    let failures = 0;
+    for (const { subscriptionId, organizationId } of page.subscriptions) {
+      try {
+        const response = await polarRequest(config.baseUrl, config.accessToken, "GET", `/orders/?subscription_id=${encodeURIComponent(subscriptionId)}&status=paid&sorting=-created_at&limit=5`);
+        if (!Array.isArray(response.items)) { failures += 1; continue; }
+        for (const item of [...response.items].reverse()) {
+          const row = record(item);
+          if (row.subscription_id !== subscriptionId || row.status !== "paid" || row.paid !== true ||
+              !["subscription_create", "subscription_cycle"].includes(text(row.billing_reason)) ||
+              !Number.isFinite(Date.parse(text(row.created_at))) || Number(row.refunded_amount ?? 0) !== 0) continue;
+          const event = parsePolarEvent({ type: "order.paid", data: item });
+          if (!event || event.kind !== "order") { failures += 1; continue; }
+          const result: Outcome = await ctx.runMutation(internal.polar.applyWebhookEvent, { webhookId: `reconcile:${event.order.id}`.slice(0, 200), eventType: "order.paid", receivedAt: Date.now(), order: event.order, recoveryOrganizationId: organizationId });
+          if (result.outcome === "applied") replayed += 1;
+        }
+      } catch {
+        failures += 1;
+      }
+    }
+    // Finish other gyms first. A failed provider call must be visible in the
+    // scheduler, without returning any provider response or customer data.
+    if (failures) throw new Error(`Card order recovery failed for ${failures} checks.`);
+    return { checked: page.subscriptions.length, replayed };
   },
 });

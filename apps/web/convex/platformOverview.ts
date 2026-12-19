@@ -9,6 +9,8 @@ export interface PlatformOverviewInput {
   plans: Array<{ name: string; priceMinor: number }>;
   branches: Array<{ organizationId?: string; active: boolean; status?: string }>;
   members: Array<{ organizationId?: string; status?: string }>;
+  /** Stored active-member totals per gym, used instead of one entry per member. */
+  memberCounts?: Array<{ organizationId?: string; activeMembers: number }>;
   staffMemberships: Array<{ organizationId?: string; active: boolean }>;
   bookings: Array<{ organizationId?: string; gymId?: string; status?: string }>;
   applications: Array<{
@@ -216,7 +218,8 @@ export function buildPlatformOverview(input: PlatformOverviewInput) {
   return {
     gymCounts,
     branchCount: input.branches.filter((branch) => belongsToProvisionedTenant(branch, true) && branch.active && branch.status !== "inactive").length,
-    memberCount: input.members.filter((member) => belongsToProvisionedTenant(member, true) && member.status === "active").length,
+    memberCount: input.members.filter((member) => belongsToProvisionedTenant(member, true) && member.status === "active").length
+      + (input.memberCounts ?? []).filter((entry) => belongsToProvisionedTenant(entry, true)).reduce((total, entry) => total + entry.activeMembers, 0),
     activeStaffCount: input.staffMemberships.filter((membership) => belongsToProvisionedTenant(membership, true) && membership.active).length,
     activeMrr: { amount: activeMrr, currency },
     invoiceTotals: {

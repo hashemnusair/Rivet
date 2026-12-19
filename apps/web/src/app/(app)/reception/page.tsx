@@ -736,7 +736,10 @@ function NoMatchState({ message, query, canCreate }: { message: string; query: s
             <UserPlus /> {t("deskCompletion.reception.lookup.addMember")}
           </Link>
         </Button>
-      ) : null}
+      ) : (
+        // Without permission to register people the desk would show nothing and look broken.
+        <p className="mt-4 text-[12.5px] text-night-ink-2">{t("deskCompletion.reception.lookup.askManagerToAdd")}</p>
+      )}
     </div>
   );
 }

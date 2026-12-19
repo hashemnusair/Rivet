@@ -111,6 +111,13 @@ describe("reception console — idle", () => {
     expect(screen.queryByText(/in the gym now/i)).not.toBeInTheDocument();
   });
 
+  it("tells a receptionist who cannot register people to ask a manager instead of showing nothing", async () => {
+    await renderWithApp(<ReceptionPage />, { role: "receptionist" });
+    await lookup("zzzz-nobody-here");
+    expect(await screen.findByText("Ask a manager to add this member.")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Add as a new member/i })).not.toBeInTheDocument();
+  });
+
   it("waits for enough characters before searching", async () => {
     await renderWithApp(<ReceptionPage />, { role: "receptionist" });
     await lookup("ab");

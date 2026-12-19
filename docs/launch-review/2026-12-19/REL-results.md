@@ -1,0 +1,21 @@
+# Release readiness · remediation
+
+The [launch checklist](../../12_SYSTEM_MAPS_AND_RELEASE_RUNBOOK.md#launch-checklist) owns operational acceptance. Local implementation does not verify provider configuration.
+
+| Finding | Outcome | Change or next evidence |
+|---|---|---|
+| REL-01 | Open blocker | Record backup owner, cadence, retention and a timed restore into a restricted, isolated target. See the [rehearsal](../../12_SYSTEM_MAPS_AND_RELEASE_RUNBOOK.md#restore-rehearsal). |
+| REL-02 | Partial | Added a billing heartbeat, per-gym failures and delayed email checks at `/api/health/jobs`. Choose responders and monitoring, configure the monitor and independently verify callbacks and redacted error alerts. |
+| REL-03 | Implemented, rollout needed | Demo requests queue an acknowledgement and operator copy once per distinct request. Confirm enabled kinds and routing in the dashboard. |
+| REL-04 | Implemented | Hourly reconciliation pages over gyms. Each runs in its own transaction and a failed gym gets an audit record. A pause is checked again before processing scheduled work. |
+| REL-05 | Implemented | Production validation requires the Arabic build switch. |
+| REL-06 | Partial | Web and backend versions are checked through health and the live-document script. Decide whether to require successful CI before Vercel promotes production. |
+| REL-07 | Implemented | One current checklist links dated evidence. Older checkboxes are marked historical. |
+| REL-08 | Open | Finance owner must verify the approved payment details against a signed-in production billing page and invoice PDF. No account data belongs in the report. |
+| REL-09 | Owner decision | Define the website offer, duration and responsibilities, or switch it off pending agreement. |
+| REL-10 | Implemented | Localized error and missing-page states with recovery and support. |
+| REL-11 | Implemented | Simplified staff-facing error and dashboard messages. New Arabic copy still needs the founder read. |
+| REL-12 | Partial | Removed the public implementation prompt and obsolete deployment override. Preserved the repository prompt, review room, votes and exports. Confirm AI and automation scope and pending legacy jobs before removal. |
+| REL-13 | Implemented | Only the explicit email mode enables delivery. Confirm it before release. Clerk email relay stays optional and dormant. |
+| REL-14 | Implemented | Archived five historical plans, fixed the network anchor and added a single launch entry point. Existing handoff history remains in place for references. |
+| REL-15 | Implemented | Missing production backend configuration returns HTTP 503. Local preview behavior is unchanged. |

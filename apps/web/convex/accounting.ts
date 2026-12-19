@@ -1365,15 +1365,55 @@ async function listSourcePostings(ctx: QueryCtx, actor: ActorContext, input: Jso
   await requireFinance(ctx, actor);
   const requestedBranch = optionalText(input.branchId);
   const branch = await branchByPublicId(ctx, actor, requestedBranch);
-  let rows = await ctx.db.query("accountingSourcePostings").withIndex("by_organization", (q) => q.eq("organizationId", actor.organization._id)).order("desc").collect();
+  const status = optionalText(input.status);
+  // Filter by status in the index, so any row of that status can be reached and the others are not read.
+  let rows = status
+    ? await ctx.db.query("accountingSourcePostings").withIndex("by_organization_status", (q) => q.eq("organizationId", actor.organization._id).eq("status", status as SourcePosting["status"])).order("desc").collect()
+    : await ctx.db.query("accountingSourcePostings").withIndex("by_organization", (q) => q.eq("organizationId", actor.organization._id)).order("desc").collect();
   rows = rows.filter((row) => accountingRecordVisible(actor, row.branchId));
   if (branch) rows = rows.filter((row) => row.branchId === branch._id);
-  const status = optionalText(input.status);
-  if (status) rows = rows.filter((row) => row.status === status);
   const sourceType = optionalText(input.sourceType);
   if (sourceType) rows = rows.filter((row) => row.sourceType === sourceType);
-  const values = await Promise.all(rows.map((row) => sourcePostingView(ctx, actor, row)));
-  return page(values, input);
+  // Build the view only for the rows on the requested page.
+  const shown = page(rows, input);
+  return { ...shown, items: await Promise.all((shown.items as SourcePosting[]).map((row) => sourcePostingView(ctx, actor, row))) };
+}
+
+const POST_READY_BATCH = 50;
+
+/**
+ * Post every "ready" (pending) source in small batches, so a gym with
+ * hundreds of payments does not need one click each. Each source posts exactly
+ * as a single post would, with a key made from the source itself, so running
+ * it again never posts anything twice. Sources dated in a closed month are
+ * left for the owner to decide. Returns whether more are still waiting.
+ */
+async function postReadySources(ctx: MutationCtx, actor: ActorContext, input: JsonRecord): Promise<JsonRecord> {
+  await requireFinance(ctx, actor);
+  requirePostingRole(actor);
+  const requestedBranch = await branchByPublicId(ctx, actor, optionalText(input.branchId));
+  const sourceType = optionalText(input.sourceType);
+  const limit = Math.min(POST_READY_BATCH, Math.max(1, integer(input.limit) ?? POST_READY_BATCH));
+  const batch: SourcePosting[] = [];
+  let moreReady = false;
+  let skippedClosedPeriod = 0;
+  const closedMonths = new Map<string, boolean>();
+  for await (const row of ctx.db.query("accountingSourcePostings").withIndex("by_organization_status", (q) => q.eq("organizationId", actor.organization._id).eq("status", "pending")).order("asc")) {
+    if (!accountingRecordVisible(actor, row.branchId) || (requestedBranch && row.branchId !== requestedBranch._id) || (sourceType && row.sourceType !== sourceType)) continue;
+    const month = localDate(row.occurredAt, actor.organization.timezone).slice(0, 7);
+    if (!closedMonths.has(month)) closedMonths.set(month, (await periodForDate(ctx, actor, month))?.status === "closed");
+    if (closedMonths.get(month)) { skippedClosedPeriod += 1; continue; }
+    if (batch.length >= limit) { moreReady = true; break; }
+    batch.push(row);
+  }
+  let posted = 0;
+  let notPosted = 0;
+  for (const row of batch) {
+    const result = await postAccountingSource(ctx, actor, { sourceType: row.sourceType, sourceId: row.sourcePublicId, idempotencyKey: `bulk-${row.sourceType}-${row.sourcePublicId}`, reason: optionalText(input.reason) });
+    if (result.status === "posted") posted += 1; else notPosted += 1;
+  }
+  await insertAudit(ctx, actor, { action: "accounting.source.post_ready", entityType: "accounting_source_queue_run", entityId: requestedBranch?.publicId ?? "organization", summary: `Added ${posted} ready sources to the books (${notPosted} could not be added, ${skippedClosedPeriod} in a closed month)`, branchId: requestedBranch?._id, after: { posted, notPosted, skippedClosedPeriod, moreReady } });
+  return { posted, notPosted, skippedClosedPeriod, moreReady };
 }
 
 type QueueSourceStatus = Extract<PostingStatus, "pending" | "unconfigured" | "excluded">;
@@ -2036,6 +2076,8 @@ export async function accountingMutation(ctx: MutationCtx, actor: ActorContext, 
     case "finance.source.reconsider": return await reconsiderAccountingSource(ctx, actor, input);
     case "accounting.source_postings.refresh":
     case "finance.source_postings.refresh": return await refreshSourceQueue(ctx, actor, input);
+    case "accounting.source.post_ready":
+    case "finance.source.post_ready": return await postReadySources(ctx, actor, input);
     case "accounting.entry.reverse":
     case "finance.entry.reverse": return await reverseEntry(ctx, actor, input);
     case "accounting.period.close":

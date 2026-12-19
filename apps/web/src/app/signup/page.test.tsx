@@ -80,7 +80,7 @@ describe("gym application pricing selection", () => {
 
     await user.type(screen.getByLabelText("Promo code (optional)"), "nope");
     await user.click(screen.getByRole("button", { name: "Apply" }));
-    expect(await screen.findByText("We do not know this code.")).toBeInTheDocument();
+    expect(await screen.findByText("This code cannot be used.")).toBeInTheDocument();
     await user.clear(screen.getByLabelText("Promo code (optional)"));
     await user.type(screen.getByLabelText("Promo code (optional)"), "launch50");
     await user.click(screen.getByRole("button", { name: "Apply" }));

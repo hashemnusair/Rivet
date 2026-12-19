@@ -238,9 +238,10 @@ describe("CRM lead identity and assignment integrity", () => {
     const detail = await owner.query(api.domain.query, operation("leads.get", { leadId: "crm-integrity-lead" })) as { progressFacts: Record<string, boolean> };
     expect(detail.progressFacts).toMatchObject({ hasAttempt: true, hasContact: true, hasTrialBooking: true, hasTrialCompletion: true, hasOfferDelivery: true, hasConversion: false, hasLoss: false });
 
-    const dashboard = await owner.query(api.domain.query, operation("dashboard")) as { kpis: { activeLeads: number }; funnel: Array<{ stage: string; count: number }> };
+    const dashboard = await owner.query(api.domain.query, operation("dashboard")) as { kpis: { activeLeads: number } };
     expect(dashboard.kpis.activeLeads).toBe(1);
-    expect(Object.fromEntries(dashboard.funnel.map((item) => [item.stage, item.count]))).toMatchObject({ new: 1, attempted: 1, contacted: 1, trial_booked: 1, trial_completed: 1, offer_sent: 1, won: 0, lost: 0 });
+    // The funnel, alerts and expired-term count were dropped: no screen showed them.
+    expect(dashboard).not.toHaveProperty("funnel");
   });
 
   it("keeps saved views personal and runs bounded idempotent bulk work with an audit result", async () => {
@@ -327,7 +328,7 @@ describe("CRM lead identity and assignment integrity", () => {
     const sales = t.withIdentity({ subject: "clerk-crm-integrity-sales" });
     const ownerExperience = await owner.query(api.domain.query, operation("onboarding.get", { audience: "owner" })) as { role: string; tasks: Array<{ key: string; category: string; href: string; completionMode: string }> };
     expect(ownerExperience.role).toBe("owner");
-    expect(ownerExperience.tasks).toEqual(expect.arrayContaining([expect.objectContaining({ key: "owner_plan", category: "required" }), expect.objectContaining({ key: "owner_provider", category: "optional" })]));
+    expect(ownerExperience.tasks).toEqual(expect.arrayContaining([expect.objectContaining({ key: "owner_plan", category: "required" }), expect.objectContaining({ key: "owner_provider", category: "recommended" })]));
     expect(ownerExperience.tasks).toEqual(expect.arrayContaining([
       expect.objectContaining({ key: "owner_plan", href: "/plans", completionMode: "state" }),
       expect.objectContaining({ key: "owner_staff", href: "/settings?section=users" }),

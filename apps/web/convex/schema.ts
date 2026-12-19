@@ -194,6 +194,12 @@ export default defineSchema({
     subscriptionStartedAt: v.optional(v.number()),
     trialEndsAt: v.optional(v.number()),
     currentPeriodEndsAt: v.optional(v.number()),
+    // UTC day of the month the current run of paid terms started on (1 to 31).
+    // Each term end keeps this day where the month is long enough, so a term
+    // that began on the 31st does not slide to the 28th for good after
+    // February (`subscriptionTerm.addCalendarMonths`). Unset on gyms from
+    // before it existed: their terms chain from the previous end as before.
+    billingAnchorDay: v.optional(v.number()),
     cancelledAt: v.optional(v.number()),
     subscriptionStatusReason: v.optional(v.string()),
     // Card auto-pay through Polar (convex/polar.ts). Set only from verified
@@ -235,6 +241,13 @@ export default defineSchema({
     archivedAt: v.optional(v.number()),
     archiveReason: v.optional(v.string()),
     archivedByUserId: v.optional(v.id("users")),
+    // The status the gym had when it was archived, so a restore can put it back.
+    statusBeforeArchive: v.optional(organizationStatus),
+    // Active member total, refreshed hourly by `qolMaintenance.recountMemberCounts`
+    // so the operator console and the public gym directory never read every
+    // member record to show a number.
+    activeMemberCount: v.optional(v.number()),
+    activeMemberCountAt: v.optional(v.number()),
     clerkOrganizationId: v.optional(v.string()),
     timezone: v.string(),
     currency: v.string(),
@@ -1321,6 +1334,8 @@ export default defineSchema({
     leaseToken: v.optional(v.string()),
     leaseExpiresAt: v.optional(v.number()),
     lastErrorCode: v.optional(v.string()),
+    /** How many attempts had been made when a platform operator last sent a failed message again; the retry budget counts from there. */
+    attemptsBaseline: v.optional(v.number()),
     createdAt: v.number(),
     updatedAt: v.number(),
   })
@@ -1588,6 +1603,10 @@ export default defineSchema({
   gymApplications: defineTable({
     publicId: v.string(),
     applicationKey: v.string(),
+    // Only the originating browser can amend a pending application.
+    editSessionHash: v.optional(v.string()),
+    lastSetupAlertDay: v.optional(v.number()),
+    ownerInviteLease: v.optional(v.object({ id: v.string(), startedAt: v.number() })),
     gymName: v.string(),
     // The applicant's language for their own copies; absent on older rows (English).
     language: v.optional(v.union(v.literal("en"), v.literal("ar"))),
@@ -1639,6 +1658,8 @@ export default defineSchema({
     clerkInvitationStatus: v.optional(v.union(v.literal("pending"), v.literal("accepted"), v.literal("revoked"), v.literal("expired"), v.literal("failed"))),
   })
     .index("by_application_key", ["applicationKey"])
+    .index("by_provisioned_gym", ["provisionedOrganizationId"])
+    .index("by_setup_alert", ["status", "provisioningStatus", "lastSetupAlertDay", "reviewedAt"])
     .index("by_status", ["status"])
     .index("by_email", ["email"])
     .index("by_public_id", ["publicId"]),
@@ -2025,6 +2046,9 @@ export default defineSchema({
     // timeline read only the slice they show. Records without an ISO
     // `data.occurredAt` index under undefined and sort first.
     .index("by_organization_type_occurred", ["organizationId", "entityType", "data.occurredAt"])
+    // Nested keys also cover older shifts and payments without rewriting them.
+    .index("by_org_type_shift", ["organizationId", "entityType", "data.shiftId"])
+    .index("by_org_type_status_branch", ["organizationId", "entityType", "data.status", "data.branchId"])
     // Older visits can lack memberPublicId. Match backfill attribution and
     // business time when looking up the last admitted visit before it finishes.
     .index("by_org_type_member_occurred", ["organizationId", "entityType", "data.memberId", "data.occurredAt"])
@@ -2058,6 +2082,9 @@ export default defineSchema({
     occurredAt: v.number(),
   })
     .index("by_organization_occurred", ["organizationId", "occurredAt"])
+    // One event by its public id, and the approvals still waiting, without reading the gym's whole history.
+    .index("by_organization_public_id", ["organizationId", "publicId"])
+    .index("by_organization_approval", ["organizationId", "approvalStatus", "occurredAt"])
     .index("by_organization_category", ["organizationId", "category"])
     .index("by_organization_entity", ["organizationId", "entityPublicId"])
     .index("by_organization_branch", ["organizationId", "branchId"]),

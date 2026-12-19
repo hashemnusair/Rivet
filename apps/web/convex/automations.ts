@@ -9,6 +9,16 @@ import { marketingSuppressionReason, normalizeMarketingChannel } from "./marketi
 
 type Data = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
+/**
+ * Automation is paused for every gym unless a deployment sets
+ * RIVET_AUTOMATIONS_LIVE=true. One answer for the screens, the commands a
+ * person can run and the 15-minute scheduler, so a rule created before the
+ * pause cannot keep running on its own.
+ */
+export function automationsGloballyPaused(): boolean {
+  return process.env.RIVET_AUTOMATIONS_LIVE !== "true";
+}
+
 function value(input: unknown): Data {
   return input && typeof input === "object" && !Array.isArray(input) ? (input as Data) : {};
 }
@@ -184,8 +194,11 @@ async function notifyManagers(ctx: MutationCtx, organizationId: Id<"organization
 export const evaluate = internalMutation({
   args: {},
   handler: async (ctx) => {
-    const organizations = await ctx.db.query("organizations").collect();
     const summary = { organizations: 0, rules: 0, executions: 0, skipped: 0 };
+    // Paused: no gym's rules are read or run, and no tasks, messages or
+    // manager notices are created. Nothing is scanned either.
+    if (automationsGloballyPaused()) return summary;
+    const organizations = await ctx.db.query("organizations").collect();
     for (const organization of organizations) {
       if (organization.status === "suspended" || organization.status === "cancelled") continue;
       summary.organizations += 1;

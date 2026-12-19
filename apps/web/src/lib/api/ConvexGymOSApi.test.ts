@@ -130,9 +130,7 @@ describe("ConvexGymOSApi contract boundary", () => {
       kpis: {},
       revenueSeries: [],
       branchRevenue: [],
-      funnel: [],
       leaderboard: [],
-      alerts: [],
       recentActivity: [],
     };
     const api = new ConvexGymOSApi(transportFor({ query: legacyDashboard }));

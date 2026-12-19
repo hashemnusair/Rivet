@@ -55,6 +55,13 @@ type Context = { version: string; text: string; sha256: string; status: string; 
 type Agreement = { id: string; reference: string; status: string; hashMatch: boolean; signatory: { idNumberMasked: string; idNumber?: string; name: string }; signature: { method: string; imageDataUrl?: string }; signedAt: string; countersign?: { byName: string; title: string } };
 
 describe("subscription agreement e-signature", () => {
+  it("refuses a stale plan before creating any signed record", async () => {
+    const { owner } = await seeded();
+    const input = await signingInput({ subscription: { plan: "Pro", startDate: "2026-10-01" } });
+    await expect(owner.mutation(api.domain.mutate, operation("legal.agreement.sign", input))).rejects.toThrow(/Reload the agreement/);
+    expect(await owner.query(api.domain.query, operation("legal.agreement.current"))).toMatchObject({ status: "required", prefill: { plan: "Growth" } });
+  });
+
   it("publishes a versioned, hashable agreement with owner prefill and gates the owner until signed", async () => {
     const { owner, manager } = await seeded();
     const context = await owner.query(api.domain.query, operation("legal.agreement.current")) as Context;

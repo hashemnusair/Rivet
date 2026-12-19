@@ -1,11 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { INVITATION_REDIRECT_PATH, OWNER_INVITATION_REDIRECT_PATH, provisioningIdentifiers } from "./platformProvisioning";
+import { INVITATION_REDIRECT_PATH, provisioningIdentifiers } from "./platformProvisioning";
 import { clerkInvitationMatches, clerkOrganizationMatches, ClerkProviderError, provisioningFaultMessage } from "./platformProvisioningAction";
 
 describe("gym provisioning identifiers", () => {
   it("uses the dedicated branded invitation route", () => {
     expect(INVITATION_REDIRECT_PATH).toBe("/login/accept-invitation");
-    expect(OWNER_INVITATION_REDIRECT_PATH).toBe("/login/accept-invitation");
   });
 
   it("keeps retries tied to the application rather than the gym name", () => {

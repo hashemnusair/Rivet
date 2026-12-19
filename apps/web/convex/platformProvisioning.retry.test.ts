@@ -14,7 +14,7 @@ describe("gym provisioning retry convergence", () => {
     await t.run(async (ctx) => {
       const now = Date.now();
       await ctx.db.insert("users", { publicId: "platform-retry", authSubject: "clerk-platform-retry", email: "platform@retry.example", fullName: "Platform Retry", platformAdmin: true, status: "active", createdAt: now, updatedAt: now });
-      await ctx.db.insert("gymApplications", { publicId: applicationId, applicationKey: "owner@retry.example::retry-gym", gymName: "Retry Gym", ownerName: "Retry Owner", email: "owner@retry.example", contactNumber: "+962790000777", plan: "Enterprise", status: "approved", notificationStatus: "sent", submittedAt: now, updatedAt: now });
+      await ctx.db.insert("gymApplications", { publicId: applicationId, applicationKey: "owner@retry.example::retry-gym", language: "ar", gymName: "Retry Gym", ownerName: "Retry Owner", email: "owner@retry.example", contactNumber: "+962790000777", plan: "Enterprise", status: "approved", notificationStatus: "sent", submittedAt: now, updatedAt: now });
     });
     const platform = t.withIdentity({ subject: "clerk-platform-retry" });
     const correlationId = "cor-provisioning-retry";
@@ -64,7 +64,7 @@ describe("gym provisioning retry convergence", () => {
     expect(state.roles).toHaveLength(5);
     expect(state.ownerMemberships).toHaveLength(1);
     // Pay first: a new gym waits for its first payment, with no trial and no paid term yet.
-    expect(state.organizations[0]).toMatchObject({ subscriptionPlan: "Enterprise", billingInterval: "monthly", status: "pending_payment" });
+    expect(state.organizations[0]).toMatchObject({ subscriptionPlan: "Enterprise", billingInterval: "monthly", status: "pending_payment", defaultLanguage: "ar" });
     expect(state.organizations[0]?.trialEndsAt).toBeUndefined();
     expect(state.organizations[0]?.subscriptionStartedAt).toBeUndefined();
     expect(state.application).toMatchObject({ plan: "Enterprise", provisioningStatus: "completed", clerkOrganizationId: "org_clerk_retry", clerkInvitationId: "orginv_retry", provisionedOrganizationId: ids.organizationPublicId, provisionedBranchId: ids.branchPublicId });

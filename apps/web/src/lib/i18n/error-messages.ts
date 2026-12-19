@@ -1,4 +1,4 @@
-import { apiErrors } from "./messages/en/apiErrors";
+import { apiErrors, legacyApiErrorSources } from "./messages/en/apiErrors";
 import type { MessageVars } from "./dictionary";
 
 export type ErrorMessageKey = `apiErrors.${keyof typeof apiErrors}`;
@@ -8,6 +8,17 @@ export interface ErrorMessageDescriptor { key: ErrorMessageKey; params?: Message
  * New envelopes carry the stable key; English remains for older clients.
  */
 const LEGACY_MESSAGES = new Map<string, ErrorMessageKey>(Object.entries(apiErrors).map(([key, text]) => [text, `apiErrors.${key}` as ErrorMessageKey]));
+const REWORDED_MESSAGES = new Map<string, ErrorMessageKey>();
+for (const [key, text] of Object.entries(legacyApiErrorSources)) {
+  const messageKey = `apiErrors.${key}` as ErrorMessageKey;
+  LEGACY_MESSAGES.set(text, messageKey);
+  REWORDED_MESSAGES.set(text, messageKey);
+}
+
+export function staffErrorText(source: string): string {
+  const key = REWORDED_MESSAGES.get(source);
+  return key ? apiErrors[key.slice(10) as keyof typeof apiErrors] : source;
+}
 export function legacyErrorDescriptor(message: string): ErrorMessageDescriptor | undefined {
   const key = LEGACY_MESSAGES.get(message);
   return key ? { key } : undefined;

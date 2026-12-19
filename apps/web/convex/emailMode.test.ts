@@ -10,8 +10,9 @@ describe("operational email go-live flag", () => {
   });
 
   it("treats the legacy live boolean as live only when the new variable is unset", () => {
-    expect(resolveEmailMode({ RIVET_OPERATIONAL_EMAIL_LIVE: "true" })).toEqual({ mode: "live", source: "legacy_live_flag" });
-    expect(resolveEmailMode({ RIVET_OPERATIONAL_EMAIL_LIVE: "true", RIVET_EMAIL_MODE: "off" })).toEqual({ mode: "off", source: "RIVET_EMAIL_MODE" });
+    // The old flag no longer switches mail on; it stays off and names the variable to set.
+    expect(resolveEmailMode({ RIVET_OPERATIONAL_EMAIL_LIVE: "true" })).toEqual({ mode: "off", source: "default", warning: expect.stringContaining("RIVET_EMAIL_MODE=live") });
+    expect(resolveEmailMode({ RIVET_OPERATIONAL_EMAIL_LIVE: "true", RIVET_EMAIL_MODE: "live" })).toEqual({ mode: "live", source: "RIVET_EMAIL_MODE" });
     expect(resolveEmailMode({ RIVET_OPERATIONAL_EMAIL_LIVE: "false" })).toEqual({ mode: "off", source: "default" });
   });
 

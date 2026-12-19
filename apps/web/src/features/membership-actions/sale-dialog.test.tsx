@@ -154,6 +154,32 @@ describe("MembershipSaleDialog reason gates", () => {
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 
+  it("sends the new day when the dialog is submitted after midnight, not the date it opened with", async () => {
+    const { api } = await renderWithApp(<div />);
+    const expiredMember = (await api.listMembers({ membershipStatus: "expired", pageSize: 100 })).items[0];
+    if (!expiredMember) throw new Error("missing expired seeded member");
+    resetApiForTests();
+
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-10-15T20:58:00.000Z") });
+    try {
+      const user = userEvent.setup();
+      const view = await renderWithApp(<MembershipSaleDialog open onOpenChange={vi.fn()} member={expiredMember} onCompleted={vi.fn()} />);
+      const sale = vi.spyOn(view.api, "createMembershipSale").mockRejectedValue(new Error("stop after the call"));
+      await chooseMonthlyPlan(user);
+      const openedOn = todayISODate();
+      await user.click(screen.getByRole("switch", { name: "Collect payment now" }));
+      // The desk keeps the dialog open past midnight in the gym's day.
+      vi.setSystemTime(new Date(Date.now() + 25 * 60 * 60_000));
+      expect(todayISODate()).not.toBe(openedOn);
+      await user.click(screen.getByTestId("confirm-sale"));
+      await waitFor(() => expect(sale).toHaveBeenCalledTimes(1));
+      expect(sale.mock.calls[0]![0]).toMatchObject({ startDate: todayISODate() });
+      expect(sale.mock.calls[0]![0].startDate).not.toBe(openedOn);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("closes immediately even when broad post-sale invalidation is still pending", async () => {
     const { api } = await renderWithApp(<div />);
     const expiredMember = (await api.listMembers({ membershipStatus: "expired", pageSize: 100 })).items[0];

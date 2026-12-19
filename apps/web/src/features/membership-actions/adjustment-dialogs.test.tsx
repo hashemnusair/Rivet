@@ -5,7 +5,7 @@ import type { MembershipSummary } from "@/lib/domain/types";
 import { addDays, formatDate, todayISODate } from "@/lib/utils/dates";
 import { money } from "@/lib/utils/money";
 import { renderWithApp, resetApiForTests } from "@/test/harness";
-import { CancelMembershipDialog, CollectAfterCancelDialog, ExtendDialog, FreezeDialog } from "./adjustment-dialogs";
+import { CancelMembershipDialog, CollectAfterCancelDialog, ExtendDialog, FreezeDialog, UnfreezeDialog } from "./adjustment-dialogs";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn(), prefetch: vi.fn() }),
@@ -84,6 +84,31 @@ describe("FreezeDialog", () => {
 
     expect(await screen.findByTestId("freeze-problem")).toHaveTextContent(`A freeze must start on or before ${formatDate(addDays(today, 5))}, when the membership ends.`);
     expect(screen.getByTestId("confirm-freeze")).toBeDisabled();
+  });
+});
+
+describe("UnfreezeDialog", () => {
+  const frozenFrom = (startDate: string, endDate: string): MembershipSummary => ({ ...membership, activeFreeze: { id: "freeze-1", membershipId: membership.id, startDate, endDate, status: "active", reason: "Trip", createdById: "user-1", createdAt: "2026-08-11T08:00:00.000Z" } });
+
+  it("offers to cancel a freeze that has not started, and sends the reason", async () => {
+    const today = todayISODate();
+    const user = userEvent.setup();
+    const { api } = await renderWithApp(<UnfreezeDialog open onOpenChange={() => undefined} membership={frozenFrom(addDays(today, 10), addDays(today, 14))} />);
+    const unfreeze = vi.spyOn(api, "unfreezeMembership").mockResolvedValue({} as never);
+    expect(screen.getByRole("heading", { name: "Cancel scheduled freeze" })).toBeInTheDocument();
+    expect(screen.getByText(/has not started/)).toBeInTheDocument();
+    const confirm = screen.getByRole("button", { name: "Cancel scheduled freeze" });
+    expect(confirm).toBeEnabled();
+    await user.type(screen.getByRole("textbox"), "Entered for the wrong month");
+    await user.click(confirm);
+    await waitFor(() => expect(unfreeze).toHaveBeenCalledWith(membership.id, { reason: "Entered for the wrong month" }));
+  });
+
+  it("keeps the end-early wording for a freeze that is running", async () => {
+    const today = todayISODate();
+    await renderWithApp(<UnfreezeDialog open onOpenChange={() => undefined} membership={frozenFrom(addDays(today, -2), addDays(today, 5))} />);
+    expect(screen.getByRole("heading", { name: "End freeze early" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "End freeze today" })).toBeEnabled();
   });
 });
 

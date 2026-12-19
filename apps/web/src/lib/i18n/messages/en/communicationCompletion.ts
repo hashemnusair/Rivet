@@ -45,10 +45,23 @@ export const communicationCompletion = {
       period: "Billing period",
       dueDate: "Due date",
       termEnds: "Current paid term ends",
+      membership: "Membership",
+      endsOn: "Ends on",
+      visitDate: "Visit date",
+      visitTime: "Visit time",
     },
+    /** Member mail: the gym's own phone, so a question goes to the gym and not to RIVET. */
+    gymContact: "Questions about your membership? Contact {gym} on {phone}.",
     period: "{start} – {end}",
     /** RIVET's own words to the gym, as written by a RIVET administrator. */
     rivetMessage: "Our message: {message}",
+    /** The note to someone who asked for a demo on the public site, in the language they asked in. */
+    demo: {
+      receivedSubject: "RIVET demo request received",
+      receivedHeading: "Demo request received",
+      receivedThanks: "Thanks for asking for a RIVET demo for {gym}.",
+      receivedNext: "We will contact you by email to agree on a time. No appointment has been booked yet.",
+    },
     /** Public gym applications: written to the applicant in the language they applied in. */
     application: {
       receivedSubject: "RIVET gym application received",
@@ -58,7 +71,7 @@ export const communicationCompletion = {
       receivedText: "Application received for {gym}. Our team will review it and contact you soon.",
       approvedSubject: "RIVET application approved · {gym}",
       approvedHeading: "Your RIVET application is approved",
-      approvedMessage: "Our team will contact you soon to finish setup and provide your gym access.",
+      approvedMessage: "Your gym is approved. We will email you an invitation, usually within one working day.", approvedSteps: "Sign in from that email and pay your first invoice. It has the onboarding fee and your first plan period. Your workspace opens after we confirm the payment. You sign the agreement the first time you enter.",
       rejectedSubject: "RIVET application update · {gym}",
       rejectedHeading: "An update on your RIVET application",
       rejectedMessage: "We are unable to approve the application at this time. Our team will contact you if more information is needed.",
@@ -103,6 +116,13 @@ export const communicationCompletion = {
       trial_status: {
         subject: "Your RIVET trial request was updated",
         body: "Your gym updated the status of your trial request. Sign in to RIVET to view the current outcome and any follow-up.",
+        /** What the gym recorded, so the message says it instead of sending the member to sign in. */
+        bodyByStatus: {
+          confirmed: "Your trial visit is confirmed.",
+          completed: "Your trial visit is marked as completed. The gym may contact you about joining.",
+          no_show: "The gym recorded that you did not attend your trial visit. Contact the gym to book another.",
+          cancelled: "Your trial visit was cancelled. Contact the gym to book another.",
+        },
         action: "View in RIVET",
       },
       payment_receipt: {
@@ -113,11 +133,13 @@ export const communicationCompletion = {
       renewal_reminder: {
         subject: "Your gym membership is approaching renewal",
         body: "Your current membership term is approaching its renewal date. Sign in to RIVET to review the current term, upcoming invoice, and gym contact details.",
+        bodyDated: "Your membership ends on {date}. Contact the gym to renew.",
         action: "View the membership",
       },
       membership_expiry: {
         subject: "Your gym membership is approaching expiry",
         body: "Your current membership term is approaching expiry. Sign in to RIVET to review the authoritative membership status and contact the gym.",
+        bodyDated: "Your membership ends tomorrow, {date}. Contact the gym to renew.",
         action: "View the membership",
       },
       support_acknowledgement: {
@@ -127,7 +149,7 @@ export const communicationCompletion = {
       },
       support_reply: {
         subject: "RIVET replied to your support case",
-        body: "There is a new reply on your support case. Sign in to RIVET to read the persisted conversation.",
+        body: "There is a new reply on your support case. Sign in to RIVET to read the conversation.",
         action: "Read the reply",
       },
       support_resolved: {
@@ -218,6 +240,19 @@ export const communicationCompletion = {
     "demoAlert": "New demo request",
     applicationAwaitingReview: "Gym application awaiting review",
     paymentToConfirm: "Gym payment to confirm",
+    paymentWaitingBody: "{gym} · {invoice} · days waiting: {days}. Suspension is on hold until you confirm the payment or send it back.",
+    renewalVoidedTitle: "A voided renewal needs a decision",
+    renewalVoidedBody: "{gym} · {invoice}. The renewal was voided and nothing replaces it. The gym keeps access and is not billed. Issue a new invoice or decide what to do with this term.",
+    claimHoldEndedTitle: "Gym suspended with a payment waiting",
+    claimHoldEndedBody: "{gym} · {invoice}. The payment details waited longer than allowed, so access was suspended. Confirm the payment or send it back.",
+    changeInvoiceUnpaidTitle: "A plan change is not paid",
+    changeInvoiceUnpaidBody: "{gym} · {invoice}. The gym is using the new term and has not paid its invoice. Nothing suspends it by itself.",
+    cardRenewalUnpaidTitle: "A card renewal is not paid",
+    cardRenewalUnpaidBody: "{gym}. The renewal date was a day ago and no card payment has arrived. Access stops in two days.",
+    cardChargeNotAppliedTitle: "A card payment could not be applied",
+    cardChargeNotAppliedBody: "{gym} · {invoice}. The card was charged but the invoice could not be settled. Check the invoice, then record the payment or refund the card.",
+    transferToReturnTitle: "Give a transfer back",
+    transferToReturnBody: "{gym} · {invoice}. The gym paid by card after sending transfer details. Return the bank or CliQ transfer to the gym.",
     cancelRequested: "A gym asked to cancel",
     cancelRequestWithdrawn: "A gym withdrew its request to cancel",
     provisioningNeedsCorrection: "Gym provisioning requires manual correction",
@@ -229,6 +264,8 @@ export const communicationCompletion = {
     emailFailed: "A gym email could not be delivered",
     emailFailedAttempts: "An email could not be delivered after {count} attempts. Check email settings.",
     emailFailedProvider: "The email service could not deliver an email. Check email settings.",
+    platformEmailFailed: "A required RIVET email could not be delivered",
+    platformEmailFailedAttempts: "A required email could not be delivered after {count} attempts. Open the email log to send it again.",
     messageFailed: "A member message could not be sent",
     messageFailedBody: "The message could not be sent after {count} attempts. Contact the member another way.",
     renewalMessageFailed: "A renewal reminder could not be sent",
@@ -257,6 +294,8 @@ export const communicationCompletion = {
     trialCancelled: "Trial cancelled",
     checkinOverride: "Check-in override recorded",
     refundRecorded: "Payment refund recorded",
+    freezeRequested: "Freeze request",
+    freezeRequestBody: "{name} · {days} days from {startDate}",
     paymentVoided: "Payment voided",
     cashVariance: "Cash shift variance",
     renewalApproaching: "Membership renewal approaching",
@@ -343,6 +382,9 @@ export const communicationCompletion = {
     membershipTerm: "Term {startDate} → {endDate}.",
     membershipFrozen: "Membership frozen {startDate} → {endDate}",
     freezeEnded: "Freeze ended early",
+    freezeCancelled: "Scheduled freeze cancelled",
+    freezeRequested: "Freeze requested",
+    freezeRequestDenied: "Freeze request denied",
     membershipExtended: plural({ one: "Membership extended by {count} day", other: "Membership extended by {count} days" }),
     membershipCancelled: "Membership cancelled",
     membershipTransferred: "Membership transferred to {branch}",

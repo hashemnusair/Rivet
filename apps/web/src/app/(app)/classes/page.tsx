@@ -9,7 +9,7 @@ import { CancelOccurrenceDialog } from "@/features/classes/cancel-occurrence-dia
 
 import { tabListClassName, tabTriggerClassName } from "@/components/ui/tabs";
 
-import { Check, ImagePlus, Plus, Printer, Trash2, UserPlus, Users, X, Pencil } from "lucide-react";
+import { Check, ImagePlus, Plus, Printer, Trash2, Users, X, Pencil } from "lucide-react";
 import { Suspense, useMemo, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
@@ -122,7 +122,6 @@ function ClassesWorkspace() {
   const calendarBoundsQuery = useApiQuery(qk.classCalendarBounds, (api) => api.getClassCalendarBounds());
 
   const [editor, setEditor] = useState<EditorState>();
-  const [manageId, setManageId] = useState<string>();
   const [manageOccurrenceId, setManageOccurrenceId] = useState<string>();
   const [overrideReason, setOverrideReason] = useState("");
   const [substituteCoachId, setSubstituteCoachId] = useState("");
@@ -140,10 +139,9 @@ function ClassesWorkspace() {
   const memberLookup = useApiQuery(
     qk.members({ search: normalizedMemberSearch, pageSize: 6 }),
     (api) => api.listMembers({ search: normalizedMemberSearch, pageSize: 6 }),
-    { enabled: Boolean((manageId || manageOccurrenceId) && canRoster && normalizedMemberSearch.length >= 2) },
+    { enabled: Boolean(manageOccurrenceId && canRoster && normalizedMemberSearch.length >= 2) },
   );
   const memberResults: MemberSummary[] = memberLookup.data?.items.filter((member) => member.status !== "archived") ?? [];
-  const managed = sessionsQuery.data?.find((item) => item.id === manageId);
   const managedOccurrence = occurrencesQuery.data?.find((item) => item.id === manageOccurrenceId);
   // Booking counts live on dated occurrences, not the weekly template. Each
   // chip and the details popup show the upcoming date's real numbers.
@@ -192,11 +190,6 @@ function ClassesWorkspace() {
     successMessage: t("classWorkspace.removed"),
   });
 
-  const addAttendee = useApiMutation((api, memberId: string) => api.addClassAttendee({ sessionId: manageId!, memberId }), {
-    onSuccess: async () => { setMemberSearch(""); await refresh(); },
-  });
-  const removeAttendee = useApiMutation((api, memberId: string) => api.removeClassAttendee({ sessionId: manageId!, memberId }), { onSuccess: refresh });
-  const setAttendance = useApiMutation((api, input: { memberId: string; attended: boolean }) => api.setClassAttendance({ sessionId: manageId!, ...input }), { onSuccess: refresh });
   const addOccurrenceAttendee = useApiMutation(async (api, memberId: string) => {
     const memberships = await api.listMemberships({ memberId, status: "active", pageSize: 50 });
     const membership = memberships.items.find((item) => item.homeBranchId === managedOccurrence?.branchId) ?? memberships.items[0];
@@ -245,7 +238,6 @@ function ClassesWorkspace() {
   };
 
   const openEdit = (target: ClassSession) => {
-    setManageId(undefined);
     setEditor({ sessionId: target.id, branchId: target.branchId, name: target.name, coachId: target.coachId ?? "", dayOfWeek: target.dayOfWeek, startMinute: target.startMinute, durationMinutes: target.durationMinutes, capacity: String(target.capacity), audience: target.audience, notes: target.notes ?? "", imageAssetId: target.imageAssetId, imageUrl: target.imageUrl, uploading: false, isNew: false });
   };
 
@@ -603,60 +595,6 @@ function ClassesWorkspace() {
                 </>
               );
             })()}
-          </DialogContent>
-        </Dialog>
-
-        <Dialog open={Boolean(managed)} onOpenChange={(open) => { if (!open) setManageId(undefined); }}>
-          <DialogContent className="max-w-xl">
-            {managed ? (
-              <>
-                <DialogHeader>
-                  <DialogTitle>{managed.name}</DialogTitle>
-                  <DialogDescription>
-                    {t("classWorkspace.rosterSummary", { day: DAYS[managed.dayOfWeek]!, time: isolateLtr(rangeLabel(managed)), audience: AUDIENCE_LABEL[managed.audience], bookings: t("classWorkspace.bookedCapacity", { booked: f.number(managed.roster.length), capacity: f.number(managed.capacity) }) })}{managed.coachName ? ` · ${isolate(managed.coachName)}` : ""}
-                  </DialogDescription>
-                </DialogHeader>
-                <DialogBody className="grid gap-4">
-                  {managed.imageUrl ? <div className="h-28 rounded-sm border border-line bg-cover bg-center" role="img" aria-label={classImageAlt(t, managed.name, managed.imageAltText)} style={{ backgroundImage: `url(${managed.imageUrl})` }} /> : null}
-                  <div>
-                    <p className="context-label">{t("classWorkspace.whoIsBooked")}</p>
-                    <div className="mt-2 divide-y divide-line rounded-md border border-line">
-                      {managed.roster.length === 0 ? <p className="px-3 py-4 text-center text-[12px] text-ink-3">{t("classWorkspace.noBookings")}</p> : managed.roster.map((entry) => (
-                        <div key={entry.memberId} className="flex items-center justify-between gap-2 px-3 py-2">
-                          <label className="flex min-w-0 items-center gap-2.5 text-[12.5px]">
-                            <input type="checkbox" checked={entry.attended} disabled={!canRoster} onChange={(event) => setAttendance.mutate({ memberId: entry.memberId, attended: event.target.checked })} aria-label={t("classWorkspace.presentLabel", { name: entry.name })} />
-                            <span className={`truncate ${entry.attended ? "font-semibold" : ""}`}>{entry.name}</span>
-                          </label>
-                          {canRoster ? <Button variant="ghost" size="sm" aria-label={t("classWorkspace.removePerson", { name: entry.name })} onClick={() => removeAttendee.mutate(entry.memberId)}><X /></Button> : null}
-                        </div>
-                      ))}
-                    </div>
-                    {canRoster ? (
-                      <div className="relative mt-2">
-                        <label className="grid gap-1.5 text-[12px] font-medium">{t("palette.actions.newMember.title")}<Input value={memberSearch} onChange={(event) => setMemberSearch(event.target.value)} placeholder={t("classWorkspace.searchByNamePhone")} />
-                        </label>
-                        {memberLookup.isLoading ? <p className="mt-2 text-[12px] text-ink-3" role="status">{t("classWorkspace.searching")}</p> : memberLookup.isError ? (
-                          <div className="mt-2 flex items-center justify-between gap-3 rounded-md border border-danger/30 bg-danger-bg px-3 py-2 text-[12px] text-danger" role="alert"><span>{t("classWorkspace.memberSearchFailed")}</span><Button size="sm" variant="ghost" onClick={() => memberLookup.refetch()}>{t("common.action.retry")}</Button></div>
-                        ) : memberResults.length > 0 ? (
-                          <div className="mt-2 w-full divide-y divide-line rounded-md border border-line bg-surface">
-                            {memberResults.map((member) => (
-                              <button key={member.id} type="button" className="flex w-full items-center justify-between gap-2 px-3 py-2 text-start text-[12px] hover:bg-sunken" onClick={() => addAttendee.mutate(member.id)}>
-                                <span className="truncate">{member.fullName}</span>
-                                <span className="flex items-center gap-1 text-ink-3"><UserPlus className="size-3.5" />{member.memberNumber}</span>
-                              </button>
-                            ))}
-                          </div>
-                        ) : normalizedMemberSearch.length >= 2 ? <p className="mt-2 text-[12px] text-ink-3">{t("classWorkspace.noMembers")}</p> : null}
-                      </div>
-                    ) : null}
-                  </div>
-                </DialogBody>
-                <DialogFooter>
-                  <Button variant="secondary" onClick={() => setManageId(undefined)}>{t("common.action.close")}</Button>
-                  {canManage ? <Button variant="primary" onClick={() => openEdit(managed)}>{t("classWorkspace.editClass")}</Button> : null}
-                </DialogFooter>
-              </>
-            ) : null}
           </DialogContent>
         </Dialog>
     </div>

@@ -54,6 +54,35 @@ export async function checkLiveDocuments(urls, { attempts = 1, waitSeconds = 0, 
   return [...failing].map(([url, problem]) => `${url} ${problem}`);
 }
 
+/** The health address that reports whether the deployed backend is the one this web build expects. */
+export const DEPLOY_ORDER_URL = "https://www.rivetjo.com/api/health";
+
+/** What is wrong with a health response, or null. Only the frontend-before-backend order fails; a backend that is ahead is a normal rollback or hold. */
+export function deployOrderProblem({ status, body }) {
+  let parsed;
+  try { parsed = JSON.parse(body); } catch { return `answered HTTP ${status} without a health report`; }
+  if (status !== 200 || parsed?.status !== "ok" || parsed.convex !== "ok") return `answered HTTP ${status} without a healthy backend`;
+  if (parsed.deployOrder === "backend_behind") return `reports the Convex backend is behind this web build (backendVersion ${parsed.backendVersion}); release the backend with pnpm convex:deploy`;
+  if (!["in_step", "backend_ahead"].includes(parsed.deployOrder)) return "did not report a recognized deployment order";
+  return null;
+}
+
+/** Asks the health address for the deploy order, retrying while a backend release may still be landing. */
+export async function checkDeployOrder(url, { attempts = 1, waitSeconds = 0, log = () => {} } = {}) {
+  let problem = "not checked";
+  for (let attempt = 1; attempt <= attempts && problem !== null; attempt += 1) {
+    if (attempt > 1) await new Promise((done) => setTimeout(done, waitSeconds * 1000));
+    try {
+      const response = await fetch(url, { signal: AbortSignal.timeout(10000), headers: { accept: "application/json", "user-agent": "rivet-live-document-check" } });
+      problem = deployOrderProblem({ status: response.status, body: await response.text() });
+    } catch (error) {
+      problem = `could not be fetched (${error instanceof Error ? error.message : String(error)})`;
+    }
+    log(`Deploy order attempt ${attempt}: ${problem === null ? "in step" : "not yet"}.`);
+  }
+  return problem === null ? [] : [`${url} ${problem}`];
+}
+
 function option(args, name, fallback) {
   const index = args.indexOf(name);
   if (index === -1) return fallback;
@@ -67,6 +96,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const waitSeconds = option(args, "--wait", 20);
   const urls = args.length > 0 ? args : LIVE_DOCUMENTS;
   const problems = await checkLiveDocuments(urls, { attempts, waitSeconds, log: console.log });
+  // Only the default run (no explicit pages) checks the deployed backend.
+  if (args.length === 0) problems.push(...await checkDeployOrder(DEPLOY_ORDER_URL, { attempts, waitSeconds, log: console.log }));
   if (problems.length > 0) {
     console.error("Live document check failed:");
     for (const problem of problems) console.error(`  ${problem}`);

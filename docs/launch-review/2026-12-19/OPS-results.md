@@ -1,0 +1,134 @@
+# OPS results — 2026-12-19
+
+Scope: every actionable item in [OPS.md](./OPS.md), including simplifications and "later" items. Owner decisions are deferred, not guessed. Nothing was committed, deployed, run against Production, or code-generated (`convex codegen` was not run). No shared handoff doc was edited.
+
+Boundaries kept: OPS owns OPS-15 (renewal policy) and desk writes. FIN owns shift reads. SEC owns the approvals history.
+
+## Summary
+
+| ID | Status |
+|----|--------|
+| OPS-01 | Safe part done. Policy decision deferred. |
+| OPS-02 | Done (PT refund key; optional extend key; plan change already guarded). |
+| OPS-03 | Done. |
+| OPS-04 | Done. |
+| OPS-05 | Done. |
+| OPS-06 | Deferred (owner decision). |
+| OPS-07 | Deferred (documented pilot decision). |
+| OPS-08 | Done (roster removed). |
+| OPS-09 | Done. |
+| OPS-10 | Done (narrowed). |
+| OPS-11 | Deferred (owner decision, tied to SEC approvals history). |
+| OPS-12 | Done. |
+| OPS-13 | Partly done. List below. |
+| OPS-14 | Done (shift part was already done by FIN). |
+| OPS-15 | Done. Leftovers listed. |
+
+## Per ID
+
+### OPS-01 — Receptionist cannot register a new member
+- **Changed:** the reception lookup no longer shows nothing when there is no match and the user cannot add members. It now says "Ask a manager to add this member." (AR: "يرجى طلب إضافة هذا العضو من المدير."). Files: `src/app/(app)/reception/page.tsx`, EN/AR `deskCompletion.reception.lookup.askManagerToAdd`.
+- **Tests:** `reception.test.tsx` — a receptionist who cannot register people sees the manager message.
+- **Open decision (owner):** should RECEPTIONIST get `members.write`? Left unchanged. No permission added, no `PERMISSION_CATALOG_VERSION` bump.
+
+### OPS-02 — Repeat-safe money writes
+- **Changed (`convex/domain.ts`):**
+  - `pt.package.refund` requires a trimmed `idempotencyKey`. A missing key gives VALIDATION_ERROR. A replay with the same key and same input returns the order unchanged. The same key with different input is refused.
+  - `memberships.extend` accepts an optional `idempotencyKey`, with the same replay rule.
+  - `plan_change` already refuses a second immediate change (MEMBERSHIP_NOT_ACTIVE). Pinned by a test, no code change.
+- **Client:** `RefundPtPackageInput.idempotencyKey` is required. The refund dialog (`member-tabs.tsx`) keeps one key per order, count, and reason. `ExtendDialog` keeps a key per signature. The mock API (`MockGymOSApi.ts`) mirrors replay for both.
+- **Tests:** `domain.ops-launch-review.test.ts` (refund replay, extend replay, plan change twice). `MockGymOSApi.test.ts` (extend replay, refund replay). Existing refund tests updated to pass a key (`domain.payment-history`, `domain.pt-lifecycle`, `domain.personal-training`, `domain.hot-paths.bench`, `pt-refund.test.tsx`, `MockGymOSApi.system-messages.test.ts`).
+
+### OPS-03 — PT cash refund ignores the drawer
+- **Changed:** a PT refund of a cash-drawer method needs an open shift at the original payment's branch (NO_OPEN_SHIFT otherwise). The refund row carries `shiftId`.
+- **Tests:** `domain.ops-launch-review.test.ts` — cash refund is stamped with the shift, and is refused with no open shift.
+
+### OPS-04 — Freeze requests
+- **Changed:**
+  - A customer freeze request is refused when the membership is not active or expiring, or when the days exceed the plan's remaining allowance.
+  - The request writes a member timeline row ("Freeze requested") and notifies owner and manager (`freeze_request`, href `/memberships`, deduped by request).
+  - A denial writes a timeline row ("freeze_request_denied").
+  - Approval of a request whose start date is already past starts the freeze today (`approvedStartDate`, stored on the decision). The fee is due the same day.
+- **Client:** new timeline types in `types.ts`, icon in `timeline-feed.tsx`, membership timeline filter in `member-tabs.tsx`, mock API parity.
+- **Tests:** `freezeRequests.test.ts` (8/8): notification and timeline on request and denial, approved start moves to today, allowance and status refusal.
+
+### OPS-05 — Scheduled freeze cannot be cancelled
+- **Changed:** `memberships.unfreeze` on a freeze that has not started cancels it. The end date is restored, `frozenDaysUsed` is unchanged, the freeze is marked cancelled, the timeline shows "Scheduled freeze cancelled", and audit action `membership.freeze_cancel` is written. An already ended freeze gives a clear refusal.
+- **Client:** member menu shows "Cancel scheduled freeze…" or "End freeze early…". `UnfreezeDialog` has a scheduled variant. EN/AR strings added, including the activity-log label.
+- **Tests:** `freezeRequests.test.ts` (cancel, end-date restore, new freeze allowed after). `MockGymOSApi.test.ts`. `adjustment-dialogs.test.tsx` (scheduled and running).
+
+### OPS-06 — Trainer sees money
+- **Not changed. Owner decision.** Proposed default: trainers do not see money. A real fix is a server gate across `toMemberDetail`, `memberships.*`, `receipts.get`, and the timeline, which is a wide change that waits for the answer.
+
+### OPS-07 — A 30-day plan gives 31 days
+- **Not changed.** This is the documented pilot decision (CURRENT_STATE.md, 641–646). Needs an owner decision to change.
+
+### OPS-08 — Class roster (simplification)
+- **Changed:** removed the unused manual roster: `addClassAttendee`, `removeClassAttendee`, `setClassAttendance`, the `rosterMember` helper, the roster and attended-count fields in the class view, and the capacity-versus-roster check. Client types, mock API, workspace UI, and unused `classWorkspace` EN/AR keys were removed too.
+- **Also (waitlist, from the unverified leads):** `promoteWaitlist` now skips waitlisted members who are not eligible for the class date. They keep their place in line.
+- **Tests:** `classes.test.ts` updated. `classBookings.test.ts` — an ineligible waitlisted member is skipped.
+- **Left alone:** the `roster` field is still in the schema, and new templates write `roster: []`. Old rows keep their roster data. No migration.
+
+### OPS-09 — Free-text payment method
+- **Changed:** `paymentRecord` now accepts only the built-in methods (`cash`, `card`, `bank_transfer`, `cliq`, `other`) or a method configured for the gym.
+- **Tests:** `domain.ops-launch-review.test.ts` — method "xyz" is refused.
+
+### OPS-10 — Duplicate override check-ins
+- **Changed:** `checkins.override` returns "This override was already recorded moments ago. Duplicate ignored." (`duplicate: true`) when the same member and branch already has an override inside the duplicate window. It writes nothing in that case.
+- **Narrowed on purpose:** only a previous override counts. A plain check-in with a warning followed by an override must still record (`domain.money-staff-matrix.test.ts`).
+- **Tests:** `domain.ops-launch-review.test.ts` — duplicate ignored, notification count unchanged, a later override outside the window records.
+
+### OPS-11 — Approval sign-off versus gate
+- **Not changed. Owner decision.** Whether an approval is a gate or a sign-off is tied to SEC's approvals history (SEC-08). Wording waits for both.
+
+### OPS-12 — Plan edits not audited with before and after
+- **Changed:** `plans.update` audit now records `before` and `after` for price, currency, duration, freeze allowance, and status.
+- **Tests:** `domain.ops-launch-review.test.ts` — plan audit.
+
+### OPS-13 — Whole-gym scans on hot paths
+- **Done:**
+  - `paymentRecord` reads the given charge by id, otherwise the member's records in scope.
+  - New `chargeRecordOfMembership` replaces whole-gym charge scans in `toMembership`, `toMembershipSummary`, `toMembershipDetail`, and the `memberships.cancel` future-charge lookup.
+- **Not done (listed for a later pass):** bulk `toMembershipSummaries`, `members.list`, and the hourly `membershipJobs` scan.
+- **Tests:** payment-history, pt-lifecycle, and membership suites pass. Existing behaviour tests cover the changed reads. No new test for the read paths.
+
+### OPS-14 — Money amount validation
+- **Changed:** `priceOverride` must be a whole non-negative minor unit (VALIDATION_ERROR otherwise).
+- **Already done by FIN:** `openingFloat` and `countedCash` are validated by `shiftCashInput`. Not duplicated.
+- **Tests:** `domain.ops-launch-review.test.ts` — fractional and negative override refused.
+
+### OPS-15 — Renewal policy
+- **Changed (`convex/renewalPolicy.ts`):** removed the unused SMS channel and `RenewalMessageChannel`. `consentForRenewalChannel` is replaced by `memberContactConsent(member)`, which returns `{status, source?, changedAt?, optedOut}`. The legacy stored `whatsapp*` flags are still honoured. The dedupe key channel is only `staff_task`. Callers updated: `followupAssist.ts`, `domain.ts`, `MockGymOSApi.ts`, `renewalPolicy.test.ts`.
+- **Tests:** `renewalPolicy.test.ts` and the follow-up suites pass.
+- **Leftovers:** the `channelOptedOut` field name is still read in `followupAssist.ts`, `follow-up-context.tsx`, `member-brief.ts`, `renewal-batch.ts`, and `types.ts`. `renewalDeliveries` still has the old schema fields. Retired-channel code belongs to MSG-09.
+
+## Unverified leads from OPS.md
+- **Midnight edge in the sale dialog:** fixed. If the dialog was opened before midnight and not changed, the start date is recomputed at submit. Test in `sale-dialog.test.tsx`.
+- **Freeze fee blocks entry:** read-only review, no change. The fee is due on the effective start date. A frozen member is blocked as frozen anyway. An unpaid fee afterwards follows the outstanding-balance policy, which is intended.
+- **Freeze request on a non-active membership:** fixed (OPS-04).
+- **Waitlist promotion eligibility:** fixed (OPS-08).
+- **Marketplace and Discover pages:** not checked.
+
+## Tests run
+All run with `CI=1 --testTimeout=120000` because the machine was heavily loaded.
+- Broad Convex run: `convex/domain*`, `classes`, `classBookings`, `freezeRequests`, `customer*`, `planCapacity`, `ai.chat`, `renewalPolicy`, `followupAssist` — **56 files passed, 2 skipped; 377 tests passed, 2 skipped.**
+- Client: `membership-actions`, `members`, reception, `MockGymOSApi` (+ system-messages), `components/shared`, i18n suites — pass, except the item below.
+- eslint with zero warnings on the changed client files and new test files — clean.
+- `python3 docs/arabic/verify-lock.py` — PASS.
+- Whole-project `tsc --noEmit` finished late with no errors printed. Earlier, the OPS-08 agent had seen 17 errors in other agents' files; those were gone by this run.
+
+## Notes and hazards
+- `src/lib/i18n/activity-log.test.ts` still fails on action codes added by other agents: `gym.owner_email.corrected`, `gym.owner_invitation.failed`, `gym.owner_invitation.resent`, `operational_email.resend`. My `membership.freeze_cancel` label is in and passes.
+- New server error text may need `docs/arabic/server-error-coverage.json` regenerated (`node scripts/inventory-arabic-errors.mjs`). Not done here.
+- `convex/_generated/api.d.ts` was not regenerated by me. I added no new Convex module.
+- Snapshot incident: one run under timeouts wrote a wrongly named snapshot into `convex/__snapshots__/domain.payment-history.test.ts.snap`. I restored that file from git. `domain.dashboard-history.test.ts.snap` is also modified. I did not touch it. It is probably FIN's. Check it before committing.
+- Arabic: all new Arabic strings follow docs/arabic STANDARD (formal MSA, `يرجى` for routine instructions, approved freeze terms).
+
+## Files to read first
+- `apps/web/convex/domain.ts` (search `pt.package.refund`, `memberships.unfreeze`, `checkins.override`, `chargeRecordOfMembership`)
+- `apps/web/convex/domain.ops-launch-review.test.ts`
+- `apps/web/convex/freezeRequests.test.ts`
+- `apps/web/convex/classes.ts`
+- `apps/web/convex/renewalPolicy.ts`
+- `apps/web/src/features/membership-actions/adjustment-dialogs.tsx`
+- `apps/web/src/lib/mock/MockGymOSApi.ts`

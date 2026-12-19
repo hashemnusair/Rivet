@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { CalendarClock, CheckCircle2, Dumbbell } from "lucide-react";
 import { qk } from "@/lib/api/keys";
@@ -97,7 +97,7 @@ function StatCell({ label, value }: { label: string; value: React.ReactNode }) {
 const TIMELINE_FILTERS: Array<{ value: string; labelKey: TKey; types?: TimelineEventType[] }> = [
   { value: "all", labelKey: "memberProfile.timeline.filters.all" },
   { value: "commercial", labelKey: "memberProfile.timeline.filters.commercial", types: ["membership_sold", "membership_renewed", "payment_collected", "payment_refunded", "payment_voided"] },
-  { value: "membership", labelKey: "memberProfile.timeline.filters.membership", types: ["membership_frozen", "membership_unfrozen", "membership_extended", "membership_cancelled"] },
+  { value: "membership", labelKey: "memberProfile.timeline.filters.membership", types: ["membership_frozen", "membership_unfrozen", "freeze_requested", "freeze_request_denied", "membership_extended", "membership_cancelled"] },
   { value: "contact", labelKey: "memberProfile.timeline.filters.contact", types: ["call_attempt", "note", "message", "task_created", "task_completed", "offer_drafted", "offer_sent"] },
   { value: "checkin", labelKey: "memberProfile.timeline.filters.checkin", types: ["check_in"] },
 ];
@@ -657,7 +657,10 @@ function RefundPtPackageDialog({ order, available, onOpenChange }: { order?: PtP
   const amount = valid && total && packageSessions > 0
     ? { amount: Math.floor((total.amount * ((order?.refundedSessions ?? 0) + count)) / packageSessions) - (order?.refundedAmount?.amount ?? 0), currency: total.currency }
     : undefined;
-  const refund = useApiMutation((api) => api.refundPtPackage(order!.id, { sessions: count, reason: reason.trim() }), {
+  // One key per filled-in refund: the same click repeated after a lost answer is
+  // recognised by the server; changing the sessions or the reason is a new refund.
+  const idempotencyKey = useMemo(() => crypto.randomUUID(), [order?.id, count, reason]); // eslint-disable-line react-hooks/exhaustive-deps
+  const refund = useApiMutation((api) => api.refundPtPackage(order!.id, { sessions: count, reason: reason.trim(), idempotencyKey }), {
     onSuccess: async () => { await invalidate([["pt"], ["members"]]); onOpenChange(false); toast.success(t("memberProfile.pt.refundDone")); },
   });
   return <Dialog open={Boolean(order)} onOpenChange={onOpenChange}><DialogContent>

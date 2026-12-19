@@ -3,6 +3,16 @@ import { ApiError, ERR, isApiError, localizeApiError } from "./errors";
 import { parseErrorDescriptor } from "../i18n/error-messages";
 
 describe("localized API error boundary", () => {
+  it("recognizes earlier server text after a plain-language edit and preserves the original across language changes", () => {
+    const original = "Payment cannot exceed the outstanding balance.";
+    const error = ApiError.of(ERR.VALIDATION, original, { fieldErrors: { amount: [original] } });
+    const arabic = localizeApiError(error, "ar");
+    const translated = "لا يمكن أن تتجاوز الدفعة المبلغ المتبقي.";
+    expect(arabic).toMatchObject({ message: translated, fieldErrors: { amount: [translated] }, sourceMessage: original });
+    const english = "Payment cannot be more than the unpaid amount.";
+    expect(localizeApiError(arabic, "en")).toMatchObject({ message: english, fieldErrors: { amount: [english] }, sourceMessage: original });
+  });
+
   it("reads legacy envelopes while preserving code, request ID, details and field association", () => {
     const error = new ApiError({ code: ERR.VALIDATION, message: "Enter a valid phone number.", fieldErrors: { phone: ["Enter a valid phone number."] }, requestId: "request-42", details: { memberId: "MEM-42" } });
     const arabic = localizeApiError(error, "ar") as ApiError;

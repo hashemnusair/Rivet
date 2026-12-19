@@ -10,7 +10,7 @@ import type { PromoDiscount, PromoUnavailableReason } from "@/lib/api/GymOSApi";
 import { useFormat } from "@/lib/i18n/format";
 import { usePromoDescription } from "@/features/billing/promo-description";
 import { useLocale } from "@/lib/i18n/provider";
-import { calculatePlanPrice, isPublicQuotePlan, type BillingInterval, type PublicPricingPlan } from "@/lib/public/pricing";
+import { calculatePlanPrice, type BillingInterval, type PublicPricingPlan } from "@/lib/public/pricing";
 import { cn } from "@/lib/utils/cn";
 import { DEFAULT_WEBSITE_PLACES, DEFAULT_WEBSITE_PRICE_MINOR, firstPaymentQuote, normalizePromoCode } from "../../../convex/firstPayment";
 
@@ -50,7 +50,6 @@ export function FirstPaymentOptions({
   const priceMinor = offer?.priceMinor ?? DEFAULT_WEBSITE_PRICE_MINOR;
   const left = Math.max(0, places - (offer?.claimed ?? 0));
   const freeNow = offer ? offer.enabled !== false && left > 0 : false;
-  const quoteOnly = isPublicQuotePlan(plan);
   const price = calculatePlanPrice(plan, interval);
   const quote = firstPaymentQuote({
     subscriptionMinor: interval === "annual" ? price.annualTotalMinor : price.monthlyMinor,
@@ -149,7 +148,6 @@ export function FirstPaymentOptions({
         ) : null}
       </div>
 
-      {quoteOnly ? null : (
         <section aria-labelledby="first-payment-title" className="border border-line bg-surface p-5">
           <h3 id="first-payment-title" className="text-[15px] font-semibold tracking-[-0.01em]">{t("commerce.offer.summaryTitle")}</h3>
           <dl className="mt-3 divide-y divide-line text-[13.5px]">
@@ -166,7 +164,6 @@ export function FirstPaymentOptions({
           </dl>
           <p className="mt-3 text-[12px] leading-relaxed text-ink-3">{t("commerce.offer.summaryNote")}</p>
         </section>
-      )}
     </div>
   );
 }

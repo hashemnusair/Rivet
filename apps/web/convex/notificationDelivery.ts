@@ -1,6 +1,6 @@
 import type { Id } from "./_generated/dataModel";
-import type { MutationCtx } from "./_generated/server";
-import type { OrganizationRole } from "./security";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
+import { operatorEmailAllowed, type OrganizationRole } from "./security";
 import type { SystemMessage } from "../src/lib/i18n/system-messages";
 
 interface NotificationInput {
@@ -39,8 +39,18 @@ async function insertOnce(ctx: MutationCtx, recipientUserId: Id<"users">, input:
   });
 }
 
+/**
+ * Active platform operators. Reads the `by_platform_admin` index so the cost
+ * follows the number of operators, never the size of the `users` table (every
+ * staff member and member account of every gym).
+ */
+export async function activePlatformAdmins(ctx: QueryCtx | MutationCtx) {
+  const admins = await ctx.db.query("users").withIndex("by_platform_admin", (q) => q.eq("platformAdmin", true)).collect();
+  return admins.filter((user) => user.status !== "deactivated" && user.status !== "invited" && operatorEmailAllowed(user.email));
+}
+
 export async function notifyPlatformAdmins(ctx: MutationCtx, input: NotificationInput) {
-  const users = (await ctx.db.query("users").collect()).filter((user) => user.platformAdmin && user.status !== "deactivated");
+  const users = await activePlatformAdmins(ctx);
   await Promise.all(users.map((user) => insertOnce(ctx, user._id, input)));
 }
 

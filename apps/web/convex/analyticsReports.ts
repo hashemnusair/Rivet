@@ -237,12 +237,12 @@ export async function analyticsQuery(ctx: ReadContext, actor: ActorContext, oper
       const charges = chargeRows
         .map((row) => ({ row, value: data(row.data) }))
         .filter(({ row, value }) => chargeVisible(row, value))
-        .map(({ value }) => ({ createdAt: str(value.createdAt), issueDate: str(value.issueDate) || undefined, totalMinor: amountMinor(value.total), outstandingMinor: amountMinor(value.outstandingAmount) }));
+        .map(({ value }) => ({ createdAt: str(value.createdAt), issueDate: str(value.issueDate) || undefined, dueDate: str(value.dueDate) || undefined, status: str(value.status) || undefined, totalMinor: amountMinor(value.total), outstandingMinor: amountMinor(value.outstandingAmount) }));
       const payments = (await recordsInRange(ctx, actor, "payment", range))
         .map((row) => ({ row, value: data(row.data) }))
         .filter(({ row, value }) => branchVisible(scope, rowBranchPublicId(scope, row) ?? (str(value.branchId) || undefined)))
         .map(({ value }) => ({ occurredAt: str(value.occurredAt), type: str(value.type, "payment"), status: str(value.status, "completed"), amountMinor: amountMinor(value.amount) }));
-      return collectionsReport(charges, payments, range, timezone);
+      return collectionsReport(charges, payments, range, timezone, todayIn(timezone));
     }
 
     case "analytics.crm_funnel": {

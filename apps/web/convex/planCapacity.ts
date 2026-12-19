@@ -61,7 +61,7 @@ function capacityExceeded(
   projected: number,
   correlationId?: string,
 ): never {
-  domainError("VALIDATION_ERROR", `The ${plan.name} plan limit (${limit}) has been reached. Upgrade the plan or free capacity before continuing.`, {
+  domainError("VALIDATION_ERROR", `The ${plan.name} plan limit (${limit}) has been reached. Upgrade the plan, ask RIVET support to add more room, or free capacity before continuing.`, {
     correlationId,
     message: { key: "apiErrors.planCapacity", params: { plan: plan.name, limit } },
     details: { resource, plan: plan.name, limit, current, projected },

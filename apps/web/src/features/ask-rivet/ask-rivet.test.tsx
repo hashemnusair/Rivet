@@ -223,3 +223,12 @@ describe("Wazen's proposed changes", () => {
     expect((await api.listMemberships({ memberId, pageSize: 50 })).items).toHaveLength(before);
   });
 });
+
+describe("MSG-10: the answer window reminds people to check facts", () => {
+  it("says Wazen can make mistakes under the message box", async () => {
+    const user = userEvent.setup();
+    await renderWithApp(<Shell />, { prepare: async (api) => { await makeAvailable(api); } });
+    await user.click(await screen.findByTestId("ask-rivet-launcher"));
+    expect(await screen.findByTestId("ask-check-facts")).toHaveTextContent("Wazen can make mistakes. Check important facts before you act.");
+  });
+});

@@ -25,6 +25,7 @@ import type {
   AccountingSourceStatus,
   AccountingTrialBalance,
   PostManualJournalInput,
+  PostReadyAccountingSourcesResult,
   RefreshAccountingSourceQueueResult,
   UUID,
   WorkspaceAccess,
@@ -453,6 +454,13 @@ function SourceQueue({
   statusFilter,
   onStatusFilter,
   onRefresh,
+  onPostReady,
+  postReadyPending,
+  readyCount,
+  page,
+  totalPages,
+  totalItems,
+  onPage,
   onPost,
   onExclude,
   onReconsider,
@@ -466,18 +474,27 @@ function SourceQueue({
   statusFilter: AccountingSourceStatus | "all";
   onStatusFilter: (value: AccountingSourceStatus | "all") => void;
   onRefresh: () => void;
+  onPostReady: () => void;
+  postReadyPending: boolean;
+  readyCount: number;
+  page: number;
+  totalPages: number;
+  totalItems: number;
+  onPage: (page: number) => void;
   onPost: (source: AccountingSourcePosting) => void;
   onExclude: (source: AccountingSourcePosting) => void;
   onReconsider: (source: AccountingSourcePosting) => void;
 }) {
   const { t, locale } = useLocale();
   const f = useFormat();
-  const rows = statusFilter === "all" ? sources : sources.filter((source) => source.status === statusFilter);
+  // The status filter is applied by the server, so the page already holds the right rows.
+  const rows = sources;
   return (
     <section className="panel overflow-hidden" aria-label={t("ledgerWorkspace.sourceQueue")} data-testid="source-posting-queue">
-      <header className="flex flex-wrap items-end justify-between gap-3 border-b border-line px-4 py-3"><div><p className="context-label">{t("ledgerWorkspace.salesCosts")}</p><h2 className="mt-1 text-[16px] font-semibold">{t("ledgerWorkspace.sourceQueue")}</h2><p className="mt-1 max-w-xl text-[12px] text-ink-3">{t("ledgerWorkspace.queueHint")}</p></div><div className="flex items-center gap-2"><Select value={statusFilter} onValueChange={(value) => onStatusFilter(value as AccountingSourceStatus | "all")}><SelectTrigger className="w-40" sizeVariant="sm" aria-label={t("ledgerWorkspace.statusFilter")}><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">{t("members.list.filters.allStatuses")}</SelectItem>{SOURCE_STATUSES.map((status) => <SelectItem key={status} value={status}>{statusText(status, t)}</SelectItem>)}</SelectContent></Select>{canRefresh ? <Button type="button" size="sm" variant="secondary" loading={refreshPending} onClick={onRefresh}><RefreshCw /> {" "}{t("ledgerWorkspace.refreshList")}</Button> : null}</div></header>
+      <header className="flex flex-wrap items-end justify-between gap-3 border-b border-line px-4 py-3"><div><p className="context-label">{t("ledgerWorkspace.salesCosts")}</p><h2 className="mt-1 text-[16px] font-semibold">{t("ledgerWorkspace.sourceQueue")}</h2><p className="mt-1 max-w-xl text-[12px] text-ink-3">{t("ledgerWorkspace.queueHint")}</p></div><div className="flex items-center gap-2"><Select value={statusFilter} onValueChange={(value) => onStatusFilter(value as AccountingSourceStatus | "all")}><SelectTrigger className="w-40" sizeVariant="sm" aria-label={t("ledgerWorkspace.statusFilter")}><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">{t("members.list.filters.allStatuses")}</SelectItem>{SOURCE_STATUSES.map((status) => <SelectItem key={status} value={status}>{statusText(status, t)}</SelectItem>)}</SelectContent></Select>{canRefresh ? <Button type="button" size="sm" variant="secondary" loading={refreshPending} onClick={onRefresh}><RefreshCw /> {" "}{t("ledgerWorkspace.refreshList")}</Button> : null}{canWrite && readyCount > 0 ? <Button type="button" size="sm" loading={postReadyPending} onClick={onPostReady}><CheckCircle2 /> {" "}{t("ledgerWorkspace.addAllReady", { count: f.number(readyCount) })}</Button> : null}</div></header>
       {!canRefresh ? <div className="border-b border-line bg-sunken/30 px-4 py-2.5 text-[12px] text-ink-2" role="status">{t("ledgerWorkspace.readOnlyQueue")}</div> : !canWrite ? <div className="border-b border-line bg-sunken/30 px-4 py-2.5 text-[12px] text-ink-2" role="status">{t("ledgerWorkspace.allBranchesQueue")}</div> : null}
       {loading ? <Skeleton className="m-4 h-64" /> : rows.length === 0 ? <EmptyState icon={ClipboardList} title={statusFilter === "all" ? t("ledgerWorkspace.noSources") : t("ledgerWorkspace.noSourcesStatus", { status: statusText(statusFilter, t) })} description={canRefresh ? t("ledgerWorkspace.refreshHint") : t("ledgerWorkspace.noStatusMatches")} compact /> : <Table><TableHeader><TableRow><TableHead>{t("common.label.date")}</TableHead><TableHead>{t("ledgerWorkspace.item")}</TableHead><TableHead>{t("common.label.status")}</TableHead><TableHead>{t("ledgerWorkspace.policy")}</TableHead><TableHead className="text-end">{t("common.label.amount")}</TableHead><TableHead><span className="sr-only">{t("palette.kind.action")}</span></TableHead></TableRow></TableHeader><TableBody>{rows.map((source) => <TableRow key={source.id}><TableCell className="whitespace-nowrap"><DateTimeText iso={source.occurredAt} /></TableCell><TableCell><p className="font-medium">{sourceLabel(source.sourceType, t)}</p>{source.details ? <p className="max-w-[260px] truncate text-[12px] text-ink-3">{accountingDetailsLine(source.details, source.currency, locale, t, f)}</p> : null}</TableCell><TableCell><StatusBadge status={source.status} />{source.reviewExcludedAt ? <p className="mt-1 text-[12px] text-ink-3">{t("ledgerWorkspace.excluded")}{" "}<DateText iso={source.reviewExcludedAt} /></p> : null}{source.reason ? <p className="mt-1 max-w-[220px] text-[12px] text-ink-3">{source.reviewExcludedAt ? source.reason : accountingSourceReason(source.reason, t, f, source.reasonMessage)}</p> : null}</TableCell><TableCell className="font-mono text-[11px]">{source.policyCode ? `${source.policyCode}${source.policyVersion ? ` · v${source.policyVersion}` : ""}` : t("ledgerWorkspace.notConfigured")}</TableCell><TableCell className="text-end"><MoneyText money={source.amount} /></TableCell><TableCell className="text-end">{source.status === "posted" ? <span className="text-[12px] text-ink-3">{t("ledgerWorkspace.posted")}</span> : source.status === "reversed" ? <span className="text-[12px] text-ink-3">{t("ledgerWorkspace.reversed")}</span> : source.status === "excluded" ? (source.reviewExcludedAt && canRefresh ? <Button type="button" size="xs" variant="ghost" onClick={() => onReconsider(source)} aria-label={t("ledgerWorkspace.bringBackNamed", { source: sourceLabel(source.sourceType, t) })}>{t("ledgerWorkspace.bringBack")}</Button> : <span className="text-[12px] text-ink-3">{source.reviewExcludedAt ? t("ledgerWorkspace.excludedByTeam") : t("ledgerWorkspace.excludedAutomatically")}</span>) : <span className="inline-flex items-center justify-end gap-1.5">{canWrite && source.status === "pending" ? <Button type="button" size="xs" variant="secondary" loading={postPendingId === source.id} onClick={() => onPost(source)}>{t("ledgerWorkspace.postToBooks")}</Button> : null}{canRefresh ? <Button type="button" size="xs" variant="ghost" onClick={() => onExclude(source)} aria-label={t("ledgerWorkspace.excludeNamed", { source: sourceLabel(source.sourceType, t) })}>{t("ledgerWorkspace.leaveOut")}</Button> : <span className="text-[12px] text-ink-3">{t("dashboard.today.action.review")}</span>}</span>}</TableCell></TableRow>)}</TableBody></Table>}
+      {totalPages > 1 ? <div className="flex items-center justify-between gap-2 border-t border-line px-4 py-2.5 text-[12px] text-ink-3" role="navigation" aria-label={t("ledgerWorkspace.sourceQueue")}><span>{t("ledgerWorkspace.sourcePage", { page: f.number(page), pages: f.number(totalPages), total: f.number(totalItems) })}</span><span className="flex gap-2"><Button type="button" size="sm" variant="ghost" disabled={page <= 1} onClick={() => onPage(page - 1)}>{t("common.pagination.previous")}</Button><Button type="button" size="sm" variant="ghost" disabled={page >= totalPages} onClick={() => onPage(page + 1)}>{t("common.pagination.next")}</Button></span></div> : null}
       <div className="border-t border-line px-4 py-2.5 text-[12px] text-ink-3">{t("ledgerWorkspace.queueStatusHint")}</div>
     </section>
   );
@@ -517,7 +534,9 @@ export function ManagementLedgerWorkspace() {
     replaceQueryInPlace(router, query ? `${pathname}?${query}` : pathname);
   };
   const [periodFilter, setPeriodFilter] = useState<string>("all");
-  const [statusFilter, setStatusFilter] = useState<AccountingSourceStatus | "all">("all");
+  const [statusFilter, setStatusFilterState] = useState<AccountingSourceStatus | "all">("all");
+  const [sourcePage, setSourcePage] = useState(1);
+  const setStatusFilter = (value: AccountingSourceStatus | "all") => { setStatusFilterState(value); setSourcePage(1); };
   const [selectedJournalId, setSelectedJournalId] = useState<string>();
   const [manualOpen, setManualOpen] = useState(false);
   const [reasonAction, setReasonAction] = useState<{ kind: "reverse" | "close" | "reopen" | "exclude" | "reconsider"; id: string; source?: { sourceType: AccountingSourcePosting["sourceType"]; sourceId: string }; title: TKey; description: TKey; confirmLabel: TKey; period?: AccountingPeriod } | null>(null);
@@ -554,11 +573,29 @@ export function ManagementLedgerWorkspace() {
   const periodsQuery = useApiQuery(qk.finance({ kind: "periods" }), (api) => api.listAccountingPeriods(), { enabled: ready });
   const trialBalanceQuery = useApiQuery(qk.finance({ kind: "trial-balance", branchId: scopeBranchId, periodId: periodFilter }), (api) => api.getAccountingTrialBalance({ branchId: scopeBranchId, periodId: periodFilter === "all" ? undefined : periodFilter }), { enabled: ready });
   const journalsQuery = useApiQuery(qk.finance({ kind: "journals", branchId: scopeBranchId, periodId: periodFilter }), (api) => api.listAccountingJournalEntries({ branchId: scopeBranchId, periodId: periodFilter === "all" ? undefined : periodFilter, page: 1, pageSize: 50, sort: "-postingDate" }), { enabled: ready });
-  const sourcesQuery = useApiQuery(qk.finance({ kind: "sources", branchId: scopeBranchId }), (api) => api.listAccountingSourcePostings({ branchId: scopeBranchId, page: 1, pageSize: 100, sort: "-occurredAt" }), { enabled: ready });
+  const sourceStatus = statusFilter === "all" ? undefined : statusFilter;
+  const sourcesQuery = useApiQuery(qk.finance({ kind: "sources", branchId: scopeBranchId, status: statusFilter, page: sourcePage }), (api) => api.listAccountingSourcePostings({ branchId: scopeBranchId, status: sourceStatus, page: sourcePage, pageSize: 100, sort: "-occurredAt" }), { enabled: ready });
+  // Counts come from the server totals, so they stay right when more than one page of items is waiting.
+  const pendingCountQuery = useApiQuery(qk.finance({ kind: "sources-count", branchId: scopeBranchId, status: "pending" }), (api) => api.listAccountingSourcePostings({ branchId: scopeBranchId, status: "pending", page: 1, pageSize: 1 }), { enabled: ready });
+  const unconfiguredCountQuery = useApiQuery(qk.finance({ kind: "sources-count", branchId: scopeBranchId, status: "unconfigured" }), (api) => api.listAccountingSourcePostings({ branchId: scopeBranchId, status: "unconfigured", page: 1, pageSize: 1 }), { enabled: ready });
+  const failedCountQuery = useApiQuery(qk.finance({ kind: "sources-count", branchId: scopeBranchId, status: "failed" }), (api) => api.listAccountingSourcePostings({ branchId: scopeBranchId, status: "failed", page: 1, pageSize: 1 }), { enabled: ready });
   const detailQuery = useApiQuery(qk.finance({ kind: "journal-detail", id: selectedJournalId }), (api) => api.getAccountingJournalEntry(selectedJournalId as UUID), { enabled: ready && Boolean(selectedJournalId) });
 
   const refreshMutation = useApiMutation((api, input: { branchId?: UUID }) => api.refreshAccountingSourceQueue(input), { successMessage: (result: RefreshAccountingSourceQueueResult) => t("ledgerWorkspace.scanned", { count: result.scanned }), onSuccess: async () => { await invalidate(); } });
   const sourceMutation = useApiMutation((api, input: { source: AccountingSourcePosting }) => api.postAccountingSource({ sourceType: input.source.sourceType, sourceId: input.source.sourceId, idempotencyKey: newKey(`source-${input.source.id}`), reason: "Posted from the management-ledger source queue." }), { onSuccess: async () => { setPostingSourceId(undefined); await invalidate(); }, onError: () => setPostingSourceId(undefined), successMessage: t("ledgerWorkspace.postedToast") });
+  const postReadyMutation = useApiMutation(async (api, input: { branchId?: UUID }) => {
+    // Each call takes a bounded batch; keep going until nothing ready is left.
+    const total = { posted: 0, notPosted: 0, skippedClosedPeriod: 0, moreReady: false };
+    for (let round = 0; round < 40; round += 1) {
+      const result = await api.postReadyAccountingSources({ branchId: input.branchId });
+      total.posted += result.posted;
+      total.notPosted += result.notPosted;
+      total.skippedClosedPeriod += result.skippedClosedPeriod;
+      total.moreReady = result.moreReady;
+      if (!result.moreReady || result.posted === 0) break;
+    }
+    return total;
+  }, { successMessage: (result: PostReadyAccountingSourcesResult) => [t("ledgerWorkspace.addedReady", { count: result.posted }), result.notPosted > 0 ? t("ledgerWorkspace.addedReadyNotPosted", { count: result.notPosted }) : "", result.skippedClosedPeriod > 0 ? t("ledgerWorkspace.addedReadyClosed", { count: result.skippedClosedPeriod }) : "", result.moreReady ? t("ledgerWorkspace.addedReadyMore") : ""].filter(Boolean).join(" "), onSuccess: async () => { await invalidate(); } });
   const manualMutation = useApiMutation((api, input: PostManualJournalInput) => api.postManualJournal(input), { onSuccess: async () => { setManualOpen(false); await invalidate(); }, successMessage: t("ledgerWorkspace.manualToast") });
   const reverseMutation = useApiMutation((api, input: { entryId: UUID; reason: string }) => api.reverseAccountingEntry(input.entryId, { reason: input.reason, idempotencyKey: newKey("reverse") }), { onSuccess: async () => { setReasonAction(null); await invalidate(); }, successMessage: t("ledgerWorkspace.reverseToast") });
   const excludeMutation = useApiMutation((api, input: { sourceType: AccountingSourcePosting["sourceType"]; sourceId: string; reason: string }) => api.excludeAccountingSource(input), { onSuccess: async () => { setReasonAction(null); await invalidate(); }, successMessage: t("ledgerWorkspace.excludeToast") });
@@ -579,11 +616,11 @@ export function ManagementLedgerWorkspace() {
     });
   }, [periodFilter, periods, session?.organization.timezone, sourcesQuery.data?.items]);
 
-  const queueCounts = useMemo(() => ({
-    pending: sources.filter((source) => source.status === "pending").length,
-    unconfigured: sources.filter((source) => source.status === "unconfigured").length,
-    failed: sources.filter((source) => source.status === "failed").length,
-  }), [sources]);
+  const queueCounts = {
+    pending: pendingCountQuery.data?.totalItems ?? 0,
+    unconfigured: unconfiguredCountQuery.data?.totalItems ?? 0,
+    failed: failedCountQuery.data?.totalItems ?? 0,
+  };
 
   const dataError = accountsQuery.error ?? periodsQuery.error ?? trialBalanceQuery.error ?? journalsQuery.error ?? sourcesQuery.error;
   const loading = accountsQuery.isLoading || periodsQuery.isLoading || trialBalanceQuery.isLoading || journalsQuery.isLoading || sourcesQuery.isLoading;
@@ -627,7 +664,7 @@ export function ManagementLedgerWorkspace() {
 
       {/* Unfinished work first, control totals after. */}
       <section className="grid gap-3 sm:grid-cols-3" aria-label={t("ledgerWorkspace.booksSummary")}>
-        <div className="panel p-4"><Stat label={t("ledgerWorkspace.itemsFound")} value={f.number(sources.length)} context={t("ledgerWorkspace.queueCounts", { pending: f.number(queueCounts.pending), unconfigured: f.number(queueCounts.unconfigured) }) + (queueCounts.failed > 0 ? t("ledgerWorkspace.failedCount", { failed: f.number(queueCounts.failed) }) : "")} tone={queueCounts.failed > 0 ? "danger" : queueCounts.pending + queueCounts.unconfigured > 0 ? "warning" : "default"} /></div>
+        <div className="panel p-4"><Stat label={t("ledgerWorkspace.itemsFound")} value={f.number(queueCounts.pending + queueCounts.unconfigured + queueCounts.failed)} context={t("ledgerWorkspace.queueCounts", { pending: f.number(queueCounts.pending), unconfigured: f.number(queueCounts.unconfigured) }) + (queueCounts.failed > 0 ? t("ledgerWorkspace.failedCount", { failed: f.number(queueCounts.failed) }) : "")} tone={queueCounts.failed > 0 ? "danger" : queueCounts.pending + queueCounts.unconfigured > 0 ? "warning" : "default"} /></div>
         <div className="panel p-4"><Stat label={t("ledgerWorkspace.trialDebits")} value={<MoneyText money={trialBalanceQuery.data?.totalDebit} compact />} context={trialBalanceQuery.data ? t("ledgerWorkspace.accounts", { count: trialBalanceQuery.data.rows.length }) : t("ledgerWorkspace.nothingAdded")} /></div>
         <div className="panel p-4"><Stat label={t("ledgerWorkspace.trialCredits")} value={<MoneyText money={trialBalanceQuery.data?.totalCredit} compact />} context={trialBalanceQuery.data && trialBalanceQuery.data.totalDebit.amount === trialBalanceQuery.data.totalCredit.amount ? t("ledgerWorkspace.match") : t("ledgerWorkspace.mismatch")} tone={trialBalanceQuery.data && trialBalanceQuery.data.totalDebit.amount === trialBalanceQuery.data.totalCredit.amount ? "success" : "warning"} /></div>
       </section>
@@ -636,7 +673,7 @@ export function ManagementLedgerWorkspace() {
         <TabsList className="max-w-full overflow-x-auto"><TabsTrigger value="overview"><Scale className="size-3.5" /> {" "}{t("ledgerWorkspace.balanceAccounts")}</TabsTrigger><TabsTrigger value="journals"><FileText className="size-3.5" /> {" "}{t("ledgerWorkspace.journals")}</TabsTrigger><TabsTrigger value="sources"><ClipboardList className="size-3.5" /> {" "}{t("ledgerWorkspace.itemsToPost")}</TabsTrigger><TabsTrigger value="periods"><CalendarClock className="size-3.5" /> {" "}{t("ledgerWorkspace.months")}</TabsTrigger></TabsList>
         <TabsContent value="overview"><div className="grid items-start gap-5 xl:grid-cols-[1.35fr_.65fr]"><TrialBalanceCard trialBalance={trialBalanceQuery.data} loading={trialBalanceQuery.isLoading} currency={currency} /><AccountsCard accounts={accounts} loading={accountsQuery.isLoading} /></div></TabsContent>
         <TabsContent value="journals"><div className="space-y-5"><section className="panel overflow-hidden" aria-label={t("ledgerWorkspace.journalEntries")}><header className="flex flex-wrap items-start justify-between gap-3 border-b border-line px-4 py-3"><div><p className="context-label">{t("ledgerWorkspace.everythingPosted")}</p><h2 className="mt-1 text-[16px] font-semibold">{t("ledgerWorkspace.journalEntries")}</h2><p className="mt-1 text-[12px] text-ink-3">{t("ledgerWorkspace.entriesHint")}</p></div><Badge variant="outline">{t("ledgerWorkspace.entries", { count: journalsQuery.data?.totalItems ?? entries.length })}</Badge></header><JournalTable entries={entries} branches={session?.branches ?? []} selectedId={selectedJournalId} onSelect={setSelectedJournalId} loading={journalsQuery.isLoading} onReverse={(entry) => setReasonAction({ kind: "reverse", id: entry.id, title: "ledgerWorkspace.reverseTitle", description: "ledgerWorkspace.reverseHint", confirmLabel: "ledgerWorkspace.reverseEntry" })} canReverse={canOwner} /></section><JournalDetail detail={detailQuery.data} loading={detailQuery.isLoading} error={detailQuery.error} onRetry={() => void detailQuery.refetch()} /></div></TabsContent>
-        <TabsContent value="sources"><SourceQueue sources={sources} loading={sourcesQuery.isLoading} canRefresh={canRefresh} canWrite={canWrite} refreshPending={refreshMutation.isPending} postPendingId={postingSourceId} statusFilter={statusFilter} onStatusFilter={setStatusFilter} onRefresh={() => refreshMutation.mutate({ branchId: scopeBranchId })} onPost={(source) => { setPostingSourceId(source.id); sourceMutation.mutate({ source }); }} onExclude={(source) => setReasonAction({ kind: "exclude", id: source.id, source: { sourceType: source.sourceType, sourceId: source.sourceId }, title: "ledgerWorkspace.excludeTitle", description: "ledgerWorkspace.excludeHint", confirmLabel: "ledgerWorkspace.leaveOut" })} onReconsider={(source) => setReasonAction({ kind: "reconsider", id: source.id, source: { sourceType: source.sourceType, sourceId: source.sourceId }, title: "ledgerWorkspace.reconsiderTitle", description: "ledgerWorkspace.reconsiderHint", confirmLabel: "ledgerWorkspace.bringBack" })} /></TabsContent>
+        <TabsContent value="sources"><SourceQueue sources={sources} loading={sourcesQuery.isLoading} canRefresh={canRefresh} canWrite={canWrite} refreshPending={refreshMutation.isPending} postPendingId={postingSourceId} statusFilter={statusFilter} onStatusFilter={setStatusFilter} onRefresh={() => refreshMutation.mutate({ branchId: scopeBranchId })} onPostReady={() => postReadyMutation.mutate({ branchId: scopeBranchId })} postReadyPending={postReadyMutation.isPending} readyCount={queueCounts.pending} page={sourcePage} totalPages={sourcesQuery.data?.totalPages ?? 1} totalItems={sourcesQuery.data?.totalItems ?? 0} onPage={setSourcePage} onPost={(source) => { setPostingSourceId(source.id); sourceMutation.mutate({ source }); }} onExclude={(source) => setReasonAction({ kind: "exclude", id: source.id, source: { sourceType: source.sourceType, sourceId: source.sourceId }, title: "ledgerWorkspace.excludeTitle", description: "ledgerWorkspace.excludeHint", confirmLabel: "ledgerWorkspace.leaveOut" })} onReconsider={(source) => setReasonAction({ kind: "reconsider", id: source.id, source: { sourceType: source.sourceType, sourceId: source.sourceId }, title: "ledgerWorkspace.reconsiderTitle", description: "ledgerWorkspace.reconsiderHint", confirmLabel: "ledgerWorkspace.bringBack" })} /></TabsContent>
         <TabsContent value="periods"><PeriodsTable periods={periods} loading={periodsQuery.isLoading} canClose={canOwner} onClose={(period) => setReasonAction({ kind: "close", id: period.id, title: "ledgerWorkspace.closePeriod", description: "ledgerWorkspace.closePeriodHint", period, confirmLabel: "ledgerWorkspace.closeMonth" })} onReopen={(period) => setReasonAction({ kind: "reopen", id: period.id, title: "ledgerWorkspace.reopenPeriod", description: "ledgerWorkspace.reopenPeriodHint", period, confirmLabel: "ledgerWorkspace.reopenMonth" })} /></TabsContent>
       </Tabs>
 

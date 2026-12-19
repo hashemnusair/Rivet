@@ -15,7 +15,7 @@ The approved runtime is Next.js + Convex + Clerk + Vercel. `GymOSApi` remains th
 7. `docs/07_SECURITY_AND_TENANCY.md`
 8. `docs/08_ACCEPTANCE_CRITERIA.md`
 9. `docs/09_DECISIONS_AND_OPEN_QUESTIONS.md`
-10. `docs/10_CONVEX_INTEGRATION_COMPLETION_PLAN.md`
+10. [Launch checklist](docs/12_SYSTEM_MAPS_AND_RELEASE_RUNBOOK.md#launch-checklist) · [Archived plans](docs/history/README.md)
 11. `docs/12_SYSTEM_MAPS_AND_RELEASE_RUNBOOK.md`
 12. `docs/13_NEXT_IMPLEMENTATION_ROADMAP.md`
 13. `docs/13_PRODUCT_AND_OPERATIONS_TODO.md`

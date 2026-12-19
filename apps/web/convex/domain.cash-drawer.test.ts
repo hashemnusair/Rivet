@@ -72,6 +72,56 @@ describe("cash drawer integrity for refunds and voids", () => {
     expect(closedTwo.expectedCash?.amount).toBe(1_000);
   });
 
+  it("keeps a backdated payment in the drawer that actually collected it", async () => {
+    const t = convexTest(schema, modules);
+    await seed(t);
+    const manager = t.withIdentity({ subject: "clerk-drawer-manager" });
+    const shift = await manager.mutation(api.domain.mutate, operation("shifts.open", { branchId: "drawer-branch", openingFloat: JOD(0) })) as Shift;
+    const cash = await manager.mutation(api.domain.mutate, operation("payments.create", {
+      memberId: "drawer-member", chargeId: "charge-cash-refund", amount: JOD(3_000), method: "cash", idempotencyKey: "backdated-cash",
+    })) as ReceiptDetail;
+    await t.run(async (ctx) => {
+      const payment = await ctx.db.query("domainRecords").withIndex("by_entity_type_public_id", (q) =>
+        q.eq("entityType", "payment").eq("publicId", cash.payment.id)).unique();
+      if (!payment) throw new Error("Missing fixture payment");
+      await ctx.db.patch(payment._id, { data: { ...payment.data, occurredAt: "2020-01-03T08:00:00Z" } });
+    });
+    expect(await manager.query(api.domain.query, operation("shifts.current", { branchId: "drawer-branch" })))
+      .toMatchObject({ totals: { cashPayments: JOD(3_000) } });
+    expect(await manager.mutation(api.domain.mutate, operation("shifts.close", { shiftId: shift.id, countedCash: JOD(3_000) })))
+      .toMatchObject({ status: "closed", expectedCash: JOD(3_000), variance: JOD(0) });
+  });
+
+  it("closes a shift whose refunds are larger than its cash, with a pending difference", async () => {
+    const t = convexTest(schema, modules);
+    await seed(t);
+    const manager = t.withIdentity({ subject: "clerk-drawer-manager" });
+    const first = await manager.mutation(api.domain.mutate, operation("shifts.open", { branchId: "drawer-branch", openingFloat: JOD(0) })) as Shift;
+    const cash = await manager.mutation(api.domain.mutate, operation("payments.create", { memberId: "drawer-member", chargeId: "charge-cash-refund", amount: JOD(3_000), method: "cash", idempotencyKey: "drawer-negative-cash" })) as ReceiptDetail;
+    await manager.mutation(api.domain.mutate, operation("shifts.close", { shiftId: first.id, countedCash: JOD(3_000) }));
+
+    const second = await manager.mutation(api.domain.mutate, operation("shifts.open", { branchId: "drawer-branch", openingFloat: JOD(1_000) })) as Shift;
+    await manager.mutation(api.domain.mutate, operation("payments.refund", { paymentId: cash.payment.id, amount: JOD(3_000), reason: "Member left the gym", idempotencyKey: "drawer-negative-refund" }));
+    // Starting cash 1,000 minus a 3,000 refund: the drawer should hold -2,000, and the close must still go through.
+    await expectCode(manager.mutation(api.domain.mutate, operation("shifts.close", { shiftId: second.id, countedCash: JOD(0) })), "VALIDATION_ERROR");
+    const closed = await manager.mutation(api.domain.mutate, operation("shifts.close", { shiftId: second.id, countedCash: JOD(0), varianceExplanation: "Refund paid from the first shift's cash" })) as Shift & { variance: { amount: number }; varianceApprovalStatus: string };
+    expect(closed).toMatchObject({ status: "closed", expectedCash: { amount: -2_000 }, variance: { amount: 2_000 }, varianceApprovalStatus: "pending" });
+  });
+
+  it("rejects drawer amounts that are fractions, negative or in another currency", async () => {
+    const t = convexTest(schema, modules);
+    await seed(t);
+    const manager = t.withIdentity({ subject: "clerk-drawer-manager" });
+    for (const openingFloat of [{ amount: 12.5, currency: "JOD" }, { amount: -100, currency: "JOD" }, { amount: 500, currency: "USD" }]) {
+      await expectCode(manager.mutation(api.domain.mutate, operation("shifts.open", { branchId: "drawer-branch", openingFloat })), "VALIDATION_ERROR");
+    }
+    const shift = await manager.mutation(api.domain.mutate, operation("shifts.open", { branchId: "drawer-branch", openingFloat: JOD(0) })) as Shift;
+    for (const countedCash of [{ amount: 0.5, currency: "JOD" }, { amount: -1, currency: "JOD" }, { amount: 0, currency: "USD" }]) {
+      await expectCode(manager.mutation(api.domain.mutate, operation("shifts.close", { shiftId: shift.id, countedCash })), "VALIDATION_ERROR");
+    }
+    expect(await manager.mutation(api.domain.mutate, operation("shifts.close", { shiftId: shift.id, countedCash: JOD(0) }))).toMatchObject({ status: "closed" });
+  });
+
   it("voids a cash payment while its own shift is open", async () => {
     const t = convexTest(schema, modules);
     await seed(t);

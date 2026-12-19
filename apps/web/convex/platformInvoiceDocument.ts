@@ -1,4 +1,5 @@
-import { ADD_ON_CATALOGUE, type SubscriptionInvoiceLine } from "./subscriptionAddOns";
+import { invoiceLineItems } from "./subscriptionAddOns";
+import type { OperationalEmailFacts } from "./operationalEmail";
 import { createTranslator } from "../src/lib/i18n/core";
 import { makeFormatters } from "../src/lib/i18n/formatters";
 import { isolateLtr } from "../src/lib/i18n/bidi";
@@ -130,14 +131,9 @@ export function invoicePdfInput(number: string, invoice: StoredInvoice, customer
   const amountMinor = typeof invoice.amountMinor === "number" ? invoice.amountMinor : 0;
   const creditMinor = typeof invoice.creditMinor === "number" && invoice.creditMinor > 0 ? invoice.creditMinor : 0;
   const discountMinor = typeof invoice.discountMinor === "number" && invoice.discountMinor > 0 ? invoice.discountMinor : 0;
-  const websiteMinor = typeof invoice.websiteMinor === "number" && invoice.websiteMinor > 0 ? invoice.websiteMinor : 0;
-  const websiteRequested = typeof invoice.websiteFree === "boolean";
   const subtotalMinor = typeof invoice.subtotalMinor === "number" && invoice.subtotalMinor > 0 ? invoice.subtotalMinor : amountMinor + creditMinor + discountMinor;
   const interval = intervalOf(invoice.billingInterval);
-  const onboardingFeeMinor = typeof invoice.onboardingFeeMinor === "number" && invoice.onboardingFeeMinor > 0 ? invoice.onboardingFeeMinor : 0;
   const creditDays = typeof invoice.creditDays === "number" ? invoice.creditDays : 0;
-  const storedLines = Array.isArray(invoice.lines) ? invoice.lines.filter((line): line is SubscriptionInvoiceLine => Boolean(line && typeof line === "object" && (line.key === "base" || ADD_ON_CATALOGUE.some(item => item.key === line.key)) && Number.isSafeInteger(line.quantity) && line.quantity > 0 && Number.isSafeInteger(line.amountMinor) && line.amountMinor >= 0)) : [];
-  const itemized = storedLines.length > 0 && storedLines.reduce((sum, line) => sum + line.amountMinor, 0) === subtotalMinor - onboardingFeeMinor - (typeof invoice.websiteMinor === "number" ? invoice.websiteMinor : 0);
   const amount = amountText(amountMinor, currency);
   const card = cardCharge(invoice);
   const periodStart = dateText(invoice.periodStart);
@@ -162,12 +158,13 @@ export function invoicePdfInput(number: string, invoice: StoredInvoice, customer
     ...(activationNote ? { activationNote } : {}),
     ...(paymentTermDays === undefined ? {} : { paymentTermDays }),
     customer: { name: customer.name, address: customer.address, contactName: customer.contactName, contactEmail: customer.contactEmail },
-    lines: [...(itemized ? storedLines.map(line => ({ description: t("platformFinance.addOns.line", { name: t(`platformFinance.addOns.${line.key}`), quantity: line.quantity }), period: `${periodStart} – ${periodEnd}`, amount: amountText(line.amountMinor, currency) })) : [{
-      description: t("documents.subscriptionLine", { plan, interval: t(interval === "annual" ? "documents.annualAdjective" : "documents.monthlyAdjective") }),
-      period: `${periodStart} – ${periodEnd}`,
-      amount: amountText(subtotalMinor - onboardingFeeMinor - websiteMinor, currency),
-    }]), ...(onboardingFeeMinor > 0 ? [{ description: t("documents.onboardingFee"), period: "—", amount: amountText(onboardingFeeMinor, currency) }] : []),
-    ...(websiteRequested ? [{ description: invoice.websiteFree === true ? t("documents.websiteFreeLine") : t("documents.websiteLine"), period: "—", amount: amountText(websiteMinor, currency) }] : [])],
+    // The same rows the screen shows (`invoiceLineItems`); the credit and promo rows print under the subtotal instead.
+    lines: invoiceLineItems(invoice).flatMap(item => item.key === "credit" || item.key === "promo" ? [] : [{ ...item, key: item.key }]).map(item => {
+      if (item.key === "subscription") return { description: t("documents.subscriptionLine", { plan, interval: t(interval === "annual" ? "documents.annualAdjective" : "documents.monthlyAdjective") }), period: `${periodStart} – ${periodEnd}`, amount: amountText(item.amountMinor, currency) };
+      if (item.key === "onboarding") return { description: t("documents.onboardingFee"), period: "—", amount: amountText(item.amountMinor, currency) };
+      if (item.key === "website") return { description: item.free ? t("documents.websiteFreeLine") : t("documents.websiteLine"), period: "—", amount: amountText(item.amountMinor, currency) };
+      return { description: t("platformFinance.addOns.line", { name: t(`platformFinance.addOns.${item.key}`), quantity: item.quantity ?? 1 }), period: `${periodStart} – ${periodEnd}`, amount: amountText(item.amountMinor, currency) };
+    }),
     subtotal: amountText(subtotalMinor, currency),
     // A first invoice has no earlier term to credit, so a promo discount uses the same row.
     ...(creditMinor > 0 || discountMinor > 0
@@ -197,6 +194,31 @@ export function invoicePdfInput(number: string, invoice: StoredInvoice, customer
         }
       : undefined,
     ...(context.paymentDetails ? { paymentDetails: context.paymentDetails } : {}),
+  };
+}
+
+/**
+ * The figures an invoice email repeats, taken from the stored invoice as
+ * written: one function for the renewal job and for the operator's own
+ * notices (launch review SUB-16). Dates stay instants; the email shows them
+ * on the gym's calendar day. An unpaid renewal also carries the day its new
+ * term starts, so the gym sees its pay-by date and that day side by side.
+ */
+export function platformInvoiceEmailFacts(invoiceId: string, invoice: { amountMinor?: unknown; currency?: unknown; periodStart?: unknown; periodEnd?: unknown; dueAt?: unknown; cycleKey?: unknown; status?: unknown; paymentMethod?: unknown }): OperationalEmailFacts | undefined {
+  const amountMinor = invoice.amountMinor;
+  if (typeof amountMinor !== "number" || !Number.isSafeInteger(amountMinor)) return undefined;
+  const when = (value: unknown) => typeof value === "string" && Number.isFinite(Date.parse(value)) ? value : undefined;
+  const renewalTermStart = invoice.status !== "paid" && typeof invoice.cycleKey === "string" && invoice.cycleKey.startsWith("subscription:") ? when(invoice.periodStart) : undefined;
+  return {
+    type: "invoice",
+    invoiceNumber: invoiceId,
+    amountMinor,
+    currency: typeof invoice.currency === "string" && invoice.currency ? invoice.currency : "JOD",
+    periodStart: when(invoice.periodStart),
+    periodEnd: when(invoice.periodEnd),
+    dueAt: when(invoice.dueAt),
+    ...(renewalTermStart ? { termEndsAt: renewalTermStart } : {}),
+    ...(invoice.paymentMethod === "card" ? { paidBy: "card" as const } : {}),
   };
 }
 

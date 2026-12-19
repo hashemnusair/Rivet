@@ -49,7 +49,7 @@ function signedResendRequest(payload: unknown, webhookId: string, secret = resen
 }
 
 const previousEnvironment = {
-  live: process.env.RIVET_OPERATIONAL_EMAIL_LIVE,
+  live: process.env.RIVET_EMAIL_MODE,
   apiKey: process.env.RESEND_API_KEY,
   from: process.env.RESEND_FROM_EMAIL,
   globalTypes: process.env.RIVET_OPERATIONAL_EMAIL_GLOBAL_TYPES,
@@ -57,14 +57,14 @@ const previousEnvironment = {
 };
 afterEach(() => {
   for (const key of ["RIVET_EMAIL_MODE", "RIVET_EMAIL_SANDBOX_TO", "RIVET_EMAIL_ALLOWLIST"]) delete process.env[key];
-  for (const [key, value] of Object.entries({ RIVET_OPERATIONAL_EMAIL_LIVE: previousEnvironment.live, RESEND_API_KEY: previousEnvironment.apiKey, RESEND_FROM_EMAIL: previousEnvironment.from, RIVET_OPERATIONAL_EMAIL_GLOBAL_TYPES: previousEnvironment.globalTypes, RESEND_WEBHOOK_SECRET: previousEnvironment.webhookSecret })) {
+  for (const [key, value] of Object.entries({ RIVET_EMAIL_MODE: previousEnvironment.live, RESEND_API_KEY: previousEnvironment.apiKey, RESEND_FROM_EMAIL: previousEnvironment.from, RIVET_OPERATIONAL_EMAIL_GLOBAL_TYPES: previousEnvironment.globalTypes, RESEND_WEBHOOK_SECRET: previousEnvironment.webhookSecret })) {
     if (value === undefined) delete process.env[key]; else process.env[key] = value;
   }
   vi.unstubAllGlobals();
 });
 
 function enableLiveWorker() {
-  process.env.RIVET_OPERATIONAL_EMAIL_LIVE = "true";
+  process.env.RIVET_EMAIL_MODE = "live";
   process.env.RESEND_API_KEY = "re_test_key";
   process.env.RESEND_FROM_EMAIL = "RIVET <noreply@rivetjo.com>";
 }
@@ -85,7 +85,7 @@ async function seed() {
 
 describe("durable operational email", () => {
   it("defaults to suppression and deduplicates queue requests", async () => {
-    delete process.env.RIVET_OPERATIONAL_EMAIL_LIVE;
+    delete process.env.RIVET_EMAIL_MODE;
     const { t, organizationId } = await seed();
     const first = await t.mutation(internal.operationalEmail.enqueue, { organizationId, kind: "payment_receipt", templateVersion: "receipt-v1", recipientReference: "member-1", recipientEmail: "member@example.test", dedupeKey: "receipt-1" });
     const replay = await t.mutation(internal.operationalEmail.enqueue, { organizationId, kind: "payment_receipt", templateVersion: "receipt-v1", recipientReference: "member-1", recipientEmail: "member@example.test", dedupeKey: "receipt-1" });

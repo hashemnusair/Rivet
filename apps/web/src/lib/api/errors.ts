@@ -1,5 +1,5 @@
 import type { MessageVars } from "../i18n/dictionary";
-import { defaultErrorDescriptor, fieldErrorDescriptors, legacyErrorDescriptor, parseErrorDescriptor, type ErrorMessageDescriptor } from "../i18n/error-messages";
+import { defaultErrorDescriptor, fieldErrorDescriptors, legacyErrorDescriptor, parseErrorDescriptor, staffErrorText, type ErrorMessageDescriptor } from "../i18n/error-messages";
 import { createTranslator } from "../i18n/core";
 import type { Locale } from "../i18n/locale";
 import { localizeErrorParameters } from "../i18n/error-parameters";
@@ -102,7 +102,9 @@ export function localizeApiError(error: unknown, locale: Locale): Error {
   };
   const descriptor = error.messageDescriptor ?? defaultErrorDescriptor(error.code);
   const known = error.messageDescriptor?.key !== "apiErrors.unexpected" && (error.messageDescriptor || defaultErrorDescriptor(error.code).key !== "apiErrors.unexpected");
-  const message = locale === "en" && known ? error.sourceMessage : render(descriptor);
-  const fields = locale === "en" ? error.sourceFieldErrors : error.fieldMessages && Object.fromEntries(Object.entries(error.fieldMessages).map(([field, messages]) => [field, messages.map(render)]));
+  const message = locale === "en" && known ? staffErrorText(error.sourceMessage) : render(descriptor);
+  const fields = locale === "en"
+    ? error.sourceFieldErrors && Object.fromEntries(Object.entries(error.sourceFieldErrors).map(([field, messages]) => [field, messages.map(staffErrorText)]))
+    : error.fieldMessages && Object.fromEntries(Object.entries(error.fieldMessages).map(([field, messages]) => [field, messages.map(render)]));
   return new ApiError({ code: error.code, message, requestId: error.requestId, details: error.details, fieldErrors: fields, fieldMessages: error.fieldMessages, messageKey: error.messageDescriptor?.key, messageParams: error.messageDescriptor?.params }, error);
 }

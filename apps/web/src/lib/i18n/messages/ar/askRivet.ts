@@ -26,6 +26,7 @@ export const askRivet: typeof En = {
   deleted: "تم حذف المحادثة.",
   when: { today: "اليوم", yesterday: "أمس", week: "آخر 7 أيام", older: "أقدم" },
   launcher: { placeholder: "اسأل وزن عن أي شيء…" },
+  checkFacts: "قد يخطئ وزن. تحقق من المعلومات المهمة قبل أن تتصرف.",
   testAnswers: "إجابات تجريبية",
   testAnswersHint: "هذه الإجابات من قارئ RIVET التجريبي وليست من مساعد فعلي.",
   palette: "اسأل وزن: «{query}»",

@@ -14,7 +14,7 @@ const state = vi.hoisted(() => ({
   },
   mutate: vi.fn(),
   invalidate: vi.fn(async () => undefined),
-  api: { updatePlatformGym: vi.fn(), archivePlatformGym: vi.fn(), publishPlatformGymProfile: vi.fn() },
+  api: { updatePlatformGym: vi.fn(), archivePlatformGym: vi.fn(), restorePlatformGym: vi.fn(), publishPlatformGymProfile: vi.fn() },
 }));
 
 vi.mock("next/navigation", () => ({
@@ -115,6 +115,7 @@ describe("Gym admin detail (informational record)", () => {
     state.mutate.mockReset();
     state.invalidate.mockClear();
     state.api.updatePlatformGym.mockReset().mockResolvedValue(undefined);
+    state.api.restorePlatformGym.mockReset().mockResolvedValue(undefined);
     state.api.archivePlatformGym.mockReset().mockResolvedValue(undefined);
     state.api.publishPlatformGymProfile.mockReset().mockResolvedValue({ id: "gym-1", publishedVersion: 2 });
     Object.defineProperty(HTMLElement.prototype, "hasPointerCapture", { configurable: true, value: () => false });
@@ -225,7 +226,7 @@ describe("Gym admin detail (informational record)", () => {
     expect(screen.getByText("Subscription facts")).toBeInTheDocument();
 
     openTab("Settings");
-    fireEvent.click(screen.getByRole("button", { name: "Archive gym" }));
+    fireEvent.click(screen.getByRole("button", { name: "Archive gym (locks it out)" }));
     fireEvent.change(screen.getByLabelText("Type the gym name to confirm"), { target: { value: "Forge Fitness" } });
     fireEvent.change(screen.getByLabelText("Reason for this change"), { target: { value: "Archive confirmed after review." } });
     await screen.findByRole("dialog");
@@ -234,7 +235,7 @@ describe("Gym admin detail (informational record)", () => {
     expect(screen.getByText("الظهور العام")).toBeInTheDocument();
     expect(screen.getByLabelText("اكتب اسم النادي للتأكيد")).toHaveValue("Forge Fitness");
     expect(screen.getByLabelText("سبب التغيير")).toHaveValue("Archive confirmed after review.");
-    fireEvent.click(screen.getByRole("button", { name: "أرشفة النادي" }));
+    fireEvent.click(screen.getByRole("button", { name: "أرشفة النادي (إيقاف دخوله)" }));
     await waitFor(() => expect(state.api.archivePlatformGym).toHaveBeenCalledWith({ gymId: "gym-1", confirmation: "Forge Fitness", reason: "Archive confirmed after review." }));
   });
 
@@ -268,6 +269,23 @@ describe("Gym admin detail (informational record)", () => {
     expect(state.api.publishPlatformGymProfile).toHaveBeenCalledWith({ gymId: "gym-1", reason: "Reviewed the rebrand request." });
   });
 
+  it("only offers restore for an archived gym and requires a reason", () => {
+    state.query.data = detail({ isArchived: true, isPublic: false });
+    render(<GymAdminDetail gymId="gym-1" />);
+    openTab("Settings");
+    expect(screen.queryByRole("button", { name: /Archive gym/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Restore gym" }));
+    const dialog = screen.getByRole("dialog", { name: /Restore Forge Fitness\?/ });
+    const restore = within(dialog).getByRole("button", { name: "Restore gym" });
+    const reason = within(dialog).getByLabelText("Reason for this change");
+    fireEvent.change(reason, { target: { value: "   " } });
+    expect(restore).toBeDisabled();
+    fireEvent.change(reason, { target: { value: " Owner confirmed reopening. " } });
+    fireEvent.click(restore);
+    expect(state.api.restorePlatformGym).toHaveBeenCalledWith({ gymId: "gym-1", reason: "Owner confirmed reopening." });
+    expect(state.api.archivePlatformGym).not.toHaveBeenCalled();
+  });
+
   it("archives only through a confirmation dialog with an exact gym name and reason", () => {
     render(<GymAdminDetail gymId="gym-1" />);
     openTab("Settings");
@@ -275,11 +293,11 @@ describe("Gym admin detail (informational record)", () => {
     expect(screen.queryByRole("button", { name: "Delete gym" })).not.toBeInTheDocument();
     // The confirmation form must live inside the modal, never inline.
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: "Archive gym" })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "Archive gym (locks it out)" })).toHaveLength(1);
 
-    fireEvent.click(screen.getByRole("button", { name: "Archive gym" }));
+    fireEvent.click(screen.getByRole("button", { name: "Archive gym (locks it out)" }));
     const dialog = screen.getByRole("dialog", { name: /Archive Forge Fitness\?/ });
-    const confirm = () => within(dialog).getByRole("button", { name: "Archive gym" });
+    const confirm = () => within(dialog).getByRole("button", { name: "Archive gym (locks it out)" });
     expect(confirm()).toBeDisabled();
 
     fireEvent.change(within(dialog).getByLabelText("Type the gym name to confirm"), { target: { value: "Forge" } });

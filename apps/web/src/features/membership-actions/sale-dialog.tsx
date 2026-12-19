@@ -3,7 +3,7 @@
 import { useDeskAttempt } from "./desk-attempt";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { AlertTriangle } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Controller, useForm } from "react-hook-form";
 import { z } from "zod";
 import { qk } from "@/lib/api/keys";
@@ -108,6 +108,10 @@ export function MembershipSaleDialog({
   const methodUnavailable = (method: { key: PaymentMethodKey; affectsCashDrawer: boolean }) => cashUnavailable && (method.affectsCashDrawer || method.key === "cash");
   const defaultMethod = (methods.find((m) => !methodUnavailable(m))?.key ?? "cash") as FormValues["payMethod"];
 
+  // The start date the dialog opened with. A desk that opens the dialog at 23:58 and
+  // submits at 00:01 must not send yesterday's date, which the server would treat as a
+  // back-dated override that reception may not make.
+  const openedStartDate = useRef<string | undefined>(undefined);
   const form = useForm<FormValues>({
     resolver: zodResolver(schema),
     defaultValues: {
@@ -147,6 +151,7 @@ export function MembershipSaleDialog({
         paymentReference: "",
       });
       setServerError(null);
+      openedStartDate.current = form.getValues("startDate");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
@@ -270,6 +275,9 @@ export function MembershipSaleDialog({
       form.setError("payMethod", { message: t("renewFlow.shared.openShiftFirst") });
       return;
     }
+    const submitToday = todayISODate(session?.organization.timezone);
+    const submitStandardStart = isRenewal && renewalOf ? (renewalOf.endDate >= submitToday ? addDays(renewalOf.endDate, 1) : submitToday) : submitToday;
+    const startDate = values.startDate === openedStartDate.current ? submitStandardStart : values.startDate;
     const payment =
       values.payNow && payingNow.amount > 0
         ? { amount: payingNow, method: values.payMethod as PaymentMethodKey, externalReference: values.paymentReference?.trim() || undefined, branchId }
@@ -280,7 +288,7 @@ export function MembershipSaleDialog({
           id: renewalOf.id,
           input: {
             planId: values.planId !== renewalOf.planId ? values.planId : undefined,
-            startDate: values.startDate,
+            startDate,
             priceOverride: parseMoneyInput(values.priceOverride ?? "", currency) ?? undefined,
             overrideReason: values.overrideReason || undefined,
             discount: parseMoneyInput(values.discount ?? "", currency) ?? undefined,
@@ -294,7 +302,7 @@ export function MembershipSaleDialog({
         sale: {
           memberId: member.id,
           planId: values.planId,
-          startDate: values.startDate,
+          startDate,
           priceOverride: parseMoneyInput(values.priceOverride ?? "", currency) ?? undefined,
           overrideReason: values.overrideReason || undefined,
           discount: parseMoneyInput(values.discount ?? "", currency) ?? undefined,

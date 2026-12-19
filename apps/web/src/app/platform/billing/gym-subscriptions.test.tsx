@@ -102,6 +102,20 @@ describe("Gym subscriptions section", () => {
     expect(within(dialog).getByRole("radio", { name: /Pro/ })).toBeInTheDocument();
   });
 
+  it("warns when a downgrade loses paid time because the new invoice cannot absorb the credit (SUB-08)", async () => {
+    const user = userEvent.setup();
+    const paidThrough = new Date(Date.now() + 300 * 86_400_000).toISOString();
+    const annual = gym({ id: "gym-annual", name: "Long Term Gym", rivetPlan: "Pro", billingInterval: "annual", currentPeriodEndsAt: paidThrough, currentTermValueMinor: 2_500_000 });
+    render(<GymSubscriptions gyms={[annual]} />);
+    await openMenu(user, "Long Term Gym");
+    await user.click(await screen.findByRole("menuitem", { name: "Change plan" }));
+    const dialog = screen.getByRole("dialog", { name: /Change Long Term Gym's plan/ });
+    expect(within(dialog).queryByTestId("credit-forfeited")).not.toBeInTheDocument();
+    await user.click(within(dialog).getByRole("radio", { name: /Basic/ }));
+    await user.click(within(dialog).getByRole("radio", { name: "Monthly" }));
+    expect(await within(dialog).findByTestId("credit-forfeited")).toHaveAttribute("role", "alert");
+  });
+
   it("changes only what RIVET changed: an Enterprise quote, or a billing cycle", async () => {
     const user = userEvent.setup();
     render(<GymSubscriptions gyms={gyms} />);

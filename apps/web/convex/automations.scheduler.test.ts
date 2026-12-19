@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { convexTest, type TestConvex } from "convex-test";
 import { api, internal } from "./_generated/api";
 import schema from "./schema";
@@ -22,7 +22,30 @@ async function seed(t: TestConvex<typeof schema>) {
   });
 }
 
+const previousLive = process.env.RIVET_AUTOMATIONS_LIVE;
+beforeEach(() => { process.env.RIVET_AUTOMATIONS_LIVE = "true"; });
+afterEach(() => {
+  if (previousLive === undefined) delete process.env.RIVET_AUTOMATIONS_LIVE;
+  else process.env.RIVET_AUTOMATIONS_LIVE = previousLive;
+});
+
 describe("automation scheduler", () => {
+  it("MSG-07: does nothing at all while automations are paused (RIVET_AUTOMATIONS_LIVE is not true)", async () => {
+    delete process.env.RIVET_AUTOMATIONS_LIVE;
+    const t = convexTest(schema, modules);
+    await seed(t);
+    const summary = await t.mutation(internal.automations.evaluate, {});
+    expect(summary).toMatchObject({ organizations: 0, rules: 0, executions: 0 });
+    const persisted = await t.run(async (ctx) => ({
+      executions: await ctx.db.query("domainRecords").withIndex("by_entity_type", (q) => q.eq("entityType", "automationExecution")).collect(),
+      messages: await ctx.db.query("domainRecords").withIndex("by_entity_type", (q) => q.eq("entityType", "messageDelivery")).collect(),
+      notifications: await ctx.db.query("operationalNotifications").collect(),
+    }));
+    expect(persisted.executions).toHaveLength(0);
+    expect(persisted.messages).toHaveLength(0);
+    expect(persisted.notifications).toHaveLength(0);
+  });
+
   it("deduplicates repeated runs, suppresses opted-out marketing, and notifies managers", async () => {
     const t = convexTest(schema, modules);
     await seed(t);

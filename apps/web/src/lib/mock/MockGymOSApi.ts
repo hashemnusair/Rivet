@@ -21,7 +21,7 @@ import type { CashShiftFacts } from "@/lib/ai/cash-difference";
 import { leadIsDue, OPEN_LEAD_STAGES, type LeadFollowUpFacts } from "@/lib/ai/sales-batch";
 import type { CollectionMemberFacts } from "@/lib/ai/collections";
 import type { ClassOptionFacts } from "@/lib/ai/class-finder";
-import { consentForRenewalChannel } from "../../../convex/renewalPolicy";
+import { memberContactConsent } from "../../../convex/renewalPolicy";
 import { stableHash } from "@/lib/ai/note-extraction";
 import type { CreatePlatformProspectInput, ImportPilotProspectsResult, PlatformProspect, PlatformProspectHistoryEntry, PlatformProspectsView, UpdatePlatformProspectInput } from "@/lib/platform/prospects";
 import type {
@@ -68,8 +68,13 @@ import type {
   ReviewGymApplicationInput,
   SaveGymApplicationReviewNoteInput,
   ProvisionGymInput,
+  ResendOwnerInvitationInput,
+  ResendOwnerInvitationResult,
   GymProvisioningResult,
   ArchivePlatformGymInput,
+  PlatformAuditPage,
+  PlatformAuditQuery,
+  RestorePlatformGymInput,
   UpdatePlatformGymInput,
   UpdatePlatformPlanInput,
   CreatePlatformInvoiceInput,
@@ -108,11 +113,12 @@ import { COMMERCIAL_TERMS_VERSION, isCurrentPlan, LEGACY_PLAN_CATALOGUE, PLAN_TO
 import { DEFAULT_PUBLIC_PRICING_PLANS } from "@/lib/public/pricing";
 import { ptAvailableCredits, ptCancellationResult, ptPackageLadderIsValid, selectPtEntitlement } from "@/lib/domain/personal-training";
 import { classBookingBlockMessage, classCancellationOutcome, occurrenceCancellationBlock } from "@/lib/domain/class-booking";
-import { deriveMembershipStatus, evaluateCheckIn, isMembershipUsable } from "@/lib/domain/status";
+import { deriveMembershipStatus, evaluateCheckIn } from "@/lib/domain/status";
+import { countsAsActiveSubscriber } from "../../../convex/invariants";
 import { DEFAULT_GYM_RULES, directSaleAllowed, isRenewalTerm, readGymRules, resolveLeadMember } from "@/lib/domain/gym-rules";
 import { duplicateNumber, importIdentities, ImportContacts } from "@/lib/imports/member-identity";
 import { MAX_LOOKUP_CANDIDATES, isPhoneInput, memberNumberKey, resolveMemberLookup } from "@/lib/members/lookup";
-import { deriveLeadProgressFacts, leadProgressStageCompleted } from "@/lib/crm/lead-progression";
+import { deriveLeadProgressFacts } from "@/lib/crm/lead-progression";
 import { completedByContactOutcome, describeContactOutcome, followUpTaskTitle, isContactOutcome, resolveFollowUpTasks, shouldClearLeadFollowUp } from "@/lib/crm/contact-outcomes";
 import { dashboardRevenueSummary } from "@/lib/dashboard/collections";
 import { incrementOverdue, finalizeTodayQueue } from "@/lib/dashboard/today-queue";
@@ -251,7 +257,7 @@ function tenantDateIso(date: string, timezone: string): string {
 }
 
 function publicApplicationKey(email: string, gymName: string): string {
-  const normalizedGym = gymName.trim().toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80) || "gym";
+  const normalizedGym = gymName.trim().toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "").slice(0, 80) || "gym";
   return `${email.trim().toLowerCase()}::${normalizedGym}`;
 }
 
@@ -594,7 +600,7 @@ type PageParams = { page?: number; pageSize?: number; sort?: string; search?: st
 type MockSubscriptionAgreement = Omit<T.SubscriptionAgreement, "signatory"> & { signatory: { name: string; title?: string; idType: T.AgreementIdType; idNumber: string; phone?: string; email: string } };
 
 type MockPlatformAuditEvent = PlatformGymActivity & {
-  entityType: "platform_gym" | "platform_plan" | "subscription_agreement" | "platform_prospect" | "platform_prospects" | "platform_setting" | "platform_promo" | "platform_invoice" | "organization";
+  entityType: "gym_application" | "platform_gym" | "platform_gym_view" | "platform_plan" | "subscription_agreement" | "platform_prospect" | "platform_prospects" | "platform_setting" | "platform_promo" | "platform_invoice" | "organization";
   entityPublicId: string;
   entityLabel: string;
   reason: string;
@@ -786,6 +792,8 @@ export class MockGymOSApi implements GymOSApi {
   private gymApplications: PlatformGymApplication[];
   private platformGyms: MarketplaceGym[];
   private archivedGymIds = new Set<string>();
+  /** What a restore puts back: the directory and workspace state from before the archive. */
+  private archivedPriorState = new Map<string, { organizationStatus?: T.Organization["status"]; listingStatus: MarketplaceGym["subscriptionStatus"]; isPublic: boolean }>();
   private provisionedMockGymIds = new Set<string>([PROVISIONED_MOCK_GYM_ID]);
   private provisionedTenants = new Map<string, MockProvisionedTenant>();
   private platformAuditEvents: MockPlatformAuditEvent[] = [];
@@ -823,6 +831,7 @@ export class MockGymOSApi implements GymOSApi {
   private memberImports = new Map<string, MemberImportPreview>();
   private memberImportPaymentEvidence: Array<{ id: string; memberId: string; membershipId: string; amount: T.Money; lastPaymentDate: string; sourceReference?: string; importBatchId: string; sourceRowNumber: number }> = [];
   private memberImportIdempotency = new Map<string, { signature: string; result: MemberImportCommitResult }>();
+  private applicationEditSessions = new Map<string, string>();
   private publicApplicationIdempotency = new Map<string, { signature: string; result: SubmitGymApplicationResult }>();
   private publicApplicationRateLimits = new Map<string, { windowStartedAt: number; requestCount: number }>();
   private trialIdempotency = new Map<string, { signature: string; result: TrialBooking }>();
@@ -831,6 +840,8 @@ export class MockGymOSApi implements GymOSApi {
   private memberSaleFlowIdempotency = new Map<string, { signature: string; result: T.CreateMemberMembershipSaleResult }>();
   private membershipTransferIdempotency = new Map<string, { signature: string; result: T.MembershipDetail }>();
   private ptCancellationIdempotency = new Map<string, { signature: string; result: T.PtPackageOrder }>();
+  private ptRefundIdempotency = new Map<string, { signature: string; result: T.PtPackageOrder }>();
+  private extensionIdempotency = new Map<string, string>();
   private activeCustomerId = CUSTOMER_PERSONAS[0]?.id ?? "customer-lina";
   private ptTrainers: T.PtTrainerProfile[] = [];
   private ptPackages: T.PtPackage[] = [];
@@ -1141,7 +1152,7 @@ export class MockGymOSApi implements GymOSApi {
     const facts = ranked.map((member): CollectionMemberFacts => {
       const payment = this.db.payments.filter((item) => item.memberId === member.id && item.type === "payment" && item.status !== "voided").sort((a, b) => b.occurredAt.localeCompare(a.occurredAt))[0];
       const lastContactAt = this.db.activities.filter((event) => event.memberId === member.id && (event.type === "call_attempt" || event.type === "message")).map((event) => event.occurredAt).sort().at(-1);
-      const consent = consentForRenewalChannel(member as unknown as Record<string, unknown>, "whatsapp");
+      const consent = memberContactConsent(member as unknown as Record<string, unknown>);
       return {
         memberId: member.id,
         memberName: member.fullName,
@@ -1150,7 +1161,7 @@ export class MockGymOSApi implements GymOSApi {
         charges: owed.get(member.id)!,
         ...(payment ? { lastPayment: { receiptId: payment.receiptId, receiptNumber: payment.receiptNumber, at: payment.occurredAt, amountMinor: Math.abs(payment.amount.amount) } } : {}),
         ...(lastContactAt ? { lastContactAt } : {}),
-        optedOut: consent.status === "explicit_opt_out" || consent.channelOptedOut,
+        optedOut: consent.optedOut,
       };
     });
     return { facts, considered: members.length };
@@ -1819,11 +1830,11 @@ export class MockGymOSApi implements GymOSApi {
       const branchByMember = new Map(this.db.members.map((member) => [member.id, member.homeBranchId]));
       const charges = this.db.charges
         .filter((charge) => visible(branchByMember.get(charge.memberId)))
-        .map((charge) => ({ createdAt: charge.createdAt, issueDate: charge.issueDate, totalMinor: charge.total.amount, outstandingMinor: charge.outstandingAmount.amount }));
+        .map((charge) => ({ createdAt: charge.createdAt, issueDate: charge.issueDate, dueDate: charge.dueDate, status: charge.status, totalMinor: charge.total.amount, outstandingMinor: charge.outstandingAmount.amount }));
       const payments = this.db.payments
         .filter((payment) => visible(payment.branchId))
         .map((payment) => ({ occurredAt: payment.occurredAt, type: payment.type, status: payment.status, amountMinor: payment.amount.amount }));
-      return collectionsReport(charges, payments, { from: input.from, to: input.to }, this.analyticsTimezone());
+      return collectionsReport(charges, payments, { from: input.from, to: input.to }, this.analyticsTimezone(), this.today());
     });
   }
 
@@ -2394,6 +2405,12 @@ export class MockGymOSApi implements GymOSApi {
       const minimum = this.db.operationalPolicies.membership.minimumFreezeDays;
       if (!Number.isSafeInteger(input.days) || input.days < minimum || input.days > policy.maxDaysPerFreeze) throw ApiError.of(ERR.VALIDATION, `A freeze must be between ${minimum} and ${policy.maxDaysPerFreeze} days.`, { message: { key: "apiErrors.freezeRange", params: { minimum: String(minimum), maximum: String(policy.maxDaysPerFreeze) } } });
       if (!reason) throw ApiError.of(ERR.VALIDATION, "Tell the gym why you need the freeze.");
+      // Same refusals as the server: only a running membership, only the days the plan still allows.
+      const requestStatus = this.membershipStatusOf(membership);
+      if (requestStatus !== "active" && requestStatus !== "expiring") throw ApiError.of(ERR.MEMBERSHIP_NOT_ACTIVE, `Cannot freeze a membership in “${requestStatus}” state.`, { message: { key: "apiErrors.freezeStatus", params: { status: String(requestStatus) } } });
+      const requestPlan = this.db.plans.find((candidate) => candidate.id === membership.planId);
+      const allowanceRemaining = (requestPlan?.freezeAllowanceDays ?? 0) - membership.frozenDaysUsed;
+      if (input.days > allowanceRemaining) throw ApiError.of(ERR.FREEZE_ALLOWANCE_EXCEEDED, `This plan allows ${requestPlan?.freezeAllowanceDays ?? 0} freeze days total; ${Math.max(0, allowanceRemaining)} remain.`, { message: { key: "apiErrors.freezeDaysRemaining", params: { total: String(requestPlan?.freezeAllowanceDays ?? 0), remaining: String(Math.max(0, allowanceRemaining)) } } });
       if (this.freezeRequests.some((candidate) => candidate.membershipId === membership.id && candidate.status === "pending")) throw ApiError.of(ERR.CONFLICT, "You already have a freeze request waiting for the gym.");
       if (membership.activeFreeze && membership.activeFreeze.status === "active" && membership.activeFreeze.endDate >= today) throw ApiError.of(ERR.CONFLICT, "This membership already has an active or scheduled freeze.");
       const record: T.MembershipFreezeRequest = {
@@ -2409,6 +2426,7 @@ export class MockGymOSApi implements GymOSApi {
         requestedAt: nowISO(),
       };
       this.freezeRequests.unshift(record);
+      this.activity({ memberId: member.id, type: "freeze_requested", title: "Freeze requested", titleMessage: systemMessage("communicationCompletion.timeline.freezeRequested"), body: reason, meta: { requestId: record.id, membershipId: membership.id, startDate: input.startDate, days: input.days } });
       return { ...record };
     });
   }
@@ -2470,14 +2488,18 @@ export class MockGymOSApi implements GymOSApi {
       if (feeMinor > 0) {
         this.db.charges.push({ id: mockUuid(), memberId: pending.memberId, membershipId: pending.membershipId, description: "Membership freeze fee", subtotal: { amount: feeMinor, currency: "JOD" }, discount: { amount: 0, currency: "JOD" }, tax: { amount: 0, currency: "JOD" }, total: { amount: feeMinor, currency: "JOD" }, paidAmount: { amount: 0, currency: "JOD" }, outstandingAmount: { amount: feeMinor, currency: "JOD" }, status: "unpaid", issueDate: this.today(), dueDate: pending.startDate, createdAt: nowISO() } as never);
       }
-      await this.freezeMembership(pending.membershipId, { startDate: pending.startDate, endDate: addDays(pending.startDate, Math.max(0, pending.days - 1)), reason: `Member request approved: ${pending.reason}` });
+      // A request whose start date passed while it waited starts today instead of failing.
+      const approvedStart = pending.startDate < this.today() ? this.today() : pending.startDate;
+      await this.freezeMembership(pending.membershipId, { startDate: approvedStart, endDate: addDays(approvedStart, Math.max(0, pending.days - 1)), reason: `Member request approved: ${pending.reason}` });
       pending.feeMinor = feeMinor;
+      pending.approvedStartDate = approvedStart;
     }
     return await this.respond(() => {
       pending.status = input.decision;
       pending.decisionNote = input.note?.trim() || undefined;
       pending.decidedAt = nowISO();
       pending.decidedBy = this.actor().name;
+      if (input.decision === "denied") this.activity({ memberId: pending.memberId, type: "freeze_request_denied", title: "Freeze request denied", titleMessage: systemMessage("communicationCompletion.timeline.freezeRequestDenied"), body: pending.decisionNote, actorId: this.actor().id, actorName: this.actor().name, meta: { requestId: pending.id, membershipId: pending.membershipId } });
       this.audit({ category: "memberships", action: `membership.freeze_request.${input.decision}`, entityType: "membership", entityId: pending.membershipId, entityLabel: pending.memberName, summary: input.decision === "approved" ? `Approved a ${pending.days}-day freeze request` : "Denied a member freeze request", reason: input.note?.trim() || pending.reason });
       return { ...pending };
     });
@@ -2781,7 +2803,7 @@ export class MockGymOSApi implements GymOSApi {
       invoices: this.platformInvoices.map((invoice) => ({ ...invoice })),
       supportCases: this.platformSupportCases.map((supportCase) => ({ ...supportCase, messages: supportCase.messages?.map((message) => ({ ...message })) })),
       applications: this.gymApplications.map((application) => ({ ...application })),
-      auditEvents: this.platformAuditEvents.map((event) => ({ ...event })),
+      auditEvents: this.platformAuditEvents.filter((event) => event.entityType !== "platform_gym_view").slice(0, 100).map((event) => ({ ...event })),
       plans: this.platformPlans.map((plan) => ({ ...plan })),
       overview: buildPlatformOverview({
         gyms: this.platformGyms.map((gym) => {
@@ -3004,7 +3026,11 @@ export class MockGymOSApi implements GymOSApi {
   }
 
   checkPromoCode(input: { code: string; plan: PlatformSaasPlan["name"] }): Promise<PromoCodeCheck> {
-    return this.respond(() => this.checkPromo(input.code, input.plan), "public");
+    // Like the server: a visitor gets one answer for every refusal.
+    return this.respond(() => {
+      const check = this.checkPromo(input.code, input.plan);
+      return check.valid ? check : { valid: false, reason: "not_found" as const };
+    }, "public");
   }
 
   getPlatformCommerce(): Promise<PlatformCommerceView> {
@@ -3079,6 +3105,19 @@ export class MockGymOSApi implements GymOSApi {
         this.recordPlatformAudit({ action: input.active ? "promo.resume" : "promo.pause", entityType: "platform_promo", entityPublicId: row.id, entityLabel: row.code, summary: `${input.active ? "Resumed" : "Paused"} promo code ${row.code}`, reason: input.reason.trim(), before: { active: !input.active }, after: { active: input.active } });
       }
       return this.commerceView();
+    });
+  }
+
+  clearPlatformInvoiceCardReview(input: { invoiceId: string; reason: string }): Promise<PlatformBillingInvoice> {
+    return this.respond(() => {
+      this.requireReason(input.reason);
+      const invoice = this.platformInvoices.find((item) => item.id === input.invoiceId);
+      if (!invoice) throw ApiError.of(ERR.NOT_FOUND, "Invoice not found.");
+      if (!invoice.cardReview) throw ApiError.of(ERR.CONFLICT, "No card payment is waiting for review on this invoice.");
+      const before = { ...invoice.cardReview };
+      delete invoice.cardReview;
+      this.recordPlatformAudit({ action: "invoice.card_review_cleared", entityType: "platform_invoice", entityPublicId: invoice.id, entityLabel: invoice.id, summary: "Cleared the card payment review flag", reason: input.reason.trim(), before: { cardReview: before }, after: { cardReview: null } });
+      return { ...invoice };
     });
   }
 
@@ -3765,7 +3804,7 @@ export class MockGymOSApi implements GymOSApi {
       if (input.gymAddress.trim().length < 5) throw ApiError.of(ERR.VALIDATION, "Enter the gym's physical address.");
       const normalizedEmail = input.email.trim().toLowerCase();
       const applicationKey = publicApplicationKey(normalizedEmail, input.gymName);
-      const signature = publicRequestSignature({ gymName: input.gymName.trim(), gymAddress: input.gymAddress.trim(), ownerName: input.ownerName.trim(), email: normalizedEmail, contactNumber: input.contactNumber.trim(), plan: input.plan, billingInterval: input.billingInterval ?? "monthly" });
+      const signature = publicRequestSignature({ gymName: input.gymName.trim(), gymAddress: input.gymAddress.trim(), ownerName: input.ownerName.trim(), email: normalizedEmail, contactNumber: input.contactNumber.trim(), plan: input.plan, billingInterval: input.billingInterval ?? "monthly", websiteRequested: !!input.websiteRequested, promoCode: normalizePromoCode(input.promoCode), editSession: input.editSession });
       const idempotencyKey = input.idempotencyKey?.trim();
       if (idempotencyKey) {
         if (idempotencyKey.length > 200) throw ApiError.of(ERR.VALIDATION, "The application request could not be processed.");
@@ -3776,15 +3815,34 @@ export class MockGymOSApi implements GymOSApi {
         }
       }
       const existing = this.gymApplications.find((application) => application.status !== "rejected" && publicApplicationKey(application.email, application.gymName) === applicationKey);
-      if (existing) return { applicationId: existing.id, status: existing.status, notificationStatus: existing.notificationStatus, submittedAt: existing.submittedAt, duplicate: true };
+      if (existing) {
+        const duplicate = { applicationId: existing.id, status: existing.status, notificationStatus: existing.notificationStatus, submittedAt: existing.submittedAt, duplicate: true };
+        if (!input.editSession || this.applicationEditSessions.get(existing.id) !== input.editSession) return { ...duplicate, change: "locked" as const };
+        const requestedPromo = normalizePromoCode(input.promoCode) || undefined;
+        const onFile = { plan: existing.plan, billingInterval: existing.billingInterval ?? "monthly" } as const;
+        const unchanged = existing.plan === input.plan && onFile.billingInterval === (input.billingInterval ?? "monthly") && (existing.promoCode ?? undefined) === requestedPromo && (existing.websiteRequested === true) === (input.websiteRequested === true);
+        if (unchanged) return duplicate;
+        // Same rule as the server: only an application nobody has decided yet can change.
+        if (existing.status !== "pending" && existing.status !== "under_review") return { ...duplicate, change: "locked" as const, onFile };
+        if (requestedPromo && !this.checkPromo(requestedPromo, input.plan).valid) throw ApiError.of(ERR.VALIDATION, "This promo code cannot be used.", { fieldErrors: { promoCode: ["not_found"] } });
+        existing.plan = input.plan;
+        existing.billingInterval = input.billingInterval ?? "monthly";
+        existing.websiteRequested = input.websiteRequested ? true : undefined;
+        existing.promoCode = requestedPromo;
+        existing.updatedAt = nowISO();
+        const amended = { ...duplicate, change: "updated" as const, onFile: { plan: existing.plan, billingInterval: existing.billingInterval } };
+        if (idempotencyKey) this.publicApplicationIdempotency.set(idempotencyKey, { signature, result: amended });
+        return amended;
+      }
       enforceMockRateLimit(this.publicApplicationRateLimits, `${normalizedEmail}|${input.contactNumber.trim()}`, 5, 60 * 60 * 1000);
       const promoCode = normalizePromoCode(input.promoCode);
       if (promoCode) {
         const promo = this.checkPromo(promoCode, input.plan);
-        if (!promo.valid) throw ApiError.of(ERR.VALIDATION, "This promo code cannot be used.", { fieldErrors: { promoCode: [promo.reason ?? "not_found"] } });
+        if (!promo.valid) throw ApiError.of(ERR.VALIDATION, "This promo code cannot be used.", { fieldErrors: { promoCode: ["not_found"] } });
       }
       const submittedAt = nowISO();
-      const applicationId = `application-${Date.now()}`;
+      const applicationId = mockUuid();
+      if (input.editSession) this.applicationEditSessions.set(applicationId, input.editSession);
       const result = { applicationId, status: "pending" as const, notificationStatus: "sent" as const, submittedAt, duplicate: false };
       this.gymApplications.unshift({
         id: applicationId,
@@ -4071,6 +4129,7 @@ export class MockGymOSApi implements GymOSApi {
       application.clerkOrganizationId = clerkOrganizationId;
       application.clerkInvitationId = clerkInvitationId;
       application.clerkInvitationStatus = membershipStatus === "accepted" ? "accepted" : "pending";
+      application.ownerInvitation = { status: membershipStatus === "accepted" ? "accepted" : "pending", sentAt: now };
       application.provisioningError = undefined;
       application.updatedAt = now;
       this.recordPlatformAudit({
@@ -4105,6 +4164,48 @@ export class MockGymOSApi implements GymOSApi {
       return result;
     }).finally(() => {
       this.provisioningInFlight.delete(input.applicationId);
+    });
+  }
+
+  /** Same rules as the live action: only before the owner signs in, and a corrected address must be free. */
+  resendOwnerInvitation(input: ResendOwnerInvitationInput): Promise<ResendOwnerInvitationResult> {
+    return this.respond(() => {
+      const application = this.gymApplications.find((item) => item.id === input.applicationId);
+      if (!application) throw ApiError.of(ERR.NOT_FOUND, "Gym application not found.");
+      const tenant = this.provisionedTenants.get(application.id);
+      if (application.status !== "approved" || application.provisioningStatus !== "completed" || !tenant) {
+        throw ApiError.of(ERR.VALIDATION, "Set up the gym's workspace before sending the owner an invitation.");
+      }
+      if (tenant.membershipStatus === "accepted") throw ApiError.of(ERR.CONFLICT, "The owner has already accepted the invitation. Nothing to resend.");
+      const requested = input.email?.trim().toLowerCase();
+      if (requested && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(requested)) throw ApiError.of(ERR.VALIDATION, "Enter a valid owner email address.", { fieldErrors: { email: ["Invalid"] } });
+      const emailCorrected = Boolean(requested) && requested !== application.email;
+      if (emailCorrected && this.db.users.some((user) => user.email.trim().toLowerCase() === requested)) {
+        throw ApiError.of(ERR.CONFLICT, "That email already has a RIVET account. Use a different address.", { fieldErrors: { email: ["Already in use"] } });
+      }
+      const now = nowISO();
+      const ownerEmail = emailCorrected ? requested! : application.email;
+      const clerkInvitationId = `clerk-inv-${application.id.slice(0, 8)}-${Date.now().toString(36)}`;
+      tenant.owner.email = ownerEmail;
+      tenant.clerkInvitationId = clerkInvitationId;
+      application.email = ownerEmail;
+      application.clerkInvitationId = clerkInvitationId;
+      application.clerkInvitationStatus = "pending";
+      application.ownerInvitation = { status: "pending", sentAt: now, lastAttemptAt: now };
+      application.updatedAt = now;
+      this.recordPlatformAudit({
+        action: "gym.owner_invitation.resent",
+        entityType: "gym_application",
+        entityPublicId: application.id,
+        entityLabel: application.gymName,
+        summary: `Sent a new owner invitation for ${application.gymName}`,
+        reason: emailCorrected ? "Corrected the pending owner's email address." : "Resent the pending owner invitation.",
+        after: { ownerEmail, clerkInvitationId },
+      });
+      return { applicationId: application.id, ownerEmail, clerkInvitationId, status: "pending" as const, emailCorrected };
+    }).then(async (result) => {
+      await this.emitPlatformSnapshotSubscribers();
+      return result;
     });
   }
 
@@ -4393,6 +4494,66 @@ export class MockGymOSApi implements GymOSApi {
     return result;
   }
 
+  async restorePlatformGym(input: RestorePlatformGymInput): Promise<void> {
+    await this.respond(() => {
+      this.requireReason(input.reason);
+      const gym = this.platformGyms.find((item) => item.id === input.gymId);
+      if (!gym) throw ApiError.of(ERR.NOT_FOUND, "Gym not found.");
+      const tenant = this.tenantForGym(gym);
+      const organization = tenant?.organization ?? (this.isProvisionedGym(gym) ? this.db.organization : undefined);
+      if (!gym.isArchived && !organization?.archivedAt) throw ApiError.of(ERR.CONFLICT, "This gym is not archived.");
+      // Like the server: back to the state before the archive, or suspended when it is not known.
+      const prior = this.archivedPriorState.get(gym.id);
+      const restoredStatus = organization ? prior?.organizationStatus ?? "suspended" : undefined;
+      gym.isArchived = false;
+      gym.archivedAt = undefined;
+      gym.archiveReason = undefined;
+      gym.subscriptionStatusReason = input.reason.trim();
+      gym.subscriptionStatus = organization && restoredStatus ? platformStatusForOrganization(restoredStatus) : "suspended";
+      gym.isPublic = Boolean(organization && prior?.isPublic && (restoredStatus === "active" || restoredStatus === "trial"));
+      if (organization && restoredStatus) {
+        organization.status = restoredStatus;
+        organization.archivedAt = undefined;
+        organization.archiveReason = undefined;
+        organization.subscriptionStatusReason = input.reason.trim();
+        organization.updatedAt = nowISO();
+      }
+      this.archivedGymIds.delete(gym.id);
+      this.archivedPriorState.delete(gym.id);
+      this.recordPlatformAudit({
+        action: "gym.restore",
+        entityType: "platform_gym",
+        entityPublicId: gym.id,
+        entityLabel: gym.name,
+        summary: `Restored ${gym.name} from the archive`,
+        reason: input.reason.trim(),
+      });
+    });
+    await Promise.all([this.emitMarketplaceSubscribers(), this.emitPlatformSnapshotSubscribers(), this.emitWorkspaceAccessSubscribers()]);
+  }
+
+  async recordPlatformGymView(gymId: string): Promise<void> {
+    await this.respond(() => {
+      const gym = this.platformGyms.find((item) => item.id === gymId);
+      if (!gym) throw ApiError.of(ERR.NOT_FOUND, "Gym not found.");
+      const actorName = this.actor().name;
+      const recent = this.platformAuditEvents.some((event) => event.entityType === "platform_gym_view" && event.entityPublicId === gymId && event.actorName === actorName && Date.now() - Date.parse(event.occurredAt) < 10 * 60_000);
+      if (recent) return;
+      this.recordPlatformAudit({ action: "gym.view_record", entityType: "platform_gym_view", entityPublicId: gymId, entityLabel: gym.name, summary: `Opened the record of ${gym.name}`, reason: "" });
+    });
+  }
+
+  listPlatformAudit(query: PlatformAuditQuery = {}): Promise<PlatformAuditPage> {
+    return this.respond(() => {
+      const search = query.search?.trim().toLowerCase();
+      const events = this.platformAuditEvents
+        .filter((event) => !query.action || event.action === query.action)
+        .filter((event) => !search || [event.summary, event.actorName, event.entityLabel, event.action, event.reason].some((value) => value?.toLowerCase().includes(search)))
+        .map(({ id, action, summary, actorName, entityLabel, reason, occurredAt }) => ({ id, action, summary, actorName, entityLabel, ...(reason ? { reason } : {}), occurredAt }));
+      return { events };
+    });
+  }
+
   async archivePlatformGym(input: ArchivePlatformGymInput): Promise<void> {
     await this.respond(() => {
       this.requireReason(input.reason);
@@ -4407,6 +4568,7 @@ export class MockGymOSApi implements GymOSApi {
       // the directory row, subscription facts, and audit/financial records in
       // memory so the platform history remains reviewable by the lifecycle
       // worker when it is introduced.
+      this.archivedPriorState.set(gym.id, { organizationStatus: organization?.status, listingStatus: gym.subscriptionStatus, isPublic: gym.isPublic === true });
       gym.subscriptionStatus = "suspended";
       gym.isPublic = false;
       gym.subscriptionStatusReason = input.reason.trim();
@@ -4925,6 +5087,7 @@ export class MockGymOSApi implements GymOSApi {
     this.prospects.reset();
     this.memberImports.clear();
     this.memberImportIdempotency.clear();
+    this.applicationEditSessions.clear();
     this.publicApplicationIdempotency.clear();
     this.publicApplicationRateLimits.clear();
     this.trialIdempotency.clear();
@@ -5933,11 +6096,6 @@ export class MockGymOSApi implements GymOSApi {
       const renewalsDue = statuses.filter(
         ({ m, s }) => (s === "active" || s === "expiring") && inBranch(m) && diffDays(today, m.endDate) >= 0 && diffDays(today, m.endDate) <= 7 && !renewedMembershipIds.has(m.id),
       ).length;
-      const expiredUnactioned = statuses.filter(({ m, s }) => {
-        if (s !== "expired" || !inBranch(m)) return false;
-        const daysExpired = diffDays(m.endDate, today);
-        return daysExpired <= 30;
-      }).length;
 
       const openTasks = this.db.tasks.filter((t) => t.status === "open");
       const overdueByOwner = new Map<string, number>();
@@ -5959,32 +6117,9 @@ export class MockGymOSApi implements GymOSApi {
           branchName: b.name,
           collected: money(this.branchRevenue(b.id, addDays(today, -29), today)),
           checkInsToday: this.db.checkIns.filter((c) => c.branchId === b.id && dayOf(c.occurredAt) === today && c.decision !== "blocked").length,
-          activeMembers: this.db.members.filter((m) => {
-            if (m.homeBranchId !== b.id || m.status !== "active") return false;
-            const cur = this.currentMembership(m.id);
-            return cur && isMembershipUsable(this.membershipStatusOf(cur));
-          }).length,
+          // The same rule as the server: a record that is not archived and holds a running, expiring or frozen term.
+          activeMembers: this.db.members.filter((m) => m.homeBranchId === b.id && m.status === "active" && this.db.memberships.some((term) => term.memberId === m.id && countsAsActiveSubscriber(this.membershipStatusOf(term)))).length,
         }));
-
-      const funnelOrder: T.LeadStage[] = ["new", "attempted", "contacted", "trial_booked", "trial_completed", "offer_sent", "won", "lost"];
-      const funnelLabels: Record<T.LeadStage, string> = {
-        new: "New",
-        attempted: "Attempted",
-        contacted: "Contacted",
-        trial_booked: "Trial booked",
-        trial_completed: "Trial done",
-        offer_sent: "Offer sent",
-        won: "Won",
-        lost: "Lost",
-      };
-      const funnel: T.FunnelStage[] = funnelOrder.map((stage) => ({
-        stage,
-        label: funnelLabels[stage],
-        count: leads.filter((lead) => {
-          const facts = progressFactsByLead.get(lead.id);
-          return facts ? leadProgressStageCompleted(facts, stage) : false;
-        }).length,
-      }));
 
       const leaderboard: T.SalespersonStat[] = this.db.users
         .filter((u) => u.role === "salesperson" && u.status === "active")
@@ -6005,8 +6140,6 @@ export class MockGymOSApi implements GymOSApi {
           };
         })
         .sort((a, b) => b.revenueCollected.amount - a.revenueCollected.amount);
-
-      const alerts = this.buildAlerts(branchId);
 
       const actor = this.actor();
       const role = currentRole(this.db);
@@ -6325,16 +6458,13 @@ export class MockGymOSApi implements GymOSApi {
           outstandingTotal: financial ? money(outstandingTotal) : money(0),
           newMembersThisMonth: this.db.members.filter((m) => inBranch(m) && this.branchIsVisible(m.homeBranchId) && !m.importBatchId && dayOf(m.createdAt).slice(0, 7) === today.slice(0, 7)).length,
           renewalsDueNext7Days: renewalsDue,
-          expiredUnactioned,
           checkInsToday,
           activeLeads,
           overdueFollowUps: todayQueue.overdueKindCounts.follow_up ?? 0,
         },
         revenueSeries: financial ? revenueSeries : [],
         branchRevenue: financial ? branchRevenue : [],
-        funnel,
         leaderboard: financial ? leaderboard : leaderboard.filter((row) => row.userId === ownId),
-        alerts: viewerPermissions.includes("audit.read") ? alerts : [],
         todayQueue,
         recentActivity,
       };
@@ -6499,65 +6629,6 @@ export class MockGymOSApi implements GymOSApi {
         return d >= from && d <= to;
       })
       .reduce((s, p) => s + p.amount.amount, 0);
-  }
-
-  private buildAlerts(branchId?: T.UUID): T.DashboardAlert[] {
-    const alerts: T.DashboardAlert[] = [];
-    // Alerts follow the selected branch: an owner filtering to one location
-    // must not be shown another branch's exceptions. Events with no branch
-    // (organization-wide changes) stay visible either way.
-    const inScope = (a: T.AuditEvent) => !branchId || !a.branchId || a.branchId === branchId;
-    const pendingApprovals = this.db.audits.filter((a) => a.approvalStatus === "pending" && inScope(a));
-    for (const a of pendingApprovals) {
-      if (a.action === "membership.discount") {
-        alerts.push({
-          id: `alert-${a.id}`,
-          kind: "pending_discount",
-          title: "Discount awaiting approval",
-          detail: `${a.summary} — ${a.entityLabel}`,
-          actorName: a.actorName,
-          href: "/audit?approval=pending",
-          severity: "warning",
-          occurredAt: a.occurredAt,
-        });
-      } else if (a.action === "shift.close_variance") {
-        alerts.push({
-          id: `alert-${a.id}`,
-          kind: "cash_variance",
-          title: "Cash variance to review",
-          detail: a.summary,
-          actorName: a.actorName,
-          href: "/payments/shifts",
-          severity: "critical",
-          occurredAt: a.occurredAt,
-        });
-      } else if (a.action === "payment.refund") {
-        alerts.push({
-          id: `alert-${a.id}`,
-          kind: "refund",
-          title: "Refund awaiting review",
-          detail: a.summary,
-          actorName: a.actorName,
-          href: "/audit?approval=pending",
-          severity: "warning",
-          occurredAt: a.occurredAt,
-        });
-      }
-    }
-    const overrides = this.db.audits.filter((a) => a.action === "checkin.override" && inScope(a)).slice(0, 2);
-    for (const a of overrides) {
-      alerts.push({
-        id: `alert-${a.id}`,
-        kind: "checkin_override",
-        title: "Check-in override used",
-        detail: `${a.entityLabel} — ${a.reason ?? ""}`,
-        actorName: a.actorName,
-        href: "/audit?category=checkins",
-        severity: "info",
-        occurredAt: a.occurredAt,
-      });
-    }
-    return alerts.sort((a, b) => (a.occurredAt < b.occurredAt ? 1 : -1));
   }
 
   // -------------------------------------------------------------------------
@@ -7437,6 +7508,14 @@ export class MockGymOSApi implements GymOSApi {
   refundPtPackage(orderId: T.UUID, input: T.RefundPtPackageInput): Promise<T.PtPackageOrder> {
     return this.respond(() => {
       this.require("pt.refund"); this.requireReason(input.reason);
+      const idempotencyKey = input.idempotencyKey?.trim();
+      if (!idempotencyKey) throw ApiError.of(ERR.VALIDATION, "An idempotency key is required.");
+      const signature = JSON.stringify({ orderId, sessions: input.sessions, reason: input.reason.trim() });
+      const prior = this.ptRefundIdempotency.get(idempotencyKey);
+      if (prior) {
+        if (prior.signature !== signature) throw ApiError.of(ERR.CONFLICT, "This refund key was already used for a different request.");
+        return { ...prior.result };
+      }
       const order = this.ptOrders.find((item) => item.id === orderId);
       const entitlement = order?.entitlementId ? this.ptEntitlements.find((item) => item.id === order.entitlementId) : undefined;
       if (!order || !entitlement || input.sessions < 1 || input.sessions > ptAvailableCredits(entitlement)) throw ApiError.of(ERR.VALIDATION, "Only unused PT credits can be refunded.");
@@ -7450,6 +7529,7 @@ export class MockGymOSApi implements GymOSApi {
       order.refundedAmount = money(Math.floor((totalPriceMinor * refundedSessions) / totalSessions));
       order.status = entitlement.available === 0 ? "refunded" : "partially_refunded"; order.updatedAt = nowISO();
       this.activity({ memberId: order.memberId, type: "pt_credit_refunded", title: `${input.sessions} PT credit${input.sessions === 1 ? "" : "s"} refunded`, titleMessage: systemMessage("communicationCompletion.timeline.ptCreditsRefunded", { count: input.sessions }), body: input.reason, meta: { orderId } });
+      this.ptRefundIdempotency.set(idempotencyKey, { signature, result: { ...order } });
       return { ...order };
     });
   }
@@ -7989,8 +8069,20 @@ export class MockGymOSApi implements GymOSApi {
       if (!record?.activeFreeze) throw ApiError.of(ERR.NOT_FOUND, "No active freeze on this membership.");
       const freeze = record.activeFreeze;
       const today = this.today();
-      if (freeze.startDate > today || freeze.endDate < today) throw ApiError.of(ERR.VALIDATION, "Only a freeze currently in progress can be ended early.");
       const plannedDays = diffDays(freeze.startDate, freeze.endDate) + 1;
+      if (freeze.startDate > today) {
+        // A freeze that has not started can be taken back whole: all its days leave the end date, none count as used.
+        const restoredEnd = addDays(record.endDate, -plannedDays);
+        const priorEnd = record.endDate;
+        freeze.status = "cancelled";
+        record.activeFreeze = undefined;
+        record.endDate = restoredEnd;
+        record.adjustments.push({ id: mockUuid(), membershipId: record.id, type: "unfreeze", reason: input.reason, actorId: this.actor().id, before: { endDate: priorEnd }, after: { endDate: restoredEnd, freezeStatus: "cancelled" }, approvalStatus: "not_required", createdAt: nowISO() });
+        this.activity({ memberId: record.memberId, type: "membership_unfrozen", title: "Scheduled freeze cancelled", titleMessage: systemMessage("communicationCompletion.timeline.freezeCancelled"), body: input.reason, actorId: this.actor().id, actorName: this.actor().name, meta: { membershipId: record.id } });
+        this.audit({ category: "memberships", action: "membership.freeze_cancel", entityType: "membership", entityId: record.id, entityLabel: `${this.db.members.find((candidate) => candidate.id === record.memberId)?.fullName ?? record.memberId}`, summary: "Scheduled freeze cancelled", reason: input.reason, before: { endDate: priorEnd }, after: { endDate: restoredEnd }, branchId: record.homeBranchId });
+        return this.getMembershipSync(record);
+      }
+      if (freeze.endDate < today) throw ApiError.of(ERR.VALIDATION, "Only a freeze that is scheduled or in progress can be ended.");
       const usedDays = Math.max(1, diffDays(freeze.startDate, today) + 1);
       const unusedDays = Math.max(0, plannedDays - usedDays);
       const oldEnd = record.endDate;
@@ -8045,6 +8137,16 @@ export class MockGymOSApi implements GymOSApi {
       if (input.days <= 0 || input.days > maximumExtensionDays) throw ApiError.of(ERR.VALIDATION, `Extension must be between 1 and ${maximumExtensionDays} days.`, { message: { key: "apiErrors.maximumExtension", params: { maximum: String(maximumExtensionDays) } } });
       const record = this.db.memberships.find((m) => m.id === membershipId);
       if (!record) throw ApiError.of(ERR.NOT_FOUND, "Membership not found.");
+      const extensionKey = input.idempotencyKey?.trim();
+      const extensionSignature = JSON.stringify([membershipId, input.days, input.reason.trim()]);
+      if (extensionKey) {
+        const prior = this.extensionIdempotency.get(extensionKey);
+        if (prior !== undefined) {
+          if (prior !== extensionSignature) throw ApiError.of(ERR.VALIDATION, "These details changed since your last attempt. Refresh and check the result before trying again.");
+          return this.getMembershipSync(record);
+        }
+        this.extensionIdempotency.set(extensionKey, extensionSignature);
+      }
       const oldEnd = record.endDate;
       record.endDate = addDays(record.endDate, input.days);
       record.adjustments.push({
@@ -8364,13 +8466,15 @@ export class MockGymOSApi implements GymOSApi {
       this.require("crm.write");
       const lead = this.db.leads.find((l) => l.id === leadId);
       if (!lead) throw ApiError.of(ERR.NOT_FOUND, "Lead not found.");
+      this.assertManualLeadStage(input.stage, lead.stage);
       const closingAsLost = input.stage === "lost" && lead.stage !== "lost";
       const lostReason = input.lostReason?.trim();
       if (closingAsLost && (!lostReason || lostReason.length < 5)) throw ApiError.of(ERR.VALIDATION, "A specific reason is required before closing a lead.");
       const before = { stage: lead.stage, lostReason: lead.lostReason ?? null };
-      // Contact consent changes only through its own audited action.
-      input = { ...input };
-      delete (input as { doNotContact?: unknown }).doNotContact;
+      // Only these fields change here (as on the server); contact details, branch,
+      // conversion and contact consent have their own checked operations.
+      const allowed: Array<keyof T.UpdateLeadInput> = ["stage", "expectedValue", "nextFollowUpAt", "lostReason", "ownerId"];
+      input = Object.fromEntries(Object.entries(input).filter(([key]) => (allowed as string[]).includes(key))) as T.UpdateLeadInput;
       if (input.ownerId !== undefined) {
         const ownerId = input.ownerId === "unassigned" ? undefined : input.ownerId;
         if (ownerId && ownerId !== lead.ownerId) this.require("crm.assign");
@@ -8389,6 +8493,13 @@ export class MockGymOSApi implements GymOSApi {
       }
       return this.getLeadSync(leadId);
     });
+  }
+
+  /** Stages staff may move a lead to by hand; "won" is reached only by completing the sale. */
+  private assertManualLeadStage(requested: T.LeadStage | undefined, current: T.LeadStage): void {
+    if (requested === undefined || (requested === current && current === "won")) return;
+    if (requested === "won" || current === "won") throw ApiError.of(ERR.VALIDATION, "A lead becomes a member only by completing the membership sale. Open the lead to sell the membership.");
+    if (!["new", "attempted", "contacted", "trial_booked", "trial_completed", "offer_sent", "lost"].includes(requested)) throw ApiError.of(ERR.VALIDATION, "Choose a valid sales pipeline stage.");
   }
 
   setLeadContactPreference(leadId: T.UUID, input: { doNotContact: boolean; reason?: string }): Promise<T.LeadDetail> {
@@ -8434,6 +8545,7 @@ export class MockGymOSApi implements GymOSApi {
       this.require("crm.write");
       const lead = this.db.leads.find((l) => l.id === leadId);
       if (!lead) throw ApiError.of(ERR.NOT_FOUND, "Lead not found.");
+      this.assertManualLeadStage(input.stage, lead.stage);
       const lossReason = input.stage === "lost" ? input.notes?.trim() : undefined;
       if (input.stage === "lost" && (!lossReason || lossReason.length < 5)) {
         throw ApiError.of(ERR.VALIDATION, "A specific reason is required before closing a lead.");
@@ -11041,6 +11153,27 @@ export class MockGymOSApi implements GymOSApi {
     });
   }
 
+  /** Same rules as the server: up to 50 ready sources per call, each posted with a key made from the source, closed months left alone. */
+  async postReadyAccountingSources(input: T.PostReadyAccountingSourcesInput = {}): Promise<T.PostReadyAccountingSourcesResult> {
+    const limit = Math.min(50, Math.max(1, input.limit ?? 50));
+    const branchId = input.branchId ? this.accountingBranch(input.branchId)?.id : undefined;
+    const ready = this.accountingSources.filter((row) => row.status === "pending" && this.accountingBranchIsVisible(row.branchId) && (!branchId || row.branchId === branchId) && (!input.sourceType || row.sourceType === input.sourceType));
+    const result: T.PostReadyAccountingSourcesResult = { posted: 0, notPosted: 0, skippedClosedPeriod: 0, moreReady: false };
+    let tried = 0;
+    for (const row of ready) {
+      if (tried >= limit) { result.moreReady = true; break; }
+      try {
+        const posted = await this.postAccountingSource({ sourceType: row.sourceType, sourceId: row.sourceId, idempotencyKey: `bulk-${row.sourceType}-${row.sourceId}` });
+        tried += 1;
+        if (posted.status === "posted") result.posted += 1; else result.notPosted += 1;
+      } catch (error) {
+        if (error instanceof ApiError && /period is closed/i.test(error.message)) result.skippedClosedPeriod += 1;
+        else throw error;
+      }
+    }
+    return result;
+  }
+
   excludeAccountingSource(input: T.ReviewAccountingSourceInput): Promise<T.AccountingSourcePosting> {
     return this.respond(() => {
       this.requireAccountingPosting();
@@ -11969,13 +12102,13 @@ export class MockGymOSApi implements GymOSApi {
   }
 
   getOperationalEmailSettings(): Promise<T.OperationalEmailActivationSettings> {
-    return this.respond(() => ({ enabledKinds: [...this.operationalEmailKinds], availableKinds: ["trial_request_confirmation", "trial_status", "payment_receipt", "support_acknowledgement", "support_reply", "support_resolved", "renewal_reminder", "membership_expiry", "pt_booking_confirmation", "pt_booking_reminder", "pt_booking_update", "pt_low_balance", "pt_package_paid"], configurableKinds: ["trial_request_confirmation", "trial_status", "payment_receipt", "support_acknowledgement", "support_reply", "support_resolved", "renewal_reminder", "membership_expiry", "pt_booking_confirmation", "pt_booking_reminder", "pt_booking_update", "pt_low_balance", "pt_package_paid"], mandatoryPlatformKinds: ["platform_invoice_issued", "platform_invoice_paid", "platform_invoice_past_due", "platform_subscription_suspended", "platform_subscription_cancelled"], liveWorkerEnabled: false, deliveryMode: "off", deliveryModeSource: "default", providerConfigured: false, webhookConfigured: false, ownerConfirmed: false, ...this.operationalEmailUpdate }));
+    return this.respond(() => ({ enabledKinds: [...this.operationalEmailKinds], availableKinds: ["trial_request_confirmation", "trial_status", "payment_receipt", "renewal_reminder", "membership_expiry", "pt_booking_confirmation", "pt_booking_reminder", "pt_booking_update", "pt_low_balance", "pt_package_paid"], configurableKinds: ["trial_request_confirmation", "trial_status", "payment_receipt", "renewal_reminder", "membership_expiry", "pt_booking_confirmation", "pt_booking_reminder", "pt_booking_update", "pt_low_balance", "pt_package_paid"], mandatoryPlatformKinds: ["support_acknowledgement", "support_reply", "support_resolved", "platform_invoice_issued", "platform_invoice_paid", "platform_invoice_past_due", "platform_subscription_suspended", "platform_subscription_cancelled"], liveWorkerEnabled: false, deliveryMode: "off", deliveryModeSource: "default", providerConfigured: false, webhookConfigured: false, ownerConfirmed: false, ...this.operationalEmailUpdate }));
   }
 
   updateOperationalEmailSettings(input: { enabledKinds: string[]; reason: string }): Promise<T.OperationalEmailActivationSettings> {
     return this.respond(() => {
       this.require("settings.manage");
-      const allowed = ["trial_request_confirmation", "trial_status", "payment_receipt", "support_acknowledgement", "support_reply", "support_resolved", "renewal_reminder", "membership_expiry", "pt_booking_confirmation", "pt_booking_reminder", "pt_booking_update", "pt_low_balance", "pt_package_paid"];
+      const allowed = ["trial_request_confirmation", "trial_status", "payment_receipt", "renewal_reminder", "membership_expiry", "pt_booking_confirmation", "pt_booking_reminder", "pt_booking_update", "pt_low_balance", "pt_package_paid"];
       const next = [...new Set(input.enabledKinds)];
       if (next.some((kind) => !allowed.includes(kind))) throw ApiError.of(ERR.VALIDATION, "Only gym-controlled member service email types can be configured here.");
       const nextKinds = new Set(next);
@@ -11984,7 +12117,7 @@ export class MockGymOSApi implements GymOSApi {
       const confirmedAt = nowISO();
       this.operationalEmailUpdate = { ownerConfirmed: true, ownerConfirmedAt: confirmedAt, ownerConfirmedBy: this.actor().name, updatedAt: confirmedAt, updatedBy: this.actor().name, reason: input.reason || undefined };
       this.audit({ category: "settings", action: "settings.operational_email.update", entityType: "organization", entityId: this.db.organization.id, entityLabel: this.db.organization.name, summary: `Enabled ${this.operationalEmailKinds.length} gym-controlled service email types`, reason: input.reason || undefined });
-      return { enabledKinds: [...this.operationalEmailKinds], availableKinds: allowed, configurableKinds: allowed, mandatoryPlatformKinds: ["platform_invoice_issued", "platform_invoice_paid", "platform_invoice_past_due", "platform_subscription_suspended", "platform_subscription_cancelled"], liveWorkerEnabled: false, deliveryMode: "off", deliveryModeSource: "default", providerConfigured: false, webhookConfigured: false, ...this.operationalEmailUpdate! };
+      return { enabledKinds: [...this.operationalEmailKinds], availableKinds: allowed, configurableKinds: allowed, mandatoryPlatformKinds: ["support_acknowledgement", "support_reply", "support_resolved", "platform_invoice_issued", "platform_invoice_paid", "platform_invoice_past_due", "platform_subscription_suspended", "platform_subscription_cancelled"], liveWorkerEnabled: false, deliveryMode: "off", deliveryModeSource: "default", providerConfigured: false, webhookConfigured: false, ...this.operationalEmailUpdate! };
     });
   }
 
@@ -12892,7 +13025,7 @@ export class MockGymOSApi implements GymOSApi {
   }
 
   listMyPlatformInvoices(): Promise<PlatformBillingInvoice[]> {
-    return this.respond(() => this.platformInvoices.filter((invoice) => invoice.gymId === PROVISIONED_MOCK_GYM_ID && invoice.status !== "draft").map((invoice) => ({ ...invoice })));
+    return this.respond(() => this.platformInvoices.filter((invoice) => invoice.gymId === PROVISIONED_MOCK_GYM_ID && invoice.status !== "draft" && !(invoice.status === "void" && invoice.planChange !== undefined && !invoice.paidAt)).map((invoice) => ({ ...invoice })));
   }
 
   getSubscriptionAgreementContext(options: { language?: "en" | "ar" } = {}): Promise<T.SubscriptionAgreementContext> {
@@ -13085,6 +13218,11 @@ export class MockGymOSApi implements GymOSApi {
     ]);
   }
 
+  resendPlatformEmail(deliveryId: T.UUID): Promise<{ id: T.UUID; status: T.PlatformEmailDelivery["status"] }> {
+    // The preview never sends mail and holds no failed message; the server only re-queues a failed one.
+    return this.respond(() => ({ id: deliveryId, status: "queued" as const }));
+  }
+
   resendPlatformAgreementCopies(input: T.ResendAgreementCopiesInput): Promise<T.ResendAgreementCopiesResult> {
     return this.respond(() => {
       const row = this.db.subscriptionAgreements.find((candidate) => candidate.id === input.agreementId);
@@ -13188,9 +13326,7 @@ export class MockGymOSApi implements GymOSApi {
     const branch = this.db.branches[0];
     if (!branch) return [];
     const coach = this.classCoaches[0];
-    const members = this.db.members.filter((member) => member.status === "active").slice(0, 3);
-    const roster = (count: number): T.ClassRosterEntry[] => members.slice(0, count).map((member, index) => ({ memberId: member.id, name: member.fullName, bookedAt: nowISO(), attended: index === 0 }));
-    const slot = (id: string, name: string, dayOfWeek: number, startMinute: number, durationMinutes: number, capacity: number, bookings: number, audience: T.ClassAudience = "mixed"): T.ClassSession => ({
+    const slot = (id: string, name: string, dayOfWeek: number, startMinute: number, durationMinutes: number, capacity: number, audience: T.ClassAudience = "mixed"): T.ClassSession => ({
       id,
       branchId: branch.id,
       name,
@@ -13201,20 +13337,18 @@ export class MockGymOSApi implements GymOSApi {
       durationMinutes,
       capacity,
       audience,
-      roster: roster(bookings),
-      attendedCount: roster(bookings).filter((entry) => entry.attended).length,
       createdAt: nowISO(),
       updatedAt: nowISO(),
     });
     return [
-      slot("class-hiit-am", "Morning HIIT", 0, 7 * 60, 60, 12, 2),
-      slot("class-strength", "Ladies Strength", 0, 18 * 60, 60, 10, 3, "women"),
-      slot("class-boxing", "Boxing Fundamentals", 2, 19 * 60, 90, 16, 1),
-      slot("class-mobility", "Mobility & Stretch", 4, 10 * 60, 45, 14, 0),
+      slot("class-hiit-am", "Morning HIIT", 0, 7 * 60, 60, 12),
+      slot("class-strength", "Ladies Strength", 0, 18 * 60, 60, 10, "women"),
+      slot("class-boxing", "Boxing Fundamentals", 2, 19 * 60, 90, 16),
+      slot("class-mobility", "Mobility & Stretch", 4, 10 * 60, 45, 14),
       // Friday and Saturday slots keep the member week view populated from
       // any starting weekday, matching a real gym's seven-day timetable.
-      slot("class-friday-flow", "Friday Flow Yoga", 5, 9 * 60, 60, 15, 1),
-      slot("class-open-gym", "Weekend Open Gym", 6, 10 * 60, 120, 30, 2),
+      slot("class-friday-flow", "Friday Flow Yoga", 5, 9 * 60, 60, 15),
+      slot("class-open-gym", "Weekend Open Gym", 6, 10 * 60, 120, 30),
     ];
   }
 
@@ -13226,7 +13360,7 @@ export class MockGymOSApi implements GymOSApi {
   }
 
   private classSessionView(session: T.ClassSession): T.ClassSession {
-    return { ...session, roster: session.roster.map((entry) => ({ ...entry })), attendedCount: session.roster.filter((entry) => entry.attended).length };
+    return { ...session };
   }
 
   private classSessionById(sessionId: string): T.ClassSession {
@@ -13275,7 +13409,6 @@ export class MockGymOSApi implements GymOSApi {
       if (input.sessionId && existing) {
         if (!this.branchIsVisible(existing.branchId)) throw ApiError.of(ERR.FORBIDDEN, "Your role cannot manage classes for this branch.");
         if (existing.branchId !== branch.id) throw ApiError.of(ERR.VALIDATION, "A class cannot move between branches.");
-        if (input.capacity < existing.roster.length) throw ApiError.of(ERR.VALIDATION, `Capacity cannot drop below the ${existing.roster.length} people already in the class.`, { message: { key: "apiErrors.classCapacity", params: { count: String(existing.roster.length) } } });
         // Upcoming dated classes carry bookings against the old numbers; the
         // timetable edit flows into them, and nobody loses a confirmed place.
         const scheduled = this.classOccurrences.filter((occurrence) => occurrence.templateId === existing.id && occurrence.status === "scheduled" && Date.parse(occurrence.startsAt) > Date.now());
@@ -13324,8 +13457,6 @@ export class MockGymOSApi implements GymOSApi {
         imageUrl: image?.url,
         imageAltText: image?.altText,
         notes: input.notes?.trim() || undefined,
-        roster: [],
-        attendedCount: 0,
         createdAt: now,
         updatedAt: now,
       };
@@ -13378,51 +13509,6 @@ export class MockGymOSApi implements GymOSApi {
       this.classCoaches = this.classCoaches.filter((candidate) => candidate.id !== coachId);
       for (const session of this.classSessions.filter((candidate) => candidate.coachId === coachId)) session.coachId = undefined;
       return { id: coachId };
-    });
-  }
-
-  addClassAttendee(input: T.ClassRosterInput): Promise<T.ClassSession> {
-    return this.respond(() => {
-      this.requireRosterPermission();
-      const session = this.classSessionById(input.sessionId);
-      const member = this.db.members.find((candidate) => candidate.id === input.memberId && candidate.status !== "archived");
-      if (!member) throw ApiError.of(ERR.NOT_FOUND, "Member not found.");
-      if (!session.roster.some((entry) => entry.memberId === member.id)) {
-        if (session.roster.length >= session.capacity) throw ApiError.of(ERR.VALIDATION, "This class is full.");
-        session.roster.push({ memberId: member.id, name: member.fullName, bookedAt: nowISO(), attended: false });
-        session.updatedAt = nowISO();
-        this.audit({ category: "operations", action: "classes.roster.add", entityType: "class_session", entityId: session.id, entityLabel: session.name, summary: `Added ${member.fullName} to ${session.name}` });
-      }
-      return this.classSessionView(session);
-    });
-  }
-
-  removeClassAttendee(input: T.ClassRosterInput): Promise<T.ClassSession> {
-    return this.respond(() => {
-      this.requireRosterPermission();
-      const session = this.classSessionById(input.sessionId);
-      const entry = session.roster.find((candidate) => candidate.memberId === input.memberId);
-      if (entry) {
-        session.roster = session.roster.filter((candidate) => candidate.memberId !== input.memberId);
-        session.updatedAt = nowISO();
-        this.audit({ category: "operations", action: "classes.roster.remove", entityType: "class_session", entityId: session.id, entityLabel: session.name, summary: `Removed ${entry.name} from ${session.name}` });
-      }
-      return this.classSessionView(session);
-    });
-  }
-
-  setClassAttendance(input: T.ClassAttendanceInput): Promise<T.ClassSession> {
-    return this.respond(() => {
-      this.requireRosterPermission();
-      const session = this.classSessionById(input.sessionId);
-      const entry = session.roster.find((candidate) => candidate.memberId === input.memberId);
-      if (!entry) throw ApiError.of(ERR.NOT_FOUND, "This member is not in the class.");
-      if (entry.attended !== input.attended) {
-        entry.attended = input.attended;
-        session.updatedAt = nowISO();
-        this.audit({ category: "operations", action: "classes.attendance.set", entityType: "class_session", entityId: session.id, entityLabel: session.name, summary: `${input.attended ? "Marked" : "Unmarked"} ${entry.name} ${input.attended ? "present in" : "for"} ${session.name}` });
-      }
-      return this.classSessionView(session);
     });
   }
 

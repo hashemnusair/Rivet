@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkpointForDays, consentForRenewalChannel, isRenewalQuietHours, nextRenewalQuietHoursEnd, renewalDedupeKey, renewalMessageSuppressionReason, renewalStopReason } from "./renewalPolicy";
+import { checkpointForDays, isRenewalQuietHours, memberContactConsent, nextRenewalQuietHoursEnd, renewalDedupeKey, renewalMessageSuppressionReason, renewalStopReason } from "./renewalPolicy";
 
 describe("renewal policy", () => {
   it("selects only the exact approved checkpoints", () => {
@@ -11,10 +11,20 @@ describe("renewal policy", () => {
   });
 
   it("requires attributable opt-in and preserves an explicit opt-out", () => {
-    expect(consentForRenewalChannel({ marketingOptIn: true }, "whatsapp").status).toBe("unknown");
-    expect(consentForRenewalChannel({ marketingPreference: { optedIn: true, source: "member_selected" } }, "whatsapp").status).toBe("explicit_opt_in");
-    expect(consentForRenewalChannel({ marketingPreferenceStatus: "explicit_opt_out" }, "sms").channelOptedOut).toBe(true);
-    expect(consentForRenewalChannel({ marketingPreference: { optedIn: true, source: "member_selected" }, smsOptedOut: true }, "sms").status).toBe("explicit_opt_out");
+    expect(memberContactConsent({ marketingOptIn: true }).status).toBe("unknown");
+    expect(memberContactConsent({ marketingPreference: { optedIn: true, source: "member_selected" } }).status).toBe("explicit_opt_in");
+    expect(memberContactConsent({ marketingPreferenceStatus: "explicit_opt_out" })).toMatchObject({ status: "explicit_opt_out", optedOut: true });
+    expect(memberContactConsent({ marketingOptIn: false }).optedOut).toBe(true);
+    expect(memberContactConsent({ marketingPreference: { optedIn: true, source: "member_selected" } }).optedOut).toBe(false);
+  });
+
+  it("keeps honouring per-member flags stored by the retired WhatsApp journey", () => {
+    expect(memberContactConsent({ marketingPreference: { optedIn: true, source: "member_selected" }, whatsappOptedOut: true })).toMatchObject({ status: "explicit_opt_out", optedOut: true });
+    expect(memberContactConsent({ marketingPreference: { optedIn: true, source: "member_selected" }, whatsappMarketingOptOut: true }).optedOut).toBe(true);
+    expect(memberContactConsent({ whatsappOptIn: true })).toMatchObject({ status: "explicit_opt_in", source: "member_channel_selected", optedOut: false });
+    expect(memberContactConsent({ whatsappMarketingOptIn: true }).status).toBe("explicit_opt_in");
+    // Flags for the never-built SMS channel are not consent.
+    expect(memberContactConsent({ marketingPreference: { optedIn: true, source: "member_selected" }, smsOptedOut: true }).status).toBe("explicit_opt_in");
   });
 
   it("returns safe message suppression reasons", () => {
@@ -25,11 +35,11 @@ describe("renewal policy", () => {
   });
 
   it("deduplicates by tenant, membership term, checkpoint, channel, and policy", () => {
-    const key = renewalDedupeKey({ organizationId: "org-a", membershipId: "membership-a", membershipEndDate: "2026-08-26", checkpoint: "14_day", channel: "whatsapp" });
-    expect(key).toBe("renewal:org-a:membership-a:2026-08-26:14_day:whatsapp:renewal-policy-v1");
-    expect(key).toBe(renewalDedupeKey({ organizationId: "org-a", membershipId: "membership-a", membershipEndDate: "2026-08-26", checkpoint: "14_day", channel: "whatsapp" }));
-    expect(key).not.toBe(renewalDedupeKey({ organizationId: "org-a", membershipId: "membership-a", membershipEndDate: "2026-09-26", checkpoint: "14_day", channel: "whatsapp" }));
-    expect(key).not.toBe(renewalDedupeKey({ organizationId: "org-b", membershipId: "membership-a", membershipEndDate: "2026-08-26", checkpoint: "14_day", channel: "whatsapp" }));
+    const key = renewalDedupeKey({ organizationId: "org-a", membershipId: "membership-a", membershipEndDate: "2026-08-26", checkpoint: "1_day_call", channel: "staff_task" });
+    expect(key).toBe("renewal:org-a:membership-a:2026-08-26:1_day_call:staff_task:renewal-policy-v1");
+    expect(key).toBe(renewalDedupeKey({ organizationId: "org-a", membershipId: "membership-a", membershipEndDate: "2026-08-26", checkpoint: "1_day_call", channel: "staff_task" }));
+    expect(key).not.toBe(renewalDedupeKey({ organizationId: "org-a", membershipId: "membership-a", membershipEndDate: "2026-09-26", checkpoint: "1_day_call", channel: "staff_task" }));
+    expect(key).not.toBe(renewalDedupeKey({ organizationId: "org-b", membershipId: "membership-a", membershipEndDate: "2026-08-26", checkpoint: "1_day_call", channel: "staff_task" }));
   });
 
   it("defers during tenant quiet hours and returns the next safe minute", () => {

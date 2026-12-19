@@ -6,7 +6,7 @@ import { useLocale, useT } from "@/lib/i18n/provider";
 import Link from "next/link";
 import { AssistanceLink } from "@/features/assist/assistance-link";
 import { Check, Pencil, Plus, UserPlus } from "lucide-react";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { ApiError, isApiError, localizeApiError } from "@/lib/api/errors";
 import { qk } from "@/lib/api/keys";
@@ -14,7 +14,7 @@ import { useApiMutation, useApiQuery, useInvalidate } from "@/lib/hooks/use-api"
 import { PERMISSIONS } from "@/lib/domain/permissions";
 import type { Branch, NotificationSettings, PaymentMethod, RoleKey, StaffUser, Zone, ZoneKind } from "@/lib/domain/types";
 import { useApp } from "@/lib/providers/app-providers";
-import { money, parseMoneyInput, toMajorString, toWesternDigits } from "@/lib/utils/money";
+import { money, parseMoneyInput, toMajorString } from "@/lib/utils/money";
 import { cn } from "@/lib/utils/cn";
 import { useFormat } from "@/lib/i18n/format";
 import { latinDigits } from "@/lib/utils/text";
@@ -67,6 +67,7 @@ export function OrganizationSection() {
   const org = settingsQuery.data?.organization;
   const [form, setForm] = useState({ name: "", timezone: "", locale: "", phoneCountryCallingCode: "962", defaultLanguage: "en" as "en" | "ar" });
   const [baseline, setBaseline] = useState<typeof form | null>(null);
+  const [confirmTimezone, setConfirmTimezone] = useState(false);
   const dirty = Boolean(baseline && JSON.stringify(form) !== JSON.stringify(baseline));
   const dirtyRef = useRef(dirty);
   useEffect(() => { dirtyRef.current = dirty; }, [dirty]);
@@ -88,9 +89,15 @@ export function OrganizationSection() {
   if (settingsQuery.isLoading) return <SettingsSection title={t("settingsCore.text008")} description={ORGANIZATION_DESCRIPTION}><Skeleton className="h-64 w-full" /></SettingsSection>;
   if (settingsQuery.isError) return <SettingsSection title={t("settingsCore.text008")} description={ORGANIZATION_DESCRIPTION}><ErrorState layout="section" onRetry={() => settingsQuery.refetch()} /></SettingsSection>;
 
-  const commit = async () => {
+  const timezoneChanged = Boolean(baseline && form.timezone !== baseline.timezone);
+  const saveNow = async () => {
     await save.mutateAsync();
     setBaseline(form);
+  };
+  // A new time zone moves the day boundary of every total, so ask first.
+  const commit = async () => {
+    if (timezoneChanged) { setConfirmTimezone(true); return; }
+    await saveNow();
   };
   const nameMissing = form.name.trim().length === 0;
   const callingCodeInvalid = !isValidCountryCallingCode(form.phoneCountryCallingCode);
@@ -116,6 +123,18 @@ export function OrganizationSection() {
         onDiscard={() => { if (baseline) setForm(baseline); }}
         saveLabel={t("settingsCore.text027")}
       />
+      <Dialog open={confirmTimezone} onOpenChange={setConfirmTimezone}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t("settingsCore.timezoneChangeTitle")}</DialogTitle>
+            <DialogDescription>{t("settingsCore.timezoneChangeBody")}</DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="secondary" onClick={() => setConfirmTimezone(false)}>{t("common.action.cancel")}</Button>
+            <Button loading={save.isPending} onClick={() => { void saveNow().then(() => setConfirmTimezone(false), () => setConfirmTimezone(false)); }}>{t("settingsCore.timezoneChangeConfirm")}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </SettingsSection>
   );
 }
@@ -1028,18 +1047,18 @@ export function PaymentsSection() {
 }
 
 // ---------------------------------------------------------------------------
-// Receipts & tax
+// Receipts
+// The tax rate is stored but no receipt prints it yet, so no field is shown for it.
 // ---------------------------------------------------------------------------
 
 export function ReceiptsSection() {
   const RECEIPTS_DESCRIPTION_KEY = "settingsCore.text109";
   const t = useT();
-  const taxInputId = useId();
   const RECEIPTS_DESCRIPTION = t(RECEIPTS_DESCRIPTION_KEY);
   const invalidate = useInvalidate();
   const settingsQuery = useApiQuery(qk.settings, (api) => api.getOrganizationSettings());
   const org = settingsQuery.data?.organization;
-  const [form, setForm] = useState({ receiptPrefix: "R-", receiptFooter: "", taxRatePercent: "0" });
+  const [form, setForm] = useState({ receiptPrefix: "R-", receiptFooter: "" });
   const [baseline, setBaseline] = useState<typeof form | null>(null);
   const dirty = Boolean(baseline && JSON.stringify(form) !== JSON.stringify(baseline));
   const dirtyRef = useRef(dirty);
@@ -1047,17 +1066,13 @@ export function ReceiptsSection() {
 
   useEffect(() => {
     if (!org || dirtyRef.current) return;
-    const next = { receiptPrefix: org.receiptPrefix, receiptFooter: org.receiptFooter, taxRatePercent: String(org.taxRatePercent) };
+    const next = { receiptPrefix: org.receiptPrefix, receiptFooter: org.receiptFooter };
     setForm(next);
     setBaseline(next);
   }, [org]);
 
-  const tax = readSettingsNumber(form.taxRatePercent, { min: 0, max: 30, decimalPlaces: "any" });
   const save = useApiMutation(
-    (api) => {
-      if (tax === null) throw ApiError.of("VALIDATION_ERROR", "Check the highlighted fields and try again.", { message: { key: "apiErrors.validation" } });
-      return api.updateOrganizationSettings({ receiptPrefix: form.receiptPrefix, receiptFooter: form.receiptFooter, taxRatePercent: tax });
-    },
+    (api) => api.updateOrganizationSettings({ receiptPrefix: form.receiptPrefix, receiptFooter: form.receiptFooter }),
     {
       onSuccess: async () => {
         toast.success(t("settingsCore.text110"));
@@ -1070,13 +1085,12 @@ export function ReceiptsSection() {
   if (settingsQuery.isError) return <SettingsSection title={t("settingsCore.text111")} description={RECEIPTS_DESCRIPTION}><ErrorState layout="section" onRetry={() => settingsQuery.refetch()} /></SettingsSection>;
 
   const commit = async () => {
-    if (tax === null || !form.receiptPrefix.trim()) return;
+    if (!form.receiptPrefix.trim()) return;
     await save.mutateAsync();
     setBaseline(form);
   };
-  const taxInvalid = tax === null;
   const prefixInvalid = form.receiptPrefix.trim().length === 0;
-  const saveDisabledReason = prefixInvalid ? t("settingsCore.text112") : taxInvalid ? t("settingsCore.text113") : undefined;
+  const saveDisabledReason = prefixInvalid ? t("settingsCore.text112") : undefined;
 
   return (
     <SettingsSection title={t("settingsCore.text111")} description={RECEIPTS_DESCRIPTION}>
@@ -1084,9 +1098,6 @@ export function ReceiptsSection() {
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label={t("settingsCore.text116")} required hint={t("settingsCore.text117")} error={prefixInvalid ? t("settingsCore.text112") : undefined}>
             <Input value={form.receiptPrefix} aria-invalid={prefixInvalid || undefined} onChange={(e) => setForm((f) => ({ ...f, receiptPrefix: e.target.value }))} className="w-32 font-mono" maxLength={6} />
-          </Field>
-          <Field htmlFor={taxInputId} label={t("settingsCore.text118")} hint={t("settingsCore.text119")} error={taxInvalid ? t("settingsCore.text120") : undefined}>
-            <SettingsUnitInput id={taxInputId} aria-describedby={`${taxInputId}-${taxInvalid ? "error" : "hint"}`} unit="%" type="text" dir="ltr" aria-label={t("settingsCore.text118")} inputMode="decimal" className="w-32" aria-invalid={taxInvalid || undefined} value={form.taxRatePercent} onChange={(e) => setForm((f) => ({ ...f, taxRatePercent: toWesternDigits(e.target.value) }))} />
           </Field>
         </div>
         <Field label={t("settingsCore.text121")} hint={t("settingsCore.text122")} className="mt-4"><Textarea rows={2} value={form.receiptFooter} onChange={(e) => setForm((f) => ({ ...f, receiptFooter: e.target.value }))} /></Field>
@@ -1130,7 +1141,7 @@ export function NotificationsSection() {
       renewalRecoveryEnabled: notifications.renewalRecoveryEnabled === true,
       automationDeliveryMode: "sandbox",
       quietHoursStart: notifications.quietHoursStart ?? "22:00",
-      quietHoursEnd: notifications.quietHoursEnd ?? "07:00",
+      quietHoursEnd: notifications.quietHoursEnd ?? "08:00",
     };
     setForm(next);
     setBaseline(next);

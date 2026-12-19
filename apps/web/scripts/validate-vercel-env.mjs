@@ -60,6 +60,9 @@ export function validateProductionEnv(env = process.env) {
   ];
   for (const name of required) if (!hasValue(env, name)) missing.push(name);
   if (env.NEXT_PUBLIC_DATA_MODE !== "convex") missing.push("NEXT_PUBLIC_DATA_MODE (must be convex for Production)");
+  // Arabic is approved and shipped, but the build only includes it while this
+  // is 1. A dropped variable would ship an English-only site with no failing check.
+  if (env.NEXT_PUBLIC_RIVET_ARABIC !== "1") missing.push("NEXT_PUBLIC_RIVET_ARABIC (must be 1 for Production: Arabic is shipped)");
   if (env.NEXT_PUBLIC_RIVET_DEPLOYMENT_CLASS === "preview") missing.push("NEXT_PUBLIC_RIVET_DEPLOYMENT_CLASS (must not be preview for Production)");
   if (env.NEXT_PUBLIC_RIVET_DEMO_AUTH === "1") missing.push("NEXT_PUBLIC_RIVET_DEMO_AUTH (must not be enabled for Production)");
   if (env.RIVET_PUBLIC_REQUEST_ALLOW_FALLBACK === "1") missing.push("RIVET_PUBLIC_REQUEST_ALLOW_FALLBACK (must not be enabled for Production)");

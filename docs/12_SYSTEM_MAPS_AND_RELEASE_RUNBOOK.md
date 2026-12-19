@@ -1,5 +1,30 @@
 # 12 — System Maps and Release Runbook
 
+## Launch checklist
+
+As of 19 December 2026 this is the go/no-go list. The [review](launch-review/2026-12-19/README.md) records the original findings. Record the date, responsible person, release revision and redacted results in [CURRENT_STATE](../CURRENT_STATE.md) before marking a check complete. Roles below describe who can verify each item. Founder assignments are pending.
+
+- [ ] **Founders and release operator** · Confirm backup owner, cadence, retention, latest successful snapshot and acceptable data loss. Complete the [isolated restore rehearsal](#restore-rehearsal) and time recovery. [REL-01](launch-review/2026-12-19/REL.md#rel-01-backup-and-restore-have-never-been-proven)
+- [ ] **Release operator** · Verify tenant capacity, public form limits, edge protection, operator MFA, redacted alerts and on-call routing. Exercise a test alert and confirm receipt. [Security review](launch-review/2026-12-19/SEC.md)
+- [ ] **Engineering** · Reconcile unresolved launch findings, run CI on the exact release, check bilingual build, backend compatibility, rollback and post-deploy health. [Release review](launch-review/2026-12-19/REL.md)
+- [ ] **Founders and pilot gym** · Verify real Clerk access for owner, reception, trainer and member. Complete a two-device operating day including receipt, refund, shift close, audit and membership date checks. [Pilot scenarios](13_PRODUCT_AND_OPERATIONS_TODO.md)
+- [ ] **Finance owner** · In Production open platform console → Billing → Where gyms pay. Compare the approved CliQ alias and bank details with a current invoice PDF and the signed-in gym owner's /billing page. Record only pass/fail per surface. Resolve missing or mismatched details before collecting payments. [REL-08](launch-review/2026-12-19/REL.md)
+- [ ] **Founders and counsel** · Confirm legal identity, tax, website offer, activation and suspension rules, Terms and Agreement 1.4, Privacy 1.2 and Arabic copy. [Commercial decisions](19_GO_LIVE_MESSAGING_EMAIL_LEGAL_PRICING.md)
+- [ ] **Messaging owner** · Confirm service email defaults and verify bilingual receipts, invoices and agreements in controlled Gmail and Outlook inboxes, delivery callbacks and suppression. [Messaging review](launch-review/2026-12-19/MSG.md)
+- [ ] **Hashem and product owner** · Verify mobile landing scroll, member app on iPhone and Android, refreshed visual references and bilingual acceptance. [UI backlog](13_PRODUCT_AND_OPERATIONS_TODO.md)
+- [ ] **Billing owner, before enabling cards** · Exercise Polar sandbox renewal timing, plan changes, failures and duplicate handling. Confirm a single authorized pilot payment reconciles before broad rollout. [Billing review](launch-review/2026-12-19/SUB.md)
+- [ ] **Product owner, before enabling AI** · Approve budgets and complete live acceptance. Keep disabled pending sign-off. [AI backlog](13_PRODUCT_AND_OPERATIONS_TODO.md)
+
+## Verifying the December launch changes
+
+These steps apply to the new build. They do not certify the currently deployed release.
+
+1. After the backup check, confirm the intended revision passed CI and review the guarded Convex dry run for schema and index changes. Release the backend first. Wait for indexes to finish building before switching traffic to a client that needs them. On the web release, check `/api/health` for `deployOrder: in_step`. A healthy HTTP response with `backend_behind` still requires a release correction.
+2. In the provider dashboard, preserve the existing approved operational email kinds. Confirm that `RIVET_OPERATIONAL_EMAIL_GLOBAL_TYPES` includes `demo_request_internal`, `demo_request_received_applicant`, `platform_payment_submitted_internal`, `platform_provisioning_failed_internal` and `platform_approval_unprovisioned_internal` for the corresponding notifications. Review the monitored `RIVET_APPLICATION_RECIPIENTS` inbox and the optional `RIVET_PAYMENT_RECIPIENTS` override. The override routes all three operator alerts. A queued record marked suppressed does not reach an inbox. Check configuration **names only** from the CLI using `pnpm convex:env:names -- --prod`.
+3. In an isolated environment, verify one demo confirmation, its internal copy, a payment notice, and a provisioning failure alert with controlled inboxes. Retry each request and check for duplicate mail and notifications. Confirm approved templates, language, actual delivery and callback status. In the original signup tab, amend a pending plan. In a fresh session, confirm the same contact details cannot change it or disclose its plan.
+4. Add a second uptime monitor for `/api/health/jobs` and send a test alert to both designated responders. Confirm that billing has run at least once and email delivery is enabled where expected. A deliberately disabled job can report HTTP 200. Investigate `never_run` or `stale` in the billing cron, `failing` in the platform audit under `subscription.reconcile.failed`, and `backlog` in the operational email queue. Check the next scheduled run after resolving the cause. Never replay a payment to clear an alert.
+5. Verify webhook delivery and suppression in the provider dashboard separately. The queue check cannot establish that callbacks are arriving. Decide on an error reporting service, confirm redaction with a synthetic event and record the responder, alert time and acknowledgement in [CURRENT_STATE](../CURRENT_STATE.md).
+
 ## Public site · 14 December 2026 · release procedure
 
 The public host serves the root, `/ar`, signup and legal pages. The home
@@ -24,7 +49,7 @@ A web rollback can leave the new table in place.
 3. Check both languages, the photo controls and stack with reduced motion,
    the member directory, the annual plan link into signup and the existing
    signed-in handoff. Preserve inbound fragments including `#product`, `#day`,
-   `#accountability`, `#region`, `#member`, `#pricing` and `#contact`.
+   `#accountability`, `#network`, `#member`, `#pricing` and `#contact`.
 4. From `apps/web` run `pnpm typecheck`, `pnpm convex:typecheck`, `pnpm lint`,
    `pnpm test` and `pnpm build`. Against an isolated mock build, run
    `PLAYWRIGHT_SERVER_MODE=start pnpm exec playwright test e2e/landing*.spec.ts e2e/two-plan-pricing.spec.ts e2e/page-motion.spec.ts e2e/public-experience.spec.ts e2e/arabic-browser-verification.spec.ts`.
@@ -249,7 +274,9 @@ Clerk sign-in errors, and Resend bounces once email is live.
 Record each rollback in CURRENT_STATE: what, when (UTC), who, the deployment ids, and
 how it was verified.
 
-**Restore rehearsal** (open in docs/13; run once before the pilot, then quarterly).
+### Restore rehearsal
+
+Run before the pilot and quarterly thereafter. Use an empty restricted target with scheduled work paused and no external delivery, payment or production identity credentials. Confirm the target deployment independently before importing. If isolation cannot be guaranteed, stop. Record UTC snapshot time, size, file coverage, restore start and finish, discrepancies, cleanup and next rehearsal date. Keep personal data and download links out of the evidence.
 
 1. Production: Convex dashboard → `descriptive-meerkat-589` → Settings → Backup &
    Restore → export a snapshot (with file storage). Note the time and size.
@@ -2445,7 +2472,7 @@ PT always belongs to one gym tenant. An active, unfrozen membership must cover t
 | `RESEND_REPLY_TO_EMAIL` | — | — | — | Optional verified reply-to for gym-application mail only; defaults to `hello@rivetjo.com` | — |
 | `RESEND_WEBHOOK_SECRET` | — | — | — | Resend signing secret | — |
 | `RIVET_APPLICATION_RECIPIENTS` | — | — | — | Partner recipient list | — |
-| `RIVET_OPERATIONAL_EMAIL_LIVE` | `false` | — | — | Deprecated alias: `true` means `live` only while `RIVET_EMAIL_MODE` is unset | — |
+| `RIVET_OPERATIONAL_EMAIL_LIVE` | `false` | — | — | Retired. The mode must be set explicitly. The old flag alone leaves delivery off | — |
 | `RIVET_EMAIL_MODE` | Absent (`off`) | `sandbox` if email is exercised | `allowlist` until go-live, then `live` | Authoritative email go-live flag: `off`, `sandbox`, `allowlist`, `live`; unrecognised values mean `off` | `sandbox` |
 | `RIVET_EMAIL_SANDBOX_TO` | — | Catch-all inbox | — | Required in `sandbox` mode; every email is redirected here | Catch-all inbox |
 | `RIVET_ALLOW_DEMO_SEED` | `1` to use the seeded demo gym | `1` if the seeded gym is used | **Never set** | Fail-closed switch for demo fixtures (`convex/demoSeedGuard.ts`): without it `seed:seedDemoTenant` refuses to run and a `seed:` fixture account cannot be claimed by an email match | `1` |
@@ -2509,6 +2536,8 @@ PT always belongs to one gym tenant. An active, unfrozen membership must cover t
 - The lint gate runs a repository audit for common environment dumps and secret-bearing diagnostic patterns.
 
 ### Phase A — Operator dashboard verification
+
+> Historical procedure. The [launch checklist](#launch-checklist) supersedes the checkboxes and rollout instructions below. Operational mail went live on 10 November. Do not reset it to allowlist based on this record.
 
 Complete this phase before asking an agent to run staging or production checks. Do not paste values into chat; report only `yes`, `no`, `missing`, or `mismatch`.
 
@@ -2710,7 +2739,7 @@ Use this only after completing the value-free Phase A report above:
 
 ```text
 Read AGENTS.md, CURRENT_STATE.md, docs/09_DECISIONS_AND_OPEN_QUESTIONS.md,
-docs/10_CONVEX_INTEGRATION_COMPLETION_PLAN.md, and
+docs/history/10_CONVEX_INTEGRATION_COMPLETION_PLAN.md, and
 docs/12_SYSTEM_MAPS_AND_RELEASE_RUNBOOK.md before acting.
 
 We are in release verification, not feature development. The product owner has
@@ -2762,7 +2791,7 @@ Stop and ask the product owner before proceeding if:
 1. `AGENTS.md`
 2. `CURRENT_STATE.md`
 3. `docs/09_DECISIONS_AND_OPEN_QUESTIONS.md`
-4. `docs/10_CONVEX_INTEGRATION_COMPLETION_PLAN.md`
+4. `docs/history/10_CONVEX_INTEGRATION_COMPLETION_PLAN.md`
 5. `apps/web/.env.example`
 6. `.github/workflows/ci.yml`
 7. `apps/web/src/lib/api/GymOSApi.ts`

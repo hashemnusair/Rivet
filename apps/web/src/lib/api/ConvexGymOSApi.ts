@@ -47,8 +47,13 @@ import type {
   EntryPass,
   ProvisionGymInput,
   GymProvisioningResult,
+  ResendOwnerInvitationInput,
+  ResendOwnerInvitationResult,
   UpdatePlatformGymInput,
   ArchivePlatformGymInput,
+  PlatformAuditPage,
+  PlatformAuditQuery,
+  RestorePlatformGymInput,
   UpdatePlatformPlanInput,
   CreatePlatformInvoiceInput,
   RecordPlatformInvoicePaymentInput,
@@ -102,6 +107,7 @@ export interface ConvexTransport {
   action(reference: typeof api.gymApplications.submit, args: SubmitGymApplicationInput): Promise<unknown>;
   action(reference: typeof api.gymApplications.review, args: ReviewGymApplicationInput & { correlationId: string }): Promise<unknown>;
   action(reference: typeof api.platformProvisioningAction.provision, args: ProvisionGymInput & { correlationId: string }): Promise<unknown>;
+  action(reference: typeof api.platformProvisioningAction.resendOwnerInvitation, args: ResendOwnerInvitationInput & { correlationId: string }): Promise<unknown>;
   action(reference: typeof api.invitations.send, args: InvitationActionArgs): Promise<unknown>;
   action(reference: typeof api.aiActions.prepare, args: { operation: "extract_note" | "interpret_revision" | "interpret_filters"; input: Record<string, unknown>; organizationId?: string; activeBranchId?: string; correlationId: string }): Promise<unknown>;
   action(reference: typeof api.aiChat.respond, args: { messageId: string; organizationId?: string; activeBranchId?: string; correlationId: string }): Promise<unknown>;
@@ -572,6 +578,7 @@ export class ConvexGymOSApi implements GymOSApi {
   createPromoCode(input: CreatePromoCodeInput): Promise<PlatformCommerceView> { return this.mutatePlatform("platform.promo.create", input); }
   setPromoCodeActive(input: { promoId: string; active: boolean; reason: string }): Promise<PlatformCommerceView> { return this.mutatePlatform("platform.promo.set_active", input); }
   rejectPlatformInvoicePayment(input: { invoiceId: string; reason: string }): Promise<PlatformBillingInvoice> { return this.mutatePlatform("platform.invoice.payment_reject", input); }
+  clearPlatformInvoiceCardReview(input: { invoiceId: string; reason: string }): Promise<PlatformBillingInvoice> { return this.mutatePlatform("platform.invoice.card_review_clear", input); }
   getBillingCheckout(organizationId?: string): Promise<BillingCheckout> { return this.query("billing.checkout", { organizationId }); }
   submitPlatformPayment(input: SubmitPlatformPaymentInput): Promise<BillingCheckout> { return this.mutate("billing.payment.submit", input); }
   requestPaymentCorrection(input: { invoiceId: string; reason: string; organizationId?: string }): Promise<BillingCheckout> { return this.mutate("billing.payment.correction_request", input); }
@@ -630,6 +637,14 @@ export class ConvexGymOSApi implements GymOSApi {
       throw error instanceof ApiError ? error : errorFromConvex(error);
     }
   }
+  async resendOwnerInvitation(input: ResendOwnerInvitationInput): Promise<ResendOwnerInvitationResult> {
+    try {
+      if (!this.transport) throw ApiError.of(ERR.CONFIGURATION, "Convex is not configured for this deployment.");
+      return await this.transport.action(api.platformProvisioningAction.resendOwnerInvitation, { ...input, correlationId: correlationId() }) as ResendOwnerInvitationResult;
+    } catch (error) {
+      throw error instanceof ApiError ? error : errorFromConvex(error);
+    }
+  }
   /**
    * Platform subscription controls are scoped to the authenticated platform
    * operator, not to whichever gym workspace was last selected in the app.
@@ -638,6 +653,9 @@ export class ConvexGymOSApi implements GymOSApi {
    */
   updatePlatformGym(input: UpdatePlatformGymInput): Promise<MarketplaceGym> { return this.mutatePlatform("platform.gym.update", input); }
   async archivePlatformGym(input: ArchivePlatformGymInput): Promise<void> { await this.mutatePlatform("platform.gym.archive", input); }
+  async restorePlatformGym(input: RestorePlatformGymInput): Promise<void> { await this.mutatePlatform("platform.gym.restore", input); }
+  async recordPlatformGymView(gymId: string): Promise<void> { await this.mutatePlatform("platform.gym.view_record", { gymId }); }
+  listPlatformAudit(query: PlatformAuditQuery = {}): Promise<PlatformAuditPage> { return this.query("platform.audit.list", query); }
   publishPlatformGymProfile(input: { gymId: string; reason: string }): Promise<{ id: string; publishedVersion: number }> { return this.mutatePlatform("platform.gym.profile.publish", input); }
   updatePlatformPlan(input: UpdatePlatformPlanInput): Promise<PlatformSaasPlan> { return this.mutate("platform.plan.update", input); }
   createPlatformInvoice(input: CreatePlatformInvoiceInput): Promise<PlatformBillingInvoice> { return this.mutate("platform.invoice.create", input); }
@@ -826,6 +844,7 @@ export class ConvexGymOSApi implements GymOSApi {
   listAccountingSourcePostings(query: T.AccountingSourcePostingQuery = {}): Promise<T.Page<T.AccountingSourcePosting>> { return this.query("accounting.source_postings.list", query); }
   refreshAccountingSourceQueue(input: T.RefreshAccountingSourceQueueInput = {}): Promise<T.RefreshAccountingSourceQueueResult> { return this.mutate("accounting.source_postings.refresh", input); }
   postAccountingSource(input: T.PostAccountingSourceInput): Promise<T.AccountingSourcePosting> { return this.mutate("accounting.source.post", input); }
+  postReadyAccountingSources(input: T.PostReadyAccountingSourcesInput = {}): Promise<T.PostReadyAccountingSourcesResult> { return this.mutate("accounting.source.post_ready", input); }
   excludeAccountingSource(input: T.ReviewAccountingSourceInput): Promise<T.AccountingSourcePosting> { return this.mutate("accounting.source.exclude", input); }
   reconsiderAccountingSource(input: T.ReviewAccountingSourceInput): Promise<T.AccountingSourcePosting> { return this.mutate("accounting.source.reconsider", input); }
   reverseAccountingEntry(entryId: T.UUID, input: { reason: string; idempotencyKey: string }): Promise<T.AccountingJournalEntryDetail> { return this.mutate("accounting.entry.reverse", { entryId, ...input }); }
@@ -912,6 +931,7 @@ export class ConvexGymOSApi implements GymOSApi {
   getPlatformAgreement(agreementId: T.UUID): Promise<T.SubscriptionAgreement> { return this.query("platform.agreement.get", { agreementId }); }
   revealPlatformAgreementId(input: T.RevealAgreementIdInput): Promise<T.RevealAgreementIdResult> { return this.mutate("platform.agreement.reveal_id", input); }
   listPlatformEmailDeliveries(): Promise<T.PlatformEmailDelivery[]> { return this.query("platform.email.deliveries", {}); }
+  resendPlatformEmail(deliveryId: T.UUID): Promise<{ id: T.UUID; status: T.PlatformEmailDelivery["status"] }> { return this.mutate("platform.email.resend", { deliveryId }); }
   resendPlatformAgreementCopies(input: T.ResendAgreementCopiesInput): Promise<T.ResendAgreementCopiesResult> { return this.mutate("platform.agreement.resend_copies", input); }
   countersignPlatformAgreement(input: T.CountersignAgreementInput): Promise<T.SubscriptionAgreement> { return this.mutate("platform.agreement.countersign", input); }
   voidPlatformAgreement(input: T.VoidAgreementInput): Promise<T.SubscriptionAgreement> { return this.mutate("platform.agreement.void", input); }
@@ -933,9 +953,6 @@ export class ConvexGymOSApi implements GymOSApi {
   listClassSessions(query: T.ClassSessionQuery): Promise<T.ClassSession[]> { return this.query("classes.sessions.list", query); }
   upsertClassSession(input: T.UpsertClassSessionInput): Promise<T.ClassSession> { return this.mutate("classes.session.upsert", input); }
   deleteClassSession(input: { sessionId: T.UUID; reason: string }): Promise<{ id: T.UUID }> { return this.mutate("classes.session.delete", input); }
-  addClassAttendee(input: T.ClassRosterInput): Promise<T.ClassSession> { return this.mutate("classes.roster.add", input); }
-  removeClassAttendee(input: T.ClassRosterInput): Promise<T.ClassSession> { return this.mutate("classes.roster.remove", input); }
-  setClassAttendance(input: T.ClassAttendanceInput): Promise<T.ClassSession> { return this.mutate("classes.attendance.set", input); }
   listClassOccurrences(query: T.ClassOccurrenceQuery): Promise<T.ClassOccurrence[]> { return this.query("classes.occurrences.list", query); }
   getClassCalendarBounds(): Promise<{ startHour?: number; endHour?: number }> { return this.query("classes.calendar", {}); }
   getCustomerClassExperience(membershipId: T.UUID): Promise<T.CustomerClassExperience> { return this.query("customer.classes", { membershipId }); }
@@ -973,7 +990,8 @@ export class ConvexGymOSApi implements GymOSApi {
   listPendingApprovals(): Promise<T.AuditEvent[]> { return this.query("approvals.list"); }
   async reviewApproval(auditEventId: T.UUID, input: { decision: "approved" | "rejected"; note?: string }): Promise<void> { await this.mutate("approvals.review", { auditEventId, ...input }); }
 
-  async resetDemo(): Promise<void> { await this.mutate("demo.reset"); }
+  /** Demo data exists only in the mock API; the server has nothing to reset. */
+  async resetDemo(): Promise<void> { throw ApiError.of(ERR.CONFIGURATION, "Demo reset is available only in explicit mock mode."); }
   setBehavior(_behavior: Partial<MockBehavior>): void {
     // Convex owns latency, failure injection and persistence. Demo controls are
     // intentionally unavailable outside MockGymOSApi.

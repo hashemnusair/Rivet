@@ -139,7 +139,7 @@ export function renewalInvoiceData(input: {
     issuedAt: iso(now),
     dueAt: iso(input.dueAt),
     periodStart: iso(boundary),
-    periodEnd: iso(termEnd(boundary, interval)),
+    periodEnd: iso(termEnd(boundary, interval, organization.billingAnchorDay)),
     cycleKey: renewalCycleKey(organization, interval, boundary),
     billingInterval: interval,
     addOns,

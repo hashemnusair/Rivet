@@ -3,10 +3,12 @@ import { DEFAULT_LOCALE, isLocale, type Locale } from "./locale";
 export * from "./locale";
 
 /**
- * Arabic stays hidden from real customers until the founders' terminology list
- * is applied. It is available when `NEXT_PUBLIC_RIVET_ARABIC=1`, or in the
- * mock/demo preview (the same condition that shows the demo controls).
- * Everything else behaves exactly as before: English, no switch, no cookie read.
+ * Arabic is approved and shipped (3 October 2026). The build includes it when
+ * `NEXT_PUBLIC_RIVET_ARABIC=1`, or in the mock/demo preview (the same
+ * condition that shows the demo controls). Without it the build is English
+ * only: no switch, no cookie read. The Production build check
+ * (`scripts/validate-vercel-env.mjs`) refuses a build without the variable,
+ * so it cannot be dropped unnoticed.
  *
  * Every `process.env.X` is a literal member expression so Next inlines it into
  * the client bundle.

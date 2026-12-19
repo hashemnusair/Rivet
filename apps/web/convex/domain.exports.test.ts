@@ -127,6 +127,9 @@ describe("tenant data exports", () => {
     expect(first.content).toContain('"Doe, ""Jane"""');
     expect(first.content).toContain("'=2+2");
     expect(first.content).not.toContain(",=2+2,");
+    // A phone number is a number, not a formula: no visible apostrophe in Excel.
+    expect(first.content).toContain(",+962790000000,");
+    expect(first.content).not.toContain("'+962790000000");
     expect(first.content.startsWith("\uFEFFRIVET export,Member directory\r\n")).toBe(true);
     expect(first.content).toContain("Generated at");
     expect(first.content).toContain("Member number,Full name,Arabic name,Phone");

@@ -359,6 +359,7 @@ function CollectionsView({ report, from, to, currency }: { report: CollectionsRe
     [t("reportsWorkspace.refunded"), String(report.refundedCount), formatMinorUnits(report.refundedMinor, currency), currency],
     [t("reportsWorkspace.cancelledPayments"), String(report.voidedCount), formatMinorUnits(report.voidedMinor, currency), currency],
     [t("reportsWorkspace.unpaidAnyDate"), "", formatMinorUnits(report.outstandingNowMinor, currency), currency],
+    [t("reportsWorkspace.notDueYet"), "", formatMinorUnits(report.notDueYetMinor, currency), currency],
   ], [{ label: t("statements.dateRange"), value: t("reportsWorkspace.rangeLocal", { from: f.date(from), to: f.date(to) }) }], locale);
   return (
     <section className="panel overflow-hidden">
@@ -367,12 +368,13 @@ function CollectionsView({ report, from, to, currency }: { report: CollectionsRe
         definition={t("reportsWorkspace.collectionsDefinition")}
         onExport={exportCsv}
       />
-      <div className="grid grid-cols-2 divide-line sm:grid-cols-3 xl:grid-cols-5">
+      <div className="grid grid-cols-2 divide-line sm:grid-cols-3 xl:grid-cols-6">
         <StatCell label={t("reportsWorkspace.charged")}><MoneyText money={money(report.chargedMinor, currency)} compact /></StatCell>
         <StatCell label={t("dashboard.owner.collected")}><MoneyText money={money(report.collectedMinor, currency)} compact /></StatCell>
         <StatCell label={t("reportsWorkspace.refunds")} tone={report.refundedMinor > 0 ? "warning" : undefined}><MoneyText money={money(report.refundedMinor, currency)} compact /></StatCell>
         <StatCell label={t("reportsWorkspace.cancelledPayments")} tone={report.voidedMinor > 0 ? "warning" : undefined}><MoneyText money={money(report.voidedMinor, currency)} compact /></StatCell>
         <StatCell label={t("reportsWorkspace.unpaid")} tone={report.outstandingNowMinor > 0 ? "warning" : undefined}><MoneyText money={money(report.outstandingNowMinor, currency)} compact /></StatCell>
+        <StatCell label={t("reportsWorkspace.notDueYet")}><MoneyText money={money(report.notDueYetMinor, currency)} compact /></StatCell>
       </div>
       <p className="border-t border-line px-4 py-3 text-[12px] text-ink-3">{t("reportsWorkspace.countSummary", { charged: t("reportsWorkspace.charges", { count: report.chargedCount }), collected: t("reportsWorkspace.payments", { count: report.collectedCount }), refunds: t("reportsWorkspace.refundCount", { count: report.refundedCount }), voids: t("reportsWorkspace.payments", { count: report.voidedCount }) })}</p>
     </section>

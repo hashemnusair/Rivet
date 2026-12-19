@@ -108,6 +108,32 @@ describe("dated class booking", () => {
     });
   });
 
+  it("skips a waitlisted member whose membership ended after they joined, and keeps their place in line", async () => {
+    const t = convexTest(schema, modules);
+    const fixture = await seed(t);
+    const owner = t.withIdentity({ subject: "clerk-owner-class-booking" });
+    const a = t.withIdentity({ subject: "clerk-customer-class-a" });
+    const b = t.withIdentity({ subject: "clerk-customer-class-b" });
+    const date = addDays(fixture.today, 2);
+    const weekday = new Date(`${date}T12:00:00.000Z`).getUTCDay();
+    const template = await owner.mutation(api.domain.mutate, operation("classes.session.upsert", { branchId: "branch-class-booking", name: "Small group", dayOfWeek: weekday, startMinute: 18 * 60, durationMinutes: 60, capacity: 1, audience: "mixed" })) as { id: string };
+    const occurrenceId = `occ:${template.id}:${date}`;
+    const first = await a.mutation(api.domain.mutate, operation("customer.classes.book", { membershipId: "membership-class-a", occurrenceId })) as { occurrence: { booking: { id: string } } };
+    expect((await b.mutation(api.domain.mutate, operation("customer.classes.book", { membershipId: "membership-class-b", occurrenceId })) as { outcome: string }).outcome).toBe("waitlisted");
+
+    // Basel's membership ends before the seat opens.
+    await t.run(async (ctx) => {
+      const row = (await ctx.db.query("domainRecords").withIndex("by_entity_type_public_id", (q) => q.eq("entityType", "membership").eq("publicId", "membership-class-b")).unique())!;
+      await ctx.db.patch(row._id, { data: { ...(row.data as Record<string, unknown>), endDate: addDays(fixture.today, 1) } });
+    });
+    const cancelled = await a.mutation(api.domain.mutate, operation("customer.classes.cancel", { membershipId: "membership-class-a", occurrenceId, bookingId: first.occurrence.booking.id })) as { outcome: string; promotedMemberId?: string };
+    expect(cancelled.outcome).toBe("cancelled");
+    expect(cancelled.promotedMemberId).toBeUndefined();
+    const persisted = await t.run(async (ctx) => ({ bookings: await ctx.db.query("classBookings").collect(), notifications: await ctx.db.query("operationalNotifications").collect() }));
+    expect(persisted.bookings.find((booking) => booking.memberPublicId === "member-class-b")).toMatchObject({ status: "waitlisted" });
+    expect(persisted.notifications.filter((item) => item.kind === "class_waitlist_promoted")).toHaveLength(0);
+  });
+
   it("blocks audience mismatches for members and requires a reason for staff override", async () => {
     const t = convexTest(schema, modules);
     const fixture = await seed(t);

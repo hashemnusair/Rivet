@@ -207,7 +207,7 @@ export const commerce: typeof EnCommerce = {
     promoRemove: "إزالة",
     promoApplied: "{code}: {discount}",
     promoErrors: {
-      not_found: "هذا الرمز غير معروف لدينا.",
+      not_found: "لا يمكن استخدام هذا الرمز.",
       paused: "هذا الرمز متوقف مؤقتًا.",
       expired: "انتهت صلاحية هذا الرمز.",
       used_up: "استُنفد عدد مرات استخدام هذا الرمز.",
@@ -330,6 +330,21 @@ export const commerce: typeof EnCommerce = {
     rejectBody: "اكتب للنادي ما يجب تصحيحه. نرسل هذه الرسالة إلى مالك النادي بالبريد الإلكتروني، وتظهر في صفحة الدفع الخاصة به.",
     rejectReason: "رسالة إلى النادي",
     rejected: "تم إرجاع الدفعة",
+    daysWaiting: "عدد أيام الانتظار: {days}",
+    holdingSuspension: "تم تعليق إيقاف النادي بسبب هذه الدفعة.",
+    rejectLate: "تجاوز هذا النادي اليوم المحدد لإيقاف الدخول. إذا أعدت الدفعة، فقد يتم إيقافه خلال ساعة.",
+    cardReviewTitle: "دفعات بالبطاقة تحتاج إلى مراجعة",
+    cardReviewDescription: "وصلت دفعة بالبطاقة لا تطابق الفاتورة. تم تعليق الإيقاف إلى أن تراجعها لدى مزوّد الدفع بالبطاقة وتسجّلها أو تعيدها، ثم تنهي المراجعة هنا.",
+    cardReviewOrder: "رقم طلب الدفع بالبطاقة",
+    cardReviewWhy: "السبب",
+    cardReviewReasons: {
+      amount_mismatch: "المبلغ لا يطابق الفاتورة",
+      settlement_failed: "تعذّر تطبيق الدفعة",
+    },
+    cardReviewClear: "إنهاء المراجعة",
+    cardReviewClearTitle: "إنهاء مراجعة البطاقة لنادي {gym}",
+    cardReviewClearBody: "لا تنهِ المراجعة إلا بعد تسجيل الدفعة بالبطاقة أو إعادتها. بعدها تعود مواعيد الدفع المعتادة.",
+    cardReviewCleared: "تم إنهاء المراجعة",
   },
   paymentDetails: {
     title: "أين تدفع الأندية",
@@ -349,6 +364,7 @@ export const commerce: typeof EnCommerce = {
   },
   settings: {
     unpaid: "لديك فاتورة RIVET غير مدفوعة.",
+    upgradeQuote: "عرض سعر لترقية الباقة",
   },
   plans: {
     change: "تغيير الباقة",

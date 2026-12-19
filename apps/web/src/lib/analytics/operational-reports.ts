@@ -418,6 +418,10 @@ export function renewalForecastReport(
 export interface CollectionsInputCharge {
   createdAt: string;
   issueDate?: string;
+  /** Day the charge falls due; an older charge without one is due on its issue date. */
+  dueDate?: string;
+  /** A void or refunded charge is never owed. */
+  status?: string;
   totalMinor: number;
   outstandingMinor: number;
 }
@@ -438,21 +442,28 @@ export interface CollectionsReport {
   refundedMinor: number;
   voidedCount: number;
   voidedMinor: number;
-  /** Current outstanding balance across all open charges — not period activity. */
+  /** What members owe today: open charges due today or earlier, the same figure as the dashboard's Unpaid. Not period activity. */
   outstandingNowMinor: number;
+  /** Open charges that fall due after today, such as an upcoming renewal. Shown apart, never added to what is owed now. */
+  notDueYetMinor: number;
 }
 
 /**
  * Period activity uses tenant-local dates: charges by issue date, payments and
  * refunds by collection instant. A voided payment never counts as collected;
- * refunds are reported as positive amounts. Outstanding is the balance as of
- * now across every open charge, deliberately separate from period activity.
+ * refunds are reported as positive amounts. Owed now is the balance of open
+ * charges already due on `today`, deliberately separate from period activity;
+ * charges due later are totalled on their own.
  */
-export function collectionsReport(charges: CollectionsInputCharge[], payments: CollectionsInputPayment[], range: LocalDateRange, timeZone: string): CollectionsReport {
-  const report: CollectionsReport = { chargedCount: 0, chargedMinor: 0, collectedCount: 0, collectedMinor: 0, refundedCount: 0, refundedMinor: 0, voidedCount: 0, voidedMinor: 0, outstandingNowMinor: 0 };
+export function collectionsReport(charges: CollectionsInputCharge[], payments: CollectionsInputPayment[], range: LocalDateRange, timeZone: string, today: string = localDateOf(new Date().toISOString(), timeZone)): CollectionsReport {
+  const report: CollectionsReport = { chargedCount: 0, chargedMinor: 0, collectedCount: 0, collectedMinor: 0, refundedCount: 0, refundedMinor: 0, voidedCount: 0, voidedMinor: 0, outstandingNowMinor: 0, notDueYetMinor: 0 };
   for (const charge of charges) {
-    report.outstandingNowMinor += Math.max(0, charge.outstandingMinor);
     const day = charge.issueDate ?? localDateOf(charge.createdAt, timeZone);
+    if (charge.status !== "void" && charge.status !== "refunded") {
+      const open = Math.max(0, charge.outstandingMinor);
+      if ((charge.dueDate ?? day) <= today) report.outstandingNowMinor += open;
+      else report.notDueYetMinor += open;
+    }
     if (day >= range.from && day <= range.to) {
       report.chargedCount += 1;
       report.chargedMinor += charge.totalMinor;

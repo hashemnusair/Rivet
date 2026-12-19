@@ -21,6 +21,8 @@ import type {
   BalanceSheet,
   CashflowStatement,
   PostAccountingSourceInput,
+  PostReadyAccountingSourcesInput,
+  PostReadyAccountingSourcesResult,
   ReviewAccountingSourceInput,
   PostManualJournalInput,
   AutomationExecution,
@@ -461,7 +463,7 @@ export interface PlatformBillingInvoice {
   /** The owner saved a card that is first charged on the renewal date. Set only from the provider's verified webhook. */
   cardSchedule?: { provider: "polar"; subscriptionId: string; chargeAt: string; currency: string; baseMinor?: number; feeMinor?: number; amountMinor?: number; scheduledAt: string };
   /** A card charge arrived that did not match this invoice; RIVET's team checks it before anything else happens. */
-  cardReview?: { orderId?: string; reason?: string; at?: string };
+  cardReview?: { orderId?: string; reason?: string; at?: string; amountMinor?: number; currency?: string };
   /** Raised by a card renewal, or after a card renewal failed, rather than by the renewal job. */
   issuedBy?: "card_auto_pay" | "card_payment_failed";
 }
@@ -573,7 +575,7 @@ export interface BillingCardPayment {
 
 export interface PaymentClaim {
   submissionId?: string;
-  status: "submitted" | "rejected" | "confirmed";
+  status: "submitted" | "rejected" | "confirmed" | "superseded_by_card";
   method: PlatformPaymentMethod;
   reference: string;
   payerName: string;
@@ -587,6 +589,8 @@ export interface PaymentClaim {
   /** Shown to the gym, so it can correct and send again. */
   rejectionReason?: string;
   confirmedAt?: string;
+  /** A card payment paid the invoice after these details were sent; the transfer has to be given back. */
+  supersededAt?: string;
 }
 
 /** Where gyms send payments, as RIVET's team set it in the console. Empty strings are not set yet. */
@@ -1032,6 +1036,8 @@ export interface SubmitGymApplicationInput {
   billingInterval?: BillingInterval;
   /** Client retry key; never used as an authorization credential. */
   idempotencyKey?: string;
+  /** Random capability for changes from the same tab. Never use email as proof. */
+  editSession?: string;
   /** The applicant's language for their own emails (the form's current language). Absent means English. */
   language?: "en" | "ar";
   /** Deliberately invisible browser honeypot. Bots filling it receive a generic success. */
@@ -1087,6 +1093,32 @@ export interface PlatformGymApplication {
   clerkOrganizationId?: string;
   clerkInvitationId?: string;
   clerkInvitationStatus?: "pending" | "accepted" | "revoked" | "expired" | "failed";
+  /** Provisioned applications only: where the owner's invitation stands, read from the owner's membership. */
+  ownerInvitation?: GymOwnerInvitation;
+}
+
+export interface GymOwnerInvitation {
+  status: "not_sent" | "pending" | "accepted" | "revoked" | "expired" | "failed";
+  sentAt?: string;
+  lastAttemptAt?: string;
+  error?: string;
+  /** Set while the gym's first invoice is still unpaid: when it was provisioned. */
+  awaitingFirstPaymentSince?: string;
+}
+
+/** Sends the owner of a provisioned gym a new invitation, to a corrected address when `email` is given. */
+export interface ResendOwnerInvitationInput {
+  applicationId: UUID;
+  email?: string;
+}
+
+export interface ResendOwnerInvitationResult {
+  applicationId: UUID;
+  ownerEmail: string;
+  clerkInvitationId: string;
+  /** `accepted` means the owner signed in while the new invitation was being made, so nothing changed. */
+  status: "pending" | "accepted";
+  emailCorrected: boolean;
 }
 
 export interface ReviewGymApplicationInput {
@@ -1128,6 +1160,14 @@ export interface SubmitGymApplicationResult {
   notificationStatus: GymApplicationNotificationStatus;
   submittedAt: string;
   duplicate: boolean;
+  /**
+   * Set on a repeat submission with different choices. `updated`: the pending
+   * application now holds them. `locked`: no changes were made. Only
+   * the original session receives `onFile` for an approved application.
+   */
+  change?: "updated" | "locked";
+  /** The plan and billing the application holds after a repeat submission. */
+  onFile?: { plan: string; billingInterval: BillingInterval };
 }
 
 export interface PlatformSnapshot {
@@ -1207,6 +1247,31 @@ export interface ArchivePlatformGymInput {
   gymId: string;
   confirmation: string;
   reason: string;
+}
+
+/** Puts an archived gym back the way it was before it was archived. */
+export interface RestorePlatformGymInput {
+  gymId: string;
+  reason: string;
+}
+
+/** One row of the operator audit page. */
+export interface PlatformAuditEntry extends PlatformGymActivity {
+  entityLabel: string;
+  reason?: string;
+}
+
+export interface PlatformAuditQuery {
+  search?: string;
+  action?: string;
+  /** Resume after the last row of the previous page (its `nextBefore`). */
+  before?: number;
+}
+
+export interface PlatformAuditPage {
+  events: PlatformAuditEntry[];
+  /** Present when older rows may exist; pass it back as `before`. */
+  nextBefore?: number;
 }
 
 export interface UpdatePlatformPlanInput {
@@ -1345,6 +1410,8 @@ export interface GymOSApi {
   createPromoCode(input: CreatePromoCodeInput): Promise<PlatformCommerceView>;
   setPromoCodeActive(input: { promoId: string; active: boolean; reason: string }): Promise<PlatformCommerceView>;
   rejectPlatformInvoicePayment(input: { invoiceId: string; reason: string }): Promise<PlatformBillingInvoice>;
+  /** Clears the "needs review" flag a card payment that did not match left on an invoice, once someone has checked it. */
+  clearPlatformInvoiceCardReview(input: { invoiceId: string; reason: string }): Promise<PlatformBillingInvoice>;
   getBillingCheckout(organizationId?: string): Promise<BillingCheckout>;
   submitPlatformPayment(input: SubmitPlatformPaymentInput): Promise<BillingCheckout>;
   requestPaymentCorrection(input: { invoiceId: string; reason: string; organizationId?: string }): Promise<BillingCheckout>;
@@ -1373,8 +1440,16 @@ export interface GymOSApi {
   reviewGymApplication(input: ReviewGymApplicationInput): Promise<PlatformGymApplication>;
   saveGymApplicationReviewNote(input: SaveGymApplicationReviewNoteInput): Promise<PlatformGymApplication>;
   provisionGym(input: ProvisionGymInput): Promise<GymProvisioningResult>;
+  /** Platform operators only. Cancels the owner's old invitation and sends a new one. */
+  resendOwnerInvitation(input: ResendOwnerInvitationInput): Promise<ResendOwnerInvitationResult>;
   updatePlatformGym(input: UpdatePlatformGymInput): Promise<import("@/lib/public/experience-data").MarketplaceGym>;
-  archivePlatformGym?(input: ArchivePlatformGymInput): Promise<void>;
+  archivePlatformGym(input: ArchivePlatformGymInput): Promise<void>;
+  /** Platform operators only. Undoes an archive; the reason is audited. */
+  restorePlatformGym(input: RestorePlatformGymInput): Promise<void>;
+  /** Platform operators only. Records that this operator opened the gym's record (once per ten minutes). */
+  recordPlatformGymView(gymId: string): Promise<void>;
+  /** Platform operators only. The full operator audit history, newest first. */
+  listPlatformAudit(query?: PlatformAuditQuery): Promise<PlatformAuditPage>;
   /** Reviews and publishes the tenant's saved public-page draft. */
   publishPlatformGymProfile(input: { gymId: string; reason: string }): Promise<{ id: string; publishedVersion: number }>;
   updatePlatformPlan(input: UpdatePlatformPlanInput): Promise<PlatformSaasPlan>;
@@ -1563,6 +1638,7 @@ export interface GymOSApi {
   listAccountingSourcePostings(query?: AccountingSourcePostingQuery): Promise<Page<AccountingSourcePosting>>;
   refreshAccountingSourceQueue(input?: RefreshAccountingSourceQueueInput): Promise<RefreshAccountingSourceQueueResult>;
   postAccountingSource(input: PostAccountingSourceInput): Promise<AccountingSourcePosting>;
+  postReadyAccountingSources(input?: PostReadyAccountingSourcesInput): Promise<PostReadyAccountingSourcesResult>;
   /** Owner/manager review: permanently exclude a never-postable fact from the books (audited). */
   excludeAccountingSource(input: ReviewAccountingSourceInput): Promise<AccountingSourcePosting>;
   /** Reverses a review exclusion; the row returns to what the operational fact says. */
@@ -1667,6 +1743,8 @@ export interface GymOSApi {
   revealPlatformAgreementId(input: import("@/lib/domain/types").RevealAgreementIdInput): Promise<import("@/lib/domain/types").RevealAgreementIdResult>;
   /** The last hundred operational emails across every gym, with what happened to each. */
   listPlatformEmailDeliveries(): Promise<import("@/lib/domain/types").PlatformEmailDelivery[]>;
+  /** Puts an email that ended in failure back in the queue with a fresh retry budget. Failed messages only. */
+  resendPlatformEmail(deliveryId: UUID): Promise<{ id: UUID; status: import("@/lib/domain/types").PlatformEmailDelivery["status"] }>;
   /** Re-queue the emailed copies of a signed agreement, rendered as the record stands now. */
   resendPlatformAgreementCopies(input: import("@/lib/domain/types").ResendAgreementCopiesInput): Promise<import("@/lib/domain/types").ResendAgreementCopiesResult>;
   countersignPlatformAgreement(input: import("@/lib/domain/types").CountersignAgreementInput): Promise<import("@/lib/domain/types").SubscriptionAgreement>;
@@ -1698,9 +1776,6 @@ export interface GymOSApi {
   listClassSessions(query: import("@/lib/domain/types").ClassSessionQuery): Promise<import("@/lib/domain/types").ClassSession[]>;
   upsertClassSession(input: import("@/lib/domain/types").UpsertClassSessionInput): Promise<import("@/lib/domain/types").ClassSession>;
   deleteClassSession(input: { sessionId: UUID; reason: string }): Promise<{ id: UUID }>;
-  addClassAttendee(input: import("@/lib/domain/types").ClassRosterInput): Promise<import("@/lib/domain/types").ClassSession>;
-  removeClassAttendee(input: import("@/lib/domain/types").ClassRosterInput): Promise<import("@/lib/domain/types").ClassSession>;
-  setClassAttendance(input: import("@/lib/domain/types").ClassAttendanceInput): Promise<import("@/lib/domain/types").ClassSession>;
   listClassOccurrences(query: import("@/lib/domain/types").ClassOccurrenceQuery): Promise<import("@/lib/domain/types").ClassOccurrence[]>;
   getClassCalendarBounds(): Promise<{ startHour?: number; endHour?: number }>;
   getCustomerClassExperience(membershipId: UUID): Promise<import("@/lib/domain/types").CustomerClassExperience>;

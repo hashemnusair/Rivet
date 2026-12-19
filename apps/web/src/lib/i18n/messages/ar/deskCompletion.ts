@@ -57,6 +57,7 @@ export const deskCompletion: typeof En = {
       }),
       checkSpelling: "تحقّق من الإملاء، أو جرّب رقم الهاتف بدلًا من ذلك.",
       addMember: "إضافة كعضو جديد",
+      askManagerToAdd: "يرجى طلب إضافة هذا العضو من المدير.",
       chooseMember: "اختيار المشترك",
       skipCandidates: "امسح الرمز أو أدخل رقم المشترك لتجاوز هذه القائمة.",
       anotherBranch: "فرع آخر",
@@ -209,7 +210,6 @@ export const deskCompletion: typeof En = {
     },
     charts: {
       revenueAria: "المبالغ المحصّلة خلال آخر 30 يومًا",
-      funnelAria: "مسار المبيعات بحسب المرحلة",
     },
   },
 };

@@ -68,6 +68,7 @@ export function applicantReviewEmail(values: { gymName: string; ownerName: strin
     paragraphs: [
       t("communicationCompletion.email.application.greeting", { name: values.ownerName }),
       t(approved ? "communicationCompletion.email.application.approvedMessage" : "communicationCompletion.email.application.rejectedMessage"),
+      ...(approved ? [t("communicationCompletion.email.application.approvedSteps")] : []),
     ],
     rows: [
       { label: t("communicationCompletion.email.application.text.gym"), value: values.gymName, strong: true },
@@ -88,6 +89,58 @@ export function applicationInternalEmail(values: ApplicantDetails, siteUrl = "ht
     rows: applicantDetailRows(values, "en"),
     button: { label: "Open in the console", href: `${origin}/platform/applications` },
     reason: "Sent to RIVET's applications inbox from the form on rivetjo.com.",
+    siteUrl: origin,
+  });
+}
+
+export interface DemoRequestDetails {
+  name: string;
+  gym: string;
+  email: string;
+  interest: "all" | "sales" | "payments" | "desk" | "renewals";
+  language: ApplicationLanguage;
+}
+
+/** The acknowledgement to a visitor who asked for a demo, in the language they asked in. It promises exactly what the form promised: an email to agree a time. */
+export function demoRequestReceivedEmail(values: DemoRequestDetails): RenderedEmail {
+  const t = createTranslator(values.language);
+  return renderBrandedEmail(t("communicationCompletion.email.demo.receivedSubject"), {
+    language: values.language,
+    audience: "public",
+    headline: t("communicationCompletion.email.demo.receivedHeading"),
+    paragraphs: [
+      t("communicationCompletion.email.demo.receivedThanks", { gym: values.gym }),
+      t("communicationCompletion.email.demo.receivedNext"),
+    ],
+    reason: t("communicationCompletion.email.application.signoff"),
+  });
+}
+
+const DEMO_INTEREST_LABEL: Record<DemoRequestDetails["interest"], string> = {
+  all: "Everything",
+  sales: "Sales and leads",
+  payments: "Payments and money",
+  desk: "Front desk",
+  renewals: "Renewals",
+};
+
+/** RIVET's own notice of a demo request, for the applications inbox. Stays English. */
+export function demoRequestInternalEmail(values: DemoRequestDetails, siteUrl = "https://www.rivetjo.com"): RenderedEmail {
+  const origin = siteUrl.replace(/\/$/, "");
+  return renderBrandedEmail(`New RIVET demo request · ${values.gym}`, {
+    language: "en",
+    audience: "public",
+    headline: "New demo request",
+    paragraphs: ["Someone asked for a demo on rivetjo.com. Reply by email to agree a time; nothing has been booked."],
+    rows: [
+      { label: "Name", value: values.name, strong: true },
+      { label: "Gym", value: values.gym, strong: true },
+      { label: "Email", value: values.email, mono: true },
+      { label: "Interested in", value: DEMO_INTEREST_LABEL[values.interest] },
+      { label: "Language", value: values.language === "ar" ? "Arabic" : "English" },
+    ],
+    button: { label: "Open demo requests", href: `${origin}/platform/applications?demos=1` },
+    reason: "Sent to RIVET's applications inbox from the demo form on rivetjo.com.",
     siteUrl: origin,
   });
 }

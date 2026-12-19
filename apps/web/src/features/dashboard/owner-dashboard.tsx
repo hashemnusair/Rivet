@@ -19,6 +19,7 @@ import { ErrorState } from "@/components/ui/states";
 import { Skeleton } from "@/components/ui/misc";
 import { cn } from "@/lib/utils/cn";
 import { NeedsAttention } from "@/features/brief/needs-attention";
+import { MemberEmailSetupNotice } from "./member-email-notice";
 import { BranchRevenueBars } from "./charts";
 
 /**
@@ -72,6 +73,8 @@ export function OwnerDashboard() {
         title={greeting}
         description={scopeText}
       />
+
+      <MemberEmailSetupNotice />
 
       {/* KPI strip — one ruled panel, not six cards. It answers to its own width, so a docked Ask RIVET panel or a small laptop gets three columns instead of six squeezed ones. */}
       <div className="@container">
@@ -146,7 +149,7 @@ export function OwnerDashboard() {
                 <thead>
                   <tr className="border-b border-line text-start">
                     <th className="px-4 py-2 text-start text-[11.5px] font-semibold text-ink-3">{t("dashboard.owner.salesperson")}</th>
-                    <th className="whitespace-nowrap px-3 py-2 text-end text-[11.5px] font-semibold text-ink-3">{t("dashboard.owner.collected")}</th>
+                    <th className="whitespace-nowrap px-3 py-2 text-end text-[11.5px] font-semibold text-ink-3">{t("dashboard.owner.collectedBeforeRefunds")}</th>
                     <th className="whitespace-nowrap px-3 py-2 text-end text-[11.5px] font-semibold text-ink-3">{t("dashboard.owner.newMembers")}</th>
                     <th className="px-3 py-2 text-end text-[11.5px] font-semibold text-ink-3">{t("dashboard.owner.renewals")}</th>
                     <th className="whitespace-nowrap px-3 py-2 text-end text-[11.5px] font-semibold text-ink-3">{t("dashboard.owner.followUpsDone")}</th>

@@ -1,5 +1,15 @@
 # GymOS / RIVET current implementation state
 
+## Launch remediation · 19 December 2026
+
+The [release checklist](docs/12_SYSTEM_MAPS_AND_RELEASE_RUNBOOK.md#launch-checklist) supersedes old readiness boxes. REL-07 and REL-14 consolidate release guidance and archive completed implementation plans. REL-01 and REL-08 remain open pending actual restore evidence and signed-in payment detail checks. No production verification is implied by these documentation changes.
+
+### Fix cycle in progress
+
+- [Application and provisioning fixes](docs/launch-review/2026-12-19/ONB-results.md) include same-tab application changes, duplicate handling after rejection, invitations and corrections restricted to pending owners, operator alerts, language inheritance and server-verified agreement plans. An application created without a browser edit session needs operator help for later changes. Cross-gym placeholder corrections are refused.
+- [Release readiness fixes](docs/launch-review/2026-12-19/REL-results.md) include per-gym billing jobs, the job health route, production configuration checks and the retired public implementation prompt. The locked Arabic export and review room remain in place.
+- Local checks so far include 26 release script tests, the revision 607 Arabic lock, 51 onboarding, language, invitation and agreement tests, and 19 application queue tests. An earlier 50-test run covered billing, refunds, job health, signup and alerts. Suites overlap. A combined verification pass and independent review are pending. No production release or real provider operation took place in this cycle.
+
 ## Pre-launch review · 19 December 2026
 
 Read-only review of the whole product, the last full pass before launch.
@@ -9613,7 +9623,7 @@ The Production Clerk instance, custom-domain DNS, Vercel environment split, Rese
 
 ## Files another agent should read first
 
-1. `docs/10_CONVEX_INTEGRATION_COMPLETION_PLAN.md`
+1. `docs/history/10_CONVEX_INTEGRATION_COMPLETION_PLAN.md`
 2. `apps/web/src/lib/api/GymOSApi.ts`
 3. `apps/web/src/lib/api/ConvexGymOSApi.ts`
 4. `apps/web/convex/platformGymDetail.ts`

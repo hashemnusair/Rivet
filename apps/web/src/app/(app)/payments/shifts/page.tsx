@@ -36,6 +36,7 @@ import { CheckCashDifferenceButton, useAssistJobAvailable } from "@/features/ass
 import { replaceQueryInPlace } from "@/lib/routing/replace-query";
 import type { AiRunView } from "@/lib/ai/contracts";
 import { useShiftsScreen } from "@/features/ask-rivet/screens";
+import { expectedCashMinor } from "@/features/finance/expected-cash";
 
 export default function ShiftsPage() {
   return <Suspense><ShiftsWorkspace /></Suspense>;
@@ -201,7 +202,7 @@ function ShiftsWorkspace() {
             ) : (
               <>
                 <Cell label={t("salesWorkspace.cashTaken")} value={<MoneyText money={totals.cashPayments} />} />
-                <Cell label={t("salesWorkspace.expectedDrawer")} value={<MoneyText money={money(currentShift.openingFloat.amount + totals.cashPayments.amount - totals.cashRefunds.amount - totals.supplierCashPayments.amount + totals.supplierCashReversals.amount, currentShift.openingFloat.currency)} />} strong />
+                <Cell label={t("salesWorkspace.expectedDrawer")} value={<MoneyText money={money(expectedCashMinor(currentShift, totals), currentShift.openingFloat.currency)} />} strong />
                 <Cell label={t("nav.item.payments")} value={<span className="tabular">{totals.paymentCount}</span>} sub={t("salesWorkspace.refundCount", { count: totals.refundCount })} />
               </>
             )}

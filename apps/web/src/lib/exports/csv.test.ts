@@ -61,6 +61,19 @@ describe("human-readable CSV exports", () => {
     },
   );
 
+  it("leaves plain signed numbers and phone numbers alone but still guards anything that could be a formula", () => {
+    expect(csvCell("-12.500")).toBe("-12.500");
+    expect(csvCell(-12500)).toBe("-12500");
+    expect(csvCell("+962791234567")).toBe("+962791234567");
+    expect(csvCell("-5,5")).toBe('"-5,5"');
+    expect(csvCell("=1+1")).toBe("'=1+1");
+    expect(csvCell("+1+1")).toBe("'+1+1");
+    expect(csvCell("-2+3")).toBe("'-2+3");
+    expect(csvCell("@SUM(1)")).toBe("'@SUM(1)");
+    expect(csvCell("-1\n")).toBe('"\'-1\n"');
+    expect(csvCell(" -12.500")).toBe("' -12.500");
+  });
+
   it("preserves ordinary multiline text and escapes formula quotes", () => {
     expect(csvCell("First line\nSecond line")).toBe('"First line\nSecond line"');
     expect(csvCell('\n="quoted"')).toBe('"\'\n=""quoted"""');

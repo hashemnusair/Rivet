@@ -150,10 +150,10 @@ async function refunds(t: TestConvex<typeof schema>, sales: Json): Promise<Json>
     "refund the merged duplicate's payment in full": await owner.mutate("payments.refund", { paymentId: "pay-dup", reason: "Duplicate profile charged by mistake", idempotencyKey: "pin-refund-dup" }),
     "refund the rest": await manager.mutate("payments.refund", { paymentId: "pay-card", reason: "Member cancelled the month", idempotencyKey: "pin-refund-rest" }),
     "refund a fully refunded payment": await owner.mutate("payments.refund", { paymentId: "pay-card", amount: money(1), reason: "One more", idempotencyKey: "pin-refund-again" }),
-    "PT refund by sales": await salesperson.mutate("pt.package.refund", { orderId, sessions: 1, reason: "No permission" }),
-    "PT refund of 9 sessions": await owner.mutate("pt.package.refund", { orderId, sessions: 9, reason: "Member relocating" }),
-    "PT refund of more than is left": await owner.mutate("pt.package.refund", { orderId, sessions: 4, reason: "Over-refund attempt" }),
-    "PT refund of the last 3": await manager.mutate("pt.package.refund", { orderId, sessions: 3, reason: "Member relocating, rest of the package" }),
+    "PT refund by sales": await salesperson.mutate("pt.package.refund", { orderId, sessions: 1, reason: "No permission", idempotencyKey: "pt-refund-5" }),
+    "PT refund of 9 sessions": await owner.mutate("pt.package.refund", { orderId, sessions: 9, reason: "Member relocating", idempotencyKey: "pt-refund-6" }),
+    "PT refund of more than is left": await owner.mutate("pt.package.refund", { orderId, sessions: 4, reason: "Over-refund attempt", idempotencyKey: "pt-refund-7" }),
+    "PT refund of the last 3": await manager.mutate("pt.package.refund", { orderId, sessions: 3, reason: "Member relocating, rest of the package", idempotencyKey: "pt-refund-8" }),
   };
 }
 
@@ -264,7 +264,7 @@ describe("member-scoped payment reads and refunds: who may run them", () => {
     const { orderId, newerPaymentId } = await paidPtOrder(t, "ms-active-a", "dm-active-a");
     await mergeIntoOtherBranch(t, ids);
     const manager = client(t, MANAGER_A);
-    expect(await manager.mutate("pt.package.refund", { orderId, sessions: 2, reason: "Member relocating" })).toMatchObject({ refundedSessions: 2, refundedAmount: money(4_000) });
+    expect(await manager.mutate("pt.package.refund", { orderId, sessions: 2, reason: "Member relocating", idempotencyKey: "pt-refund-9" })).toMatchObject({ refundedSessions: 2, refundedAmount: money(4_000) });
     const refunds = (await manager.query("transactions.list", { memberId: "dm-active-a", type: "refund", sort: "-occurredAt" }) as Page).items;
     expect(refunds[0]).toMatchObject({ originalPaymentId: newerPaymentId, amount: money(-4_000) });
   });
@@ -323,7 +323,7 @@ describe("member-scoped payment reads and refunds: who may run them", () => {
     const manager = client(t, MANAGER_A);
     const { orderId: orderA, newerPaymentId } = await paidPtOrder(t, "ms-active-a", "dm-active-a");
     const { orderId: orderB } = await paidPtOrder(t, "ms-never", "dm-never");
-    const input = { orderId: orderA, sessions: 2, reason: "Member relocating" };
+    const input = { orderId: orderA, sessions: 2, reason: "Member relocating", idempotencyKey: "pt-refund-input" };
     const before = await moneyWrites(t, ids);
 
     expect(await client(t, SALES, A).mutate("pt.package.refund", input)).toEqual({ error: "FORBIDDEN" });

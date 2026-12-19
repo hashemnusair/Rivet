@@ -68,6 +68,7 @@ export const qk = {
   platformCommerce: ["platform", "commerce"] as const,
   platformAgreements: ["platform", "agreements"] as const,
   platformEmailDeliveries: ["platform", "email", "deliveries"] as const,
+  platformAudit: (search: string) => ["platform", "audit", search] as const,
   platformProspects: ["platform", "prospects"] as const,
   platformProspectHistory: (id: string) => ["platform", "prospects", "history", id] as const,
   platformAgreement: (id: string) => ["platform", "agreements", "detail", id] as const,

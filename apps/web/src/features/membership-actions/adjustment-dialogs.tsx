@@ -1,7 +1,7 @@
 "use client";
 
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { isApiError } from "@/lib/api/errors";
@@ -261,7 +261,14 @@ export function ExtendDialog({
   // month (for example, 10 + "14" => "1014"), producing a wildly incorrect
   // preview even though Zod coerces the submitted value later.
   const days = Number(form.watch("days")) || 0;
-  const mutation = useApiMutation((api, v: ExtendValues) => api.extendMembership(membership.id, { days: v.days, reason: v.reason }), {
+  // One key per filled-in extension: pressing the button again after a lost answer
+  // is recognised by the server, while changing the days or the reason is a new request.
+  const extendAttempt = useRef<{ signature: string; key: string } | null>(null);
+  const mutation = useApiMutation((api, v: ExtendValues) => {
+    const signature = JSON.stringify([membership.id, v.days, v.reason]);
+    if (extendAttempt.current?.signature !== signature) extendAttempt.current = { signature, key: crypto.randomUUID() };
+    return api.extendMembership(membership.id, { days: v.days, reason: v.reason, idempotencyKey: extendAttempt.current.key });
+  }, {
     onSuccess: async () => {
       await invalidate();
       onOpenChange(false);
@@ -473,15 +480,16 @@ export function UnfreezeDialog({
   });
   const today = todayISODate();
   const freeze = membership.activeFreeze;
-  // The server only ends a freeze that is already running; say so instead of
-  // offering a button that always fails for a freeze scheduled to start later.
+  // A freeze that already started is ended early; one scheduled for later is
+  // cancelled whole. A freeze whose last day has passed needs neither.
   const inProgress = Boolean(freeze && freeze.startDate <= today && today <= freeze.endDate);
+  const scheduled = Boolean(freeze && freeze.startDate > today);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>{t("renewFlow.adjust.unfreeze.title")}</DialogTitle>
+          <DialogTitle>{scheduled ? t("renewFlow.adjust.unfreeze.titleScheduled") : t("renewFlow.adjust.unfreeze.title")}</DialogTitle>
           <DialogDescription>
             {inProgress
               ? t("renewFlow.adjust.unfreeze.descriptionRunning", { name: isolate(membership.memberName), date: isolate(readableDate(freeze?.startDate)) })
@@ -497,7 +505,7 @@ export function UnfreezeDialog({
           <DialogFooter>
             {serverError ? <p role="alert" className="me-auto text-[12.5px] text-danger">{serverError}</p> : null}
             <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>{t("common.action.back")}</Button>
-            <Button type="submit" loading={mutation.isPending} disabled={!inProgress}>{t("renewFlow.adjust.unfreeze.submit")}</Button>
+            <Button type="submit" loading={mutation.isPending} disabled={!inProgress && !scheduled}>{scheduled ? t("renewFlow.adjust.unfreeze.submitScheduled") : t("renewFlow.adjust.unfreeze.submit")}</Button>
           </DialogFooter>
         </form>
       </DialogContent>

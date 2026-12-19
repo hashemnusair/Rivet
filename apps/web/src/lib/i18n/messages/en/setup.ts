@@ -45,6 +45,11 @@ export const setup = {
   openAudit: "Open activity log",
   managerAudit: "Managers can check them in the activity log.",
   providerUnavailable: "Email provider delivery is not configured yet.",
+  memberEmailNotice: {
+    title: "Members are not getting emails yet",
+    body: "Receipts, renewal reminders and trial mail are held until you choose which ones to send. Nothing is on until you save your choice.",
+    action: "Choose member emails",
+  },
   ownerSetup: "Finish setting up {gym}",
   yourGym: "your gym",
   stepsDone: "{done} of {total} steps done",
@@ -189,8 +194,8 @@ export const setup = {
     "description": "Review what prospective members see in discovery."
   },
   "owner_provider": {
-    "title": "Review provider readiness",
-    "description": "Understand which email and messaging features remain unavailable before activation."
+    "title": "Choose which member emails to send",
+    "description": "Receipts, renewal reminders and trial mail reach members only after you choose which to send. Nothing is switched on for you."
   },
   "staff_navigation": {
     "title": "Learn navigation and search",

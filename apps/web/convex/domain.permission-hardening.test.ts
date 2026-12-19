@@ -123,7 +123,7 @@ describe("permission catalog compatibility and write boundaries", () => {
       expect(dashboard.leaderboard.map((row) => row.userId).filter((id) => id !== `permission-${role}`)).toEqual([]);
       expect(dashboard.revenueSeries).toEqual([]);
       expect(dashboard.branchRevenue).toEqual([]);
-      expect(dashboard.alerts).toEqual([]);
+      expect(dashboard).not.toHaveProperty("alerts");
       expect(dashboard.kpis.revenueThisMonth.amount).toBe(0);
       for (const kind of ["members", "leads"]) {
         await expectCode(staff.mutation(api.domain.mutate, operation("exports.request", { kind, filters: {}, locale: "en", idempotencyKey: `blocked-${role}-${kind}` })), "FORBIDDEN");

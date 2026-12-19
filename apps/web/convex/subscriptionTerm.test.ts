@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addCalendarMonths, CARD_PAYMENT_LOCKOUT_DAYS, cardEndedManualDueAt, cardLockoutAt, cardRenewalStage, cardTermsAgreed, daysBetween, DAY_MS, INVOICE_LEAD_DAYS, invoiceAccessEndsAt, MANUAL_PAYMENT_ADVANCE_DAYS, manualRenewalDueAt, PAYMENT_TERM_DAYS, renewalEnforcementFrom, renewalInvoiceDue, renewalReminderDay, renewalSuspensionAt, SUSPENSION_AFTER_DUE_DAYS, termChange, termEnd, termStart } from "./subscriptionTerm";
+import { accessEndsAt, addCalendarMonths, billingAnchorDayOf, CARD_PAYMENT_LOCKOUT_DAYS, cardEndedManualDueAt, cardLockoutAt, cardRenewalStage, cardTermsAgreed, daysBetween, DAY_MS, enforcementHold, INVOICE_LEAD_DAYS, invoiceAccessEndsAt, MANUAL_PAYMENT_ADVANCE_DAYS, manualRenewalDueAt, PAYMENT_TERM_DAYS, renewalEnforcementFrom, renewalInvoiceDue, renewalReminderDay, renewalSuspensionAt, SUSPENSION_AFTER_DUE_DAYS, termChange, termEnd, termStart } from "./subscriptionTerm";
 
 const NOW = Date.parse("2026-09-04T12:00:00.000Z");
 const GROWTH = 149_000;
@@ -198,5 +198,68 @@ describe("card renewals: charged on the renewal date, access stops 3 days later 
     expect(cardEndedManualDueAt({ boundary, now: boundary - 5 * DAY_MS })).toBe(boundary + 9 * DAY_MS);
     // Never earlier than a due date the invoice already had.
     expect(cardEndedManualDueAt({ boundary, previousDueAt: boundary + 20 * DAY_MS, now: boundary - 30 * DAY_MS })).toBe(boundary + 20 * DAY_MS);
+  });
+});
+
+describe("billing anchor day (SUB-18)", () => {
+  it("returns to the 31st after a short month instead of drifting to the 28th", () => {
+    const start = Date.parse("2026-01-31T12:00:00.000Z");
+    const anchor = billingAnchorDayOf(start);
+    expect(anchor).toBe(31);
+    const feb = termEnd(start, "monthly", anchor);
+    const mar = termEnd(feb, "monthly", anchor);
+    const apr = termEnd(mar, "monthly", anchor);
+    expect([feb, mar, apr].map(ms => new Date(ms).toISOString().slice(0, 10))).toEqual(["2026-02-28", "2026-03-31", "2026-04-30"]);
+  });
+
+  it("without an anchor keeps today's behaviour", () => {
+    const feb = termEnd(Date.parse("2026-01-31T12:00:00.000Z"), "monthly");
+    expect(new Date(termEnd(feb, "monthly")).toISOString().slice(0, 10)).toBe("2026-03-28");
+  });
+});
+
+describe("credit forfeited on a downgrade (SUB-08)", () => {
+  it("reports the unused paid time the new price cannot absorb", () => {
+    const change = termChange({ now: NOW, interval: "monthly", monthlyPriceMinor: 10_000, outgoing: { periodEndsAt: NOW + 20 * DAY_MS, monthlyPriceMinor: 249_000, interval: "annual", amountMinor: annual(PRO) } });
+    expect(change.creditMinor).toBe(10_000);
+    expect(change.forfeitedMinor).toBeGreaterThan(0);
+  });
+
+  it("forfeits nothing when the credit fits inside the new invoice", () => {
+    const change = termChange({ now: NOW, interval: "annual", monthlyPriceMinor: PRO, outgoing: { periodEndsAt: NOW + 100 * DAY_MS, monthlyPriceMinor: GROWTH, interval: "annual" } });
+    expect(change.forfeitedMinor).toBe(0);
+  });
+});
+
+describe("what holds suspension (SUB-02, SUB-03)", () => {
+  const sent = new Date(NOW - 10 * DAY_MS).toISOString();
+  it("holds for a submitted claim for as long as there is no ceiling", () => {
+    expect(enforcementHold({ paymentClaim: { status: "submitted", submittedAt: sent } }, NOW)).toBe("review");
+  });
+  it("stops holding once a ceiling passes", () => {
+    const policy = { returnedGraceDays: 0, holdMaxDays: 7 };
+    expect(enforcementHold({ paymentClaim: { status: "submitted", submittedAt: sent } }, NOW, policy)).toBe("expired");
+    expect(enforcementHold({ paymentClaim: { status: "submitted", submittedAt: new Date(NOW - 2 * DAY_MS).toISOString() } }, NOW, policy)).toBe("review");
+  });
+  it("gives a returned claim the protected days only when the policy sets them", () => {
+    const rejected = { paymentClaim: { status: "rejected", rejectedAt: new Date(NOW - DAY_MS).toISOString() } };
+    expect(enforcementHold(rejected, NOW)).toBe("none");
+    expect(enforcementHold(rejected, NOW, { returnedGraceDays: 3 })).toBe("returned_grace");
+    expect(enforcementHold(rejected, NOW + 3 * DAY_MS, { returnedGraceDays: 3 })).toBe("none");
+  });
+  it("holds a flagged card payment and applies the same ceiling", () => {
+    const card = { cardReview: { reason: "amount_mismatch", at: sent } };
+    expect(enforcementHold(card, NOW)).toBe("review");
+    expect(enforcementHold(card, NOW, { returnedGraceDays: 0, holdMaxDays: 7 })).toBe("expired");
+  });
+});
+
+describe("one access date (SUB-15)", () => {
+  const boundary = Date.parse("2026-10-01T12:00:00.000Z");
+  const org = { status: "active", currentPeriodEndsAt: boundary };
+  it("gives a card renewal invoice three days after the renewal date, not the manual window", () => {
+    const invoice = { cycleKey: "subscription:o:monthly:" + boundary, issuedBy: "card_payment_failed", periodStart: new Date(boundary).toISOString(), dueAt: new Date(boundary - 10 * DAY_MS).toISOString() };
+    expect(invoiceAccessEndsAt(invoice)).toBe(boundary + CARD_PAYMENT_LOCKOUT_DAYS * DAY_MS);
+    expect(accessEndsAt({ organization: org, invoice, now: NOW }).at).toBe(boundary + CARD_PAYMENT_LOCKOUT_DAYS * DAY_MS);
   });
 });

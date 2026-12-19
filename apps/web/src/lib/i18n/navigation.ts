@@ -25,7 +25,7 @@ export function localizeNavigationEntry(t: TFunction, entry: NavigationEntry): N
 const PAGE_IDS: Record<string, string> = {
   dashboard: "page.dashboard", reception: "page.reception", members: "page.members", leads: "page.crm.pipeline",
   followups: "page.crm.queues", payments: "page.payments", exports: "page.exports", audit: "page.audit",
-  automations: "page.automations", "settings-my-profile": "settings.my-profile", support: "page.support",
+  "settings-my-profile": "settings.my-profile", support: "page.support",
   finance: "page.finance", checkout: "page.checkout", payables: "page.operations.payables", operations: "page.operations",
   maintenance: "page.maintenance", pt: "page.pt",
 };

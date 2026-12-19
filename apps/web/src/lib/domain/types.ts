@@ -874,13 +874,6 @@ export interface TrafficContext {
 
 export type ClassAudience = "mixed" | "women" | "men";
 
-export interface ClassRosterEntry {
-  memberId: UUID;
-  name: string;
-  bookedAt: string;
-  attended: boolean;
-}
-
 /** A slot on the fixed weekly schedule; the timetable repeats every week. */
 export interface ClassSession {
   id: UUID;
@@ -899,8 +892,6 @@ export interface ClassSession {
   imageUrl?: string;
   imageAltText?: string;
   notes?: string;
-  roster: ClassRosterEntry[];
-  attendedCount: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -1053,15 +1044,6 @@ export interface UpsertClassSessionInput {
   audience: ClassAudience;
   imageAssetId?: string;
   notes?: string;
-}
-
-export interface ClassRosterInput {
-  sessionId: UUID;
-  memberId: UUID;
-}
-
-export interface ClassAttendanceInput extends ClassRosterInput {
-  attended: boolean;
 }
 
 export interface FacilityTask {
@@ -1744,6 +1726,8 @@ export interface MembershipFreezeRequest {
   feeMinor?: number;
   chargeId?: string;
   decisionNote?: string;
+  /** The day the freeze actually starts when that differs from `startDate` (a request approved after its start date passed starts today). */
+  approvedStartDate?: ISODate;
   requestedAt: string;
   decidedAt?: string;
   decidedBy?: string;
@@ -1771,6 +1755,8 @@ export interface FreezeMembershipInput {
 export interface ExtendMembershipInput {
   days: number;
   reason: string;
+  /** One key per dialog opening: a retry after a lost answer is recognised, not added twice. */
+  idempotencyKey?: string;
 }
 
 export interface CancelMembershipInput {
@@ -2047,7 +2033,7 @@ export interface OperationalEmailActivationSettings {
   liveWorkerEnabled: boolean;
   /** RIVET_EMAIL_MODE: off | sandbox | allowlist | live. */
   deliveryMode: "off" | "sandbox" | "allowlist" | "live";
-  deliveryModeSource: "RIVET_EMAIL_MODE" | "legacy_live_flag" | "default";
+  deliveryModeSource: "RIVET_EMAIL_MODE" | "default";
   deliveryModeWarning?: string;
   providerConfigured: boolean;
   webhookConfigured: boolean;
@@ -2068,6 +2054,8 @@ export interface RequestPtPackageInput {
 export interface RefundPtPackageInput {
   sessions: number;
   reason: string;
+  /** One key per refund attempt: a retry after a lost answer is answered, not paid twice. */
+  idempotencyKey: string;
 }
 
 export interface CancelPtPackageInput {
@@ -2395,6 +2383,8 @@ export type TimelineEventType =
   | "marketing_preference_changed"
   | "membership_frozen"
   | "membership_unfrozen"
+  | "freeze_requested"
+  | "freeze_request_denied"
   | "membership_extended"
   | "membership_cancelled"
   | "membership_transferred"
@@ -3022,6 +3012,23 @@ export interface PostAccountingSourceInput {
   reason?: string;
 }
 
+/** Add the ready ("pending") sources to the books, one batch of up to 50 per call. */
+export interface PostReadyAccountingSourcesInput {
+  branchId?: UUID;
+  sourceType?: AccountingSourceType;
+  limit?: number;
+}
+
+export interface PostReadyAccountingSourcesResult {
+  posted: number;
+  /** Sources the books could not take, such as one with no posting rule. They stay in the list. */
+  notPosted: number;
+  /** Ready sources in a month that is already closed: left for the owner. */
+  skippedClosedPeriod: number;
+  /** More ready sources are waiting, so call again. */
+  moreReady: boolean;
+}
+
 export interface ReviewAccountingSourceInput {
   sourceType: AccountingSourceType;
   sourceId: UUID;
@@ -3359,7 +3366,6 @@ export interface DashboardKpis {
   outstandingTotal: Money;
   newMembersThisMonth: number;
   renewalsDueNext7Days: number;
-  expiredUnactioned: number;
   checkInsToday: number;
   activeLeads: number;
   overdueFollowUps: number;
@@ -3379,12 +3385,6 @@ export interface BranchRevenue {
   activeMembers: number;
 }
 
-export interface FunnelStage {
-  stage: LeadStage;
-  label: string;
-  count: number;
-}
-
 export interface SalespersonStat {
   userId: UUID;
   name: string;
@@ -3394,24 +3394,6 @@ export interface SalespersonStat {
   leadsConverted: number;
   followUpsCompleted: number;
   overdueFollowUps: number;
-}
-
-export interface DashboardAlert {
-  id: string;
-  kind:
-    | "cash_variance"
-    | "pending_discount"
-    | "pending_variance"
-    | "refund"
-    | "checkin_override"
-    | "payment_outstanding";
-  title: string;
-  detail: string;
-  amount?: Money;
-  actorName?: string;
-  href: string;
-  severity: "info" | "warning" | "critical";
-  occurredAt: ISODateTime;
 }
 
 export type TodayQueueKind =
@@ -3610,9 +3592,7 @@ export interface DashboardData {
   kpis: DashboardKpis;
   revenueSeries: RevenuePoint[]; // last 30 days
   branchRevenue: BranchRevenue[];
-  funnel: FunnelStage[];
   leaderboard: SalespersonStat[];
-  alerts: DashboardAlert[];
   todayQueue: TodayQueueData;
   recentActivity: TimelineEvent[];
 }

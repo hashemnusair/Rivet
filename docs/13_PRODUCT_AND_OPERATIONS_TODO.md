@@ -1,5 +1,7 @@
 # RIVET product, engineering, and operations backlog
 
+> Historical checklist. Use the [launch checklist](12_SYSTEM_MAPS_AND_RELEASE_RUNBOOK.md#launch-checklist) for current release gates.
+
 ## Finalisation list — 6 November 2026
 
 What stands between today's `main` and a finished pilot product, in order. It
@@ -1380,7 +1382,7 @@ repository-hardening head is deployed to Convex or Vercel Production.
 - [x] Land the Five Pillars implementation, explicit renewal opt-in gate, and release evidence on `main` in application/release commit `1e01163d25cc6f9123001329877a45e33e5670ea`.
 - [x] Deploy application commit `7e6ae92b9861892efa06f6d0d780d025fba3746d`, including Elias's four-tier subscriptions/live entitlements and unavailable-owner recovery. GitHub Actions run `32639554231` passed and Vercel Production deployment `H3DKcGPaGmr8Nzn28qJ7P6TZW1YD` completed.
 - [x] Deploy the current safety-gated Convex functions to exact Production target `descriptive-meerkat-589`. The guarded dry run and deploy from `7e6ae92` passed schema validation with no deleted indexes; post-deploy health returned `status: ok`.
-- [ ] Resolve the Convex above-Free-plan-limit warning before pilot launch so the Production backend is not exposed to service interruption. This release did not purchase a plan or change provider billing.
+- [x] Historical item resolved 14 September 2026. Original task was to resolve the Convex above-Free-plan-limit warning before pilot launch so the Production backend is not exposed to service interruption. This release did not purchase a plan or change provider billing.
 
 ### Staging or Production verification
 

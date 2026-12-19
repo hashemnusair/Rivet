@@ -47,6 +47,8 @@ export function ChangeGymPlanDialog({ gym, onOpenChange }: { gym: MarketplaceGym
   const active = gym.subscriptionStatus === "active" || gym.subscriptionStatus === "overdue";
   const awaitingFirstPayment = gym.subscriptionStatus === "pending_payment";
 
+  const projection = projectSubscriptionBilling({ currentStatus: gym.subscriptionStatus, currentPeriodEndsAt: gym.currentPeriodEndsAt, currentTermValueMinor: gym.currentTermValueMinor, pendingOnboardingFeeMinor: gym.pendingOnboardingFeeMinor, plan, billingInterval: interval, priceMinor: monthlyPrice, currentBillingInterval: currentInterval });
+
   const save = useApiMutation((api, input: { plan?: PlanName; billingInterval?: BillingInterval; quotedPriceMinor?: number; addOns?: SubscriptionAddOns; expectedAddOnsRevision?: number }) => api.updatePlatformGym({ gymId: gym.id, ...input, reason: reason.trim() }), {
     onSuccess: () => onOpenChange(false),
     successMessage: t("platformFinance.subscriptions.planSaved"),
@@ -112,7 +114,8 @@ export function ChangeGymPlanDialog({ gym, onOpenChange }: { gym: MarketplaceGym
           <p className="rounded-md border border-line bg-sunken/50 px-3 py-2.5 text-[12.5px] leading-relaxed text-ink-2">{awaitingFirstPayment ? t("platformFinance.subscriptions.replaceFirstInvoice", { gym: isolate(gym.name) }) : active ? t("platformFinance.subscriptions.invoiceToday", { gym: isolate(gym.name) }) : t("platformFinance.subscriptions.noInvoice")}</p>
           {!quoted && gym.subscriptionStatus === "active" ? <div className="grid gap-2 rounded-md border border-line p-3 text-[12.5px]" role="note" aria-label={t("platformFinance.wizard.previewAria")}>
             <p>{t("platformFinance.addOns.recurring")}: <strong>{f.money(money(termPriceMinor(monthlyPrice, interval), "JOD"))}</strong> · {t(interval === "annual" ? "platformFinance.subscriptions.annual" : "platformFinance.subscriptions.monthly")}</p>
-            <p>{t("platformFinance.wizard.preview.invoice", { amount: f.money(money(projectSubscriptionBilling({ currentStatus: gym.subscriptionStatus, currentPeriodEndsAt: gym.currentPeriodEndsAt, currentTermValueMinor: gym.currentTermValueMinor, pendingOnboardingFeeMinor: gym.pendingOnboardingFeeMinor, plan, billingInterval: interval, priceMinor: monthlyPrice, currentBillingInterval: currentInterval }).amountMinor ?? 0, "JOD")), plan, cadence: t(interval === "annual" ? "platformFinance.subscriptions.annual" : "platformFinance.subscriptions.monthly") })}</p>
+            <p>{t("platformFinance.wizard.preview.invoice", { amount: f.money(money(projection.amountMinor ?? 0, "JOD")), plan, cadence: t(interval === "annual" ? "platformFinance.subscriptions.annual" : "platformFinance.subscriptions.monthly") })}</p>
+            {projection.forfeitedMinor > 0 ? <p className="font-medium text-danger" role="alert" data-testid="credit-forfeited">{t("platformFinance.wizard.preview.forfeited", { amount: isolateLtr(f.money(money(projection.forfeitedMinor, "JOD"))) })}</p> : null}
             {plan === "Basic" ? <AddOnSummary value={selectedAddOns} /> : null}
             <p>{t("platformFinance.addOns.review")}</p>
           </div> : null}

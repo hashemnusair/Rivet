@@ -46,6 +46,8 @@ function filterLabel(value: GymFilter, t: TFunction): string {
 
 export default function PlatformGymsPage() {
   const t = useT();
+  const { isolate } = useLocale();
+  const f = useFormat();
   const pathname = usePathname();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -74,7 +76,10 @@ export default function PlatformGymsPage() {
     query: (api) => api.getPlatformSnapshot(),
     subscribe: (api, onValue, onError) => api.subscribePlatformSnapshot(onValue, onError),
   });
-  const directory = (directoryQuery.data?.gyms ?? EMPTY_GYMS).filter((gym) => !isArchivedGym(gym));
+  const allGyms = directoryQuery.data?.gyms ?? EMPTY_GYMS;
+  const directory = allGyms.filter((gym) => !isArchivedGym(gym));
+  // Archived gyms are locked out; the operator reaches one here to restore it.
+  const archivedGyms = allGyms.filter(isArchivedGym);
   const normalizedQuery = searchKey(query);
   const gyms = useMemo(
     () => sortGymDirectory(directory.filter((gym) => {
@@ -142,6 +147,23 @@ export default function PlatformGymsPage() {
           />
         </div>
       )}
+
+      {archivedGyms.length > 0 ? (
+        <section className="mt-8" aria-labelledby="archived-gyms-title">
+          <h2 id="archived-gyms-title" className="text-[15px] font-semibold">{t("platformFinance.detail.archivedGymsHeading", { count: f.number(archivedGyms.length) })}</h2>
+          <p className="mt-1 text-[12.5px] text-ink-3">{t("platformFinance.detail.archivedGymsHint")}</p>
+          <ul className="mt-3 divide-y divide-line rounded-lg border border-line bg-surface">
+            {archivedGyms.map((gym) => (
+              <li key={gym.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+                <span className="min-w-0 truncate text-[13px] font-medium"><bdi>{gym.name}</bdi></span>
+                <Button asChild variant="secondary" size="sm">
+                  <Link href={`/platform/gyms/${gym.id}`} aria-label={t("platformFinance.gyms.openDetails", { gym: isolate(gym.name) })}>{t("dashboard.today.action.open")} <ArrowRight className="rtl:rotate-180" /></Link>
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
     </PlatformPage>
   );
 }

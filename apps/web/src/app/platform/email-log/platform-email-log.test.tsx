@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { renderWithApp, resetApiForTests } from "@/test/harness";
 import { LocaleProvider } from "@/lib/i18n/provider";
 import { PlatformEmailLog } from "./platform-email-log.client";
@@ -34,5 +35,21 @@ describe("platform email log", () => {
     expect(within(rows[1]!).getByText("تم التسليم")).toBeInTheDocument();
     expect(within(rows[1]!).getByTestId("email-log-outcome")).toHaveTextContent("تم الإرسال عبر نمط فعلي");
     expect(screen.getByText("أُرسلت رسالة واحدة من أصل 2")).toBeInTheDocument();
+  });
+
+  it("MSG-04: offers Send again only on a message that failed, and sends it through the platform command", async () => {
+    const user = userEvent.setup();
+    const { api } = await renderWithApp(<PlatformEmailLog />, {
+      role: "owner",
+      prepare: async (mock) => {
+        const rows = await mock.listPlatformEmailDeliveries();
+        vi.spyOn(mock, "listPlatformEmailDeliveries").mockResolvedValue([{ ...rows[0]!, id: "EMAIL-failed-1", status: "failed", suppressionReason: undefined }, rows[1]!]);
+      },
+    });
+    const rows = await screen.findAllByTestId("email-log-row");
+    expect(within(rows[1]!).queryByTestId("email-log-resend")).not.toBeInTheDocument();
+    const resendSpy = vi.spyOn(api, "resendPlatformEmail");
+    await user.click(within(rows[0]!).getByTestId("email-log-resend"));
+    await waitFor(() => expect(resendSpy).toHaveBeenCalledWith("EMAIL-failed-1"));
   });
 });

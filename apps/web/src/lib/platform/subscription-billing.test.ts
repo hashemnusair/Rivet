@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { projectSubscriptionBilling, subscriptionBillingLineDescriptors, subscriptionBillingLines } from "./subscription-billing";
+import { projectSubscriptionBilling } from "./subscription-billing";
+import { makeFormatters } from "../i18n/formatters";
 
 const DAY_MS = 86_400_000;
 const NOW = Date.parse("2026-08-27T12:00:00.000Z");
@@ -38,54 +39,39 @@ describe("projectSubscriptionBilling", () => {
     expect(projectSubscriptionBilling({ currentStatus: "active", currentPeriodEndsAt: new Date(NOW - DAY_MS).toISOString(), plan: "Growth", billingInterval: "monthly", priceMinor: 149_000, now: NOW }).creditDays).toBe(0);
   });
 
-  it("keeps the amount unknown while the catalog has not loaded", () => {
-    const lines = subscriptionBillingLines({ currentStatus: "active", plan: "Growth", billingInterval: "annual", now: NOW });
-    expect(lines[0]).toBe("An annual invoice for the new Growth term is issued today.");
-  });
-
-  it("says in money what the change costs and what the credit takes off", () => {
-    const lines = subscriptionBillingLines({
+  it("shows what a mid-term downgrade throws away", () => {
+    // Pro (JOD 199) with 15 of 30 days left, moving to Basic (JOD 49): about JOD 99.5 is worth
+    // crediting but only JOD 49 can come off the new invoice, so the rest is forfeited.
+    const projection = projectSubscriptionBilling({
       currentStatus: "active",
       currentPeriodEndsAt: new Date(NOW + 15 * DAY_MS).toISOString(),
-      currentPlanPriceMinor: 149_000,
-      currentTermValueMinor: 149_000,
+      currentPlanPriceMinor: 199_000,
+      currentTermValueMinor: 199_000,
       currentBillingInterval: "monthly",
-      plan: "Pro",
+      plan: "Basic",
       billingInterval: "monthly",
-      priceMinor: 249_000,
+      priceMinor: 49_000,
       now: NOW,
     });
-    expect(lines[0]).toBe("An invoice for JOD 249.000 (Pro · monthly) is issued today.");
-    expect(lines[1]).toMatch(/^15 unused paid days of the current term are credited: JOD \d+\.\d{3} off, leaving JOD \d+\.\d{3} to pay\.$/);
-    expect(lines[2]).toBe("The new term runs until 27 Sep 2026.");
+    expect(projection.creditMinor).toBe(49_000);
+    expect(projection.forfeitedMinor).toBeGreaterThan(40_000);
+    expect(projection.amountMinor).toBe(0);
   });
 
-  it("returns locale-neutral lines with exact minor units and the existing proration date", () => {
-    const input = {
-      currentStatus: "active" as const,
-      currentPeriodEndsAt: new Date(NOW + 15 * DAY_MS).toISOString(),
-      currentPlanPriceMinor: 149_000,
-      currentTermValueMinor: 149_000,
-      currentBillingInterval: "monthly" as const,
-      plan: "Pro" as const,
-      billingInterval: "monthly" as const,
-      priceMinor: 249_000,
-      now: NOW,
-    };
-    const projection = projectSubscriptionBilling(input);
-    expect(subscriptionBillingLineDescriptors(input)).toEqual([
-      { kind: "invoice", plan: "Pro", billingInterval: "monthly", subtotalMinor: 249_000 },
-      { kind: "credit", creditDays: 15, creditMinor: projection.creditMinor, amountMinor: projection.amountMinor },
-      { kind: "term_end", date: projection.newPeriodEnd.toISOString() },
-      { kind: "void_previous_invoice" },
-    ]);
+  it("forfeits nothing on an upgrade or when there is no paid term", () => {
+    expect(projectSubscriptionBilling({ currentStatus: "active", plan: "Growth", billingInterval: "monthly", priceMinor: 149_000, now: NOW }).forfeitedMinor).toBe(0);
+    const upgrade = projectSubscriptionBilling({ currentStatus: "active", currentPeriodEndsAt: new Date(NOW + 15 * DAY_MS).toISOString(), currentPlanPriceMinor: 49_000, currentTermValueMinor: 49_000, currentBillingInterval: "monthly", plan: "Pro", billingInterval: "monthly", priceMinor: 199_000, now: NOW });
+    expect(upgrade.forfeitedMinor).toBe(0);
   });
+});
 
-  it("keeps the catalog-loading invoice descriptor unpriced", () => {
-    expect(subscriptionBillingLineDescriptors({ currentStatus: "active", plan: "Growth", billingInterval: "annual", now: NOW })[0]).toEqual({
-      kind: "invoice_unpriced",
-      plan: "Growth",
-      billingInterval: "annual",
-    });
+// Launch review SUB-09: Settings prints the term end with the shared formatter in the
+// gym's time zone, the same day the invoice PDF, the emails and the Arabic page print.
+describe("renewal date on Settings", () => {
+  it("a term that ends at 22:00 UTC is the next day in Amman", () => {
+    const boundary = "2026-09-27T22:00:00.000Z";
+    expect(makeFormatters("en", "just now", "Asia/Amman").date(boundary)).toBe(makeFormatters("en", "just now", "Asia/Amman").date("2026-09-28T09:00:00.000Z"));
+    expect(makeFormatters("en", "just now", "Asia/Amman").date(boundary)).toMatch(/^28 Sep(t)? 2026$/);
+    expect(makeFormatters("en", "just now", "UTC").date(boundary)).toMatch(/^27 Sep(t)? 2026$/);
   });
 });

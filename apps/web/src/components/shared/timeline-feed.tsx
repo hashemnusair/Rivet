@@ -45,6 +45,8 @@ const EVENT_ICON: Record<TimelineEventType, { icon: LucideIcon; tone: string }> 
   marketing_preference_changed: { icon: MessageSquare, tone: "text-ink-2" },
   membership_frozen: { icon: Snowflake, tone: "text-ink-2" },
   membership_unfrozen: { icon: Sun, tone: "text-ink-2" },
+  freeze_requested: { icon: Snowflake, tone: "text-warning-deep" },
+  freeze_request_denied: { icon: Snowflake, tone: "text-ink-2" },
   membership_extended: { icon: CalendarClock, tone: "text-ink-2" },
   membership_cancelled: { icon: CircleDot, tone: "text-danger" },
   membership_transferred: { icon: ArrowRightLeft, tone: "text-ink-2" },

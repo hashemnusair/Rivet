@@ -415,9 +415,23 @@ export async function requireActor(ctx: ReadCtx, args: RequestArgs = {}, options
   };
 }
 
+/**
+ * Optional second lock on operator power (SEC-06). The `platformAdmin` flag is
+ * a single boolean, so anyone who takes over an operator's sign-in could use
+ * every operator tool. When `RIVET_OPERATOR_EMAILS` is set (comma-separated),
+ * an operator must also be on that list. When it is not set, nothing changes.
+ * Turning on required two-step sign-in for operators in Clerk is the stronger
+ * control and does not replace this.
+ */
+export function operatorEmailAllowed(email: string | undefined, configured: string | undefined = process.env.RIVET_OPERATOR_EMAILS): boolean {
+  const allowed = (configured ?? "").split(",").map((item) => item.trim().toLowerCase()).filter(Boolean);
+  if (allowed.length === 0) return true;
+  return allowed.includes((email ?? "").trim().toLowerCase());
+}
+
 export async function requirePlatformAdmin(ctx: ReadCtx, correlationId?: string) {
   const { user } = await requireAuthenticated(ctx);
-  if (!user.platformAdmin) domainError("FORBIDDEN", "Platform administrator access is required.", { correlationId });
+  if (!user.platformAdmin || !operatorEmailAllowed(user.email)) domainError("FORBIDDEN", "Platform administrator access is required.", { correlationId });
   return { user, correlationId: correlationId ?? newCorrelationId() };
 }
 

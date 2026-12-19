@@ -67,7 +67,7 @@ describe("weekly class schedule", () => {
     expect(await owner.query(api.domain.query, operation("classes.coaches.list"))).toEqual([]);
   });
 
-  it("keeps a weekly template with roster capacity, attendance, and reason-gated removal", async () => {
+  it("keeps a weekly template with validation and reason-gated removal", async () => {
     const t = convexTest(schema, modules);
     await seed(t);
     const owner = t.withIdentity({ subject: "clerk-owner-classes" });
@@ -84,15 +84,11 @@ describe("weekly class schedule", () => {
     const adjacent = await owner.mutation(api.domain.mutate, operation("classes.session.upsert", { branchId: "branch-classes", name: "Back to back", dayOfWeek: 0, startMinute: 7 * 60 + 30, durationMinutes: 30, capacity: 5, audience: "mixed" })) as { id: string };
     await owner.mutation(api.domain.mutate, operation("classes.session.delete", { sessionId: adjacent.id, reason: "Test cleanup." }));
 
-    await reception.mutation(api.domain.mutate, operation("classes.roster.add", { sessionId: created.id, memberId: "member-a" }));
-    const duplicated = await reception.mutation(api.domain.mutate, operation("classes.roster.add", { sessionId: created.id, memberId: "member-a" })) as { roster: unknown[] };
-    expect(duplicated.roster).toHaveLength(1);
-    await reception.mutation(api.domain.mutate, operation("classes.roster.add", { sessionId: created.id, memberId: "member-b" }));
-    await expectCode(reception.mutation(api.domain.mutate, operation("classes.roster.add", { sessionId: created.id, memberId: "member-c" })), "VALIDATION_ERROR");
-    const marked = await reception.mutation(api.domain.mutate, operation("classes.attendance.set", { sessionId: created.id, memberId: "member-a", attended: true })) as { attendedCount: number };
-    expect(marked.attendedCount).toBe(1);
-
-    await expectCode(owner.mutation(api.domain.mutate, operation("classes.session.upsert", { sessionId: created.id, branchId: "branch-classes", name: "Morning HIIT", dayOfWeek: 0, startMinute: 6 * 60, durationMinutes: 90, capacity: 1, audience: "mixed" })), "VALIDATION_ERROR");
+    // With no dated bookings, capacity may drop freely.
+    const shrunk = await owner.mutation(api.domain.mutate, operation("classes.session.upsert", { sessionId: created.id, branchId: "branch-classes", name: "Morning HIIT", dayOfWeek: 0, startMinute: 6 * 60, durationMinutes: 90, capacity: 1, audience: "mixed" })) as { capacity: number; roster?: unknown };
+    expect(shrunk.capacity).toBe(1);
+    // The weekly template no longer exposes a roster; people book dated classes.
+    expect(shrunk.roster).toBeUndefined();
 
     await expectCode(owner.mutation(api.domain.mutate, operation("classes.session.delete", { sessionId: created.id, reason: "" })), "VALIDATION_ERROR");
     await owner.mutation(api.domain.mutate, operation("classes.session.delete", { sessionId: created.id, reason: "Coach left; slot retired." }));
@@ -100,7 +96,51 @@ describe("weekly class schedule", () => {
     expect(listed.map((item) => item.id)).not.toContain(created.id);
 
     const audits = await t.run(async (ctx) => (await ctx.db.query("auditEvents").collect()).filter((event) => event.entityType === "class_session").map((event) => event.action));
-    expect(audits).toEqual(expect.arrayContaining(["classes.session.create", "classes.roster.add", "classes.attendance.set", "classes.session.delete"]));
+    expect(audits).toEqual(expect.arrayContaining(["classes.session.create", "classes.session.update", "classes.session.delete"]));
+  });
+
+  it("no longer accepts the retired weekly-template roster operations", async () => {
+    const t = convexTest(schema, modules);
+    await seed(t);
+    const owner = t.withIdentity({ subject: "clerk-owner-classes" });
+    const reception = t.withIdentity({ subject: "clerk-reception-classes" });
+    const created = await owner.mutation(api.domain.mutate, operation("classes.session.upsert", { branchId: "branch-classes", name: "Morning HIIT", dayOfWeek: 0, startMinute: 6 * 60, durationMinutes: 60, capacity: 3, audience: "mixed" })) as { id: string };
+
+    // Booking happens only on dated occurrences (classes.occurrence.roster.add),
+    // which check the membership, the date, capacity and the waitlist.
+    for (const [name, input] of [
+      ["classes.roster.add", { sessionId: created.id, memberId: "member-a" }],
+      ["classes.roster.remove", { sessionId: created.id, memberId: "member-a" }],
+      ["classes.attendance.set", { sessionId: created.id, memberId: "member-a", attended: true }],
+    ] as const) {
+      await expectCode(reception.mutation(api.domain.mutate, operation(name, input)), "NOT_FOUND");
+      await expectCode(owner.mutation(api.domain.mutate, operation(name, input)), "NOT_FOUND");
+    }
+    const stored = await t.run(async (ctx) => (await ctx.db.query("classSessions").collect()).find((row) => row.publicId === created.id));
+    expect(stored?.roster).toEqual([]);
+    const audits = await t.run(async (ctx) => (await ctx.db.query("auditEvents").collect()).map((event) => event.action));
+    expect(audits).not.toContain("classes.roster.add");
+  });
+
+  it("ignores names left on an old weekly-template roster", async () => {
+    const t = convexTest(schema, modules);
+    await seed(t);
+    const owner = t.withIdentity({ subject: "clerk-owner-classes" });
+    // Rows written before the template roster was retired may still carry names.
+    await t.run(async (ctx) => {
+      const organization = await ctx.db.query("organizations").withIndex("by_public_id", (q) => q.eq("publicId", "org-classes")).unique();
+      const branch = await ctx.db.query("branches").withIndex("by_organization_public_id", (q) => q.eq("organizationId", organization!._id).eq("publicId", "branch-classes")).unique();
+      const now = Date.now();
+      await ctx.db.insert("classSessions", { organizationId: organization!._id, publicId: "old-roster", branchId: branch!._id, name: "Old Spin", dayOfWeek: 4, startMinute: 9 * 60, durationMinutes: 45, capacity: 3, audience: "mixed", status: "scheduled", roster: [{ memberId: "member-a", name: "Aisha Karim", bookedAt: now, attended: true }, { memberId: "member-b", name: "Basel Odeh", bookedAt: now, attended: false }], createdAt: now, updatedAt: now });
+    });
+    const listed = await owner.query(api.domain.query, operation("classes.sessions.list", { branchId: "branch-classes" })) as Array<{ id: string; roster?: unknown; attendedCount?: unknown }>;
+    const old = listed.find((item) => item.id === "old-roster");
+    expect(old).toBeDefined();
+    expect(old?.roster).toBeUndefined();
+    expect(old?.attendedCount).toBeUndefined();
+    // The stale list no longer blocks a smaller capacity.
+    const updated = await owner.mutation(api.domain.mutate, operation("classes.session.upsert", { sessionId: "old-roster", branchId: "branch-classes", name: "Old Spin", dayOfWeek: 4, startMinute: 9 * 60, durationMinutes: 45, capacity: 1, audience: "mixed" })) as { capacity: number };
+    expect(updated.capacity).toBe(1);
   });
 
   it("normalizes legacy dated rows into weekly slots and enforces branch scope", async () => {
@@ -120,7 +160,6 @@ describe("weekly class schedule", () => {
 
     const created = await owner.mutation(api.domain.mutate, operation("classes.session.upsert", { branchId: "branch-other", name: "Second Branch Yoga", dayOfWeek: 2, startMinute: 600, durationMinutes: 60, capacity: 10, audience: "mixed" })) as { id: string };
     await expectCode(reception.query(api.domain.query, operation("classes.sessions.list", { branchId: "branch-other" })), "FORBIDDEN");
-    await expectCode(reception.mutation(api.domain.mutate, operation("classes.roster.add", { sessionId: created.id, memberId: "member-a" })), "FORBIDDEN");
     await expectCode(owner.mutation(api.domain.mutate, operation("classes.session.upsert", { sessionId: created.id, branchId: "branch-classes", name: "Second Branch Yoga", dayOfWeek: 2, startMinute: 600, durationMinutes: 60, capacity: 10, audience: "mixed" })), "VALIDATION_ERROR");
   });
 });

@@ -346,6 +346,7 @@ export function AskRivetPanel() {
           {/* Kept mounted under the list so a half-written message and its attachments survive a look at earlier conversations. */}
           <div className={cn(showThreads && "hidden")}>
             <Composer ref={composer} screen={context.screen} working={working} onSend={send} onStop={stop} request={context.request} onEscape={close} />
+            <p className="px-3 pb-2 text-center text-[11.5px] leading-4 text-ink-3 sm:px-4" data-testid="ask-check-facts">{t("askRivet.checkFacts")}</p>
           </div>
           {dragging ? (
             <div className="pointer-events-none absolute inset-2 z-20 flex animate-fade-in flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-ink-3 bg-paper/95 text-[13px] font-medium text-ink-2" data-testid="ask-drop">

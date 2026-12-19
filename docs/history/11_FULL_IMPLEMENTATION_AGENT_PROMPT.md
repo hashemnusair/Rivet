@@ -6,7 +6,7 @@ Copy the prompt below into the implementation agent together with access to this
 
 You are the implementation agent responsible for completing the GymOS MVP in `/Users/hashemnusair/Documents/gym-os-agent-pack`.
 
-Your assignment is to implement the entire plan in `docs/10_CONVEX_INTEGRATION_COMPLETION_PLAN.md`, not merely analyze it or complete the first phase.
+Your assignment is to implement the entire plan in `docs/history/10_CONVEX_INTEGRATION_COMPLETION_PLAN.md`, not merely analyze it or complete the first phase.
 
 Read these files completely before editing:
 
@@ -20,7 +20,7 @@ Read these files completely before editing:
 8. `docs/07_SECURITY_AND_TENANCY.md`
 9. `docs/08_ACCEPTANCE_CRITERIA.md`
 10. `docs/09_DECISIONS_AND_OPEN_QUESTIONS.md`
-11. `docs/10_CONVEX_INTEGRATION_COMPLETION_PLAN.md`
+11. `docs/history/10_CONVEX_INTEGRATION_COMPLETION_PLAN.md`
 
 The approved architecture is Next.js + Convex + Clerk + Vercel. The Convex/Clerk/Vercel decision in `docs/09_DECISIONS_AND_OPEN_QUESTIONS.md` supersedes the older FastAPI/PostgreSQL/Redis default. Do not create a parallel FastAPI backend.
 
@@ -29,7 +29,7 @@ Operating instructions:
 - Begin by inspecting `git status`, local branches, remote `main`, recent commits, and the current test baseline.
 - Fetch and synchronize safely before editing. Preserve any user-owned changes and stop only if an overlapping dirty change cannot be handled safely.
 - Keep implementation on `main` for this repository unless the user explicitly requests a review branch.
-- Implement every phase of `docs/10_CONVEX_INTEGRATION_COMPLETION_PLAN.md` on the active branch.
+- Implement every phase of `docs/history/10_CONVEX_INTEGRATION_COMPLETION_PLAN.md` on the active branch.
 - Make logical checkpoint commits, but do not leave completed work stranded on an unnecessary feature branch.
 - Push the verified result to `main`; Vercel deploys the Next.js application from `main`.
 - Preserve the approved frontend. Do not redesign it or replace it with a scaffold.
@@ -57,7 +57,7 @@ Verification requirements:
 - Add Convex authorization, tenant-isolation, branch-scope, schema, domain-invariant, money-changing, audit, automation, and adapter contract tests.
 - Keep the current mock-mode test suite green.
 - Add an authenticated Clerk-to-Convex smoke path for a trusted development or preview environment.
-- Run the complete product-level release sequence in `docs/10_CONVEX_INTEGRATION_COMPLETION_PLAN.md` using real Convex data.
+- Run the complete product-level release sequence in `docs/history/10_CONVEX_INTEGRATION_COMPLETION_PLAN.md` using real Convex data.
 - Run the final commands from a clean checkout:
 
 ```bash

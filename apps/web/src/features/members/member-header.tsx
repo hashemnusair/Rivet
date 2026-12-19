@@ -270,9 +270,9 @@ export function MemberHeader({
                     <Snowflake /> {t("memberProfile.header.menu.freeze")}
                   </DropdownMenuItem>
                 ) : null}
-                {can("memberships.freeze") && currentMembership?.activeFreeze && currentMembership.activeFreeze.startDate <= today ? (
+                {can("memberships.freeze") && currentMembership?.activeFreeze ? (
                   <DropdownMenuItem onClick={() => setDialog("unfreeze")}>
-                    <Sun /> {t("memberProfile.header.menu.endFreeze")}
+                    <Sun /> {currentMembership.activeFreeze.startDate <= today ? t("memberProfile.header.menu.endFreeze") : t("memberProfile.header.menu.cancelScheduledFreeze")}
                   </DropdownMenuItem>
                 ) : null}
                 {can("memberships.override_dates") && currentMembership && !currentMembership.cancelledAt ? (
@@ -362,7 +362,7 @@ export function MemberHeader({
             allowanceRemaining={Math.max(0, currentMembership.planFreezeAllowanceDays - currentMembership.frozenDaysUsed)}
             onDone={() => toast.success(t("memberProfile.toast.frozen"))}
           />
-          <UnfreezeDialog open={dialog === "unfreeze"} onOpenChange={(v) => !v && setDialog(null)} membership={currentMembership} onDone={() => toast.success(t("memberProfile.toast.freezeEnded"))} />
+          <UnfreezeDialog open={dialog === "unfreeze"} onOpenChange={(v) => !v && setDialog(null)} membership={currentMembership} onDone={() => toast.success(currentMembership.activeFreeze && currentMembership.activeFreeze.startDate > today ? t("memberProfile.toast.freezeCancelled") : t("memberProfile.toast.freezeEnded"))} />
           <ExtendDialog open={dialog === "extend"} onOpenChange={(v) => !v && setDialog(null)} membership={currentMembership} onDone={() => toast.success(t("memberProfile.toast.extended"))} />
           <TransferMembershipDialog open={dialog === "transfer"} onOpenChange={(v) => !v && setDialog(null)} membership={currentMembership} branches={session?.branches ?? []} onDone={() => toast.success(t("memberProfile.toast.transferred"))} />
           <CancelMembershipDialog

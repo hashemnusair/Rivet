@@ -17,7 +17,7 @@ const modules = import.meta.glob("./**/*.ts");
  * ranges or 16 MiB.
  */
 type Row = ReadCost & { operation: string };
-type Links = { retailReceiptId: string; guestReceiptId: string; ptOrderId: string };
+type Links = { retailReceiptId: string; guestReceiptId: string; ptOrderId: string; shiftId: string };
 
 /**
  * One member's linked payments: a card payment refunded twice, a retail sale
@@ -49,7 +49,8 @@ async function linkPayments(t: TestConvex<typeof schema>): Promise<Links> {
   const guest = await mutate("operations.retail.checkout", { branchId: "bench-branch-a", guest: { fullName: "Walk-in Buyer", phone: "+962790000123" }, lines: [{ productId: product.id, quantity: 1 }], method: "card", externalReference: "VISA-2", idempotencyKey: "bench-retail-guest" });
   const order = await mutate("pt.package.request", { membershipId: "bench-membership-12", packageId: "bench-pt-12", idempotencyKey: "bench-pt-order" });
   await mutate("payments.create", { memberId: "bench-member-12", chargeId: order.chargeId, amount: { amount: 24_000, currency: "JOD" }, method: "card", externalReference: "POS-PT", idempotencyKey: "bench-pt-pay" });
-  return { retailReceiptId: String(retail.receiptId), guestReceiptId: String(guest.receiptId), ptOrderId: String(order.id) };
+  const shift = await mutate("shifts.open", { branchId: "bench-branch-a", openingFloat: { amount: 0, currency: "JOD" } });
+  return { retailReceiptId: String(retail.receiptId), guestReceiptId: String(guest.receiptId), ptOrderId: String(order.id), shiftId: String(shift.id) };
 }
 
 async function measureAll(t: TestConvex<typeof schema>, links: Links): Promise<Row[]> {
@@ -74,9 +75,14 @@ async function measureAll(t: TestConvex<typeof schema>, links: Links): Promise<R
     ["receipts.get (retail sale to a member)", query("receipts.get", { receiptId: links.retailReceiptId })],
     ["receipts.get (guest retail sale)", query("receipts.get", { receiptId: links.guestReceiptId })],
     ["workspace.search", query("workspace.search", { search: "Member 12" })],
+    ["payments.create", mutate("payments.create", { memberId: "bench-member-12", chargeId: "bench-card-charge", amount: { amount: 3_000, currency: "JOD" }, method: "cash", idempotencyKey: "bench-cash" })],
+    ["shifts.list", query("shifts.list", { branchId: "bench-branch-a", page: 1, pageSize: 25 })],
+    ["shifts.current", query("shifts.current", { branchId: "bench-branch-a" })],
+    ["reconciliation.daily", query("reconciliation.daily", { branchId: "bench-branch-a", date: today })],
     ["checkins.create", mutate("checkins.create", { branchId: "bench-branch-a", memberId: "bench-member-13" })],
     ["payments.refund", mutate("payments.refund", { paymentId: "bench-card-payment", amount: { amount: 1_000, currency: "JOD" }, reason: "Benchmark refund", idempotencyKey: "bench-refund" })],
-    ["pt.package.refund", mutate("pt.package.refund", { orderId: links.ptOrderId, sessions: 2, reason: "Benchmark PT refund" })],
+    ["pt.package.refund", mutate("pt.package.refund", { orderId: links.ptOrderId, sessions: 2, reason: "Benchmark PT refund", idempotencyKey: "pt-refund-1" })],
+    ["shifts.close", mutate("shifts.close", { shiftId: links.shiftId, countedCash: { amount: 3_000, currency: "JOD" } })],
   ];
   const rows: Row[] = [];
   for (const [operation, run] of cases) {

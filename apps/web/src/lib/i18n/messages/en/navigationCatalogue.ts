@@ -91,10 +91,6 @@ export const navigationCatalogue = {
     "label": "Activity log",
     "description": "The immutable history of sensitive actions: refunds, overrides, discounts, permission changes, with who did what and why."
   },
-  "page_automations": {
-    "label": "Automations",
-    "description": "Automation rules, provider readiness and the execution history of reminders."
-  },
   "page_exports": {
     "label": "Downloads",
     "description": "Download portable CSV datasets of members, leads, transactions and more."
@@ -169,7 +165,7 @@ export const navigationCatalogue = {
   },
   "settings_organization": {
     "label": "Settings: Organization",
-    "description": "Gym name, timezone, locale, language, phone country and tax."
+    "description": "Gym name, timezone, locale, language and phone country."
   },
   "settings_my_profile": {
     "label": "Settings: My profile",
@@ -212,8 +208,8 @@ export const navigationCatalogue = {
     "description": "Accepted payment methods and the discount each role may give without approval."
   },
   "settings_receipts": {
-    "label": "Settings: Receipts & tax",
-    "description": "Receipt numbering, prefix, footer and tax rate."
+    "label": "Settings: Receipts",
+    "description": "Receipt numbering, prefix and footer."
   },
   "settings_notifications": {
     "label": "Settings: Notifications",

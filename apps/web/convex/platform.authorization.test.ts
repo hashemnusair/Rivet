@@ -72,7 +72,7 @@ describe("platform operation authorization", () => {
     await seed(t);
     const owner = t.withIdentity({ subject: "clerk-platform-auth-owner" });
 
-    for (const operation of ["platform.applications", "platform.marketingMigration.preview", "platform.snapshot", "platform.gym.detail", "platform.prospects.list", "platform.prospect.history", "platform.commerce.view"]) {
+    for (const operation of ["platform.applications", "platform.marketingMigration.preview", "platform.snapshot", "platform.audit.list", "platform.gym.detail", "platform.prospects.list", "platform.prospect.history", "platform.commerce.view"]) {
       await expectCode(owner.query(api.domain.query, request(operation, operation === "platform.gym.detail" ? { gymId: "unknown" } : {})), "FORBIDDEN");
     }
   });
@@ -84,8 +84,11 @@ describe("platform operation authorization", () => {
     const inputs: Record<string, Record<string, unknown>> = {
       "platform.marketingMigration.apply": { reason: "test" },
       "platform.application.note": { applicationId: "unknown", note: "test" },
+      "platform.email.resend": { deliveryId: "unknown" },
       "platform.gym.update": { gymId: "unknown", status: "suspended", reason: "test" },
       "platform.gym.archive": { gymId: "unknown", confirmation: "Unknown", reason: "test" },
+      "platform.gym.restore": { gymId: "unknown", reason: "test" },
+      "platform.gym.view_record": { gymId: "unknown" },
       "platform.plan.update": { name: "Growth", priceMinor: 1, branches: 1, staff: 1, members: 1 },
       "platform.invoice.create": { gymId: "unknown", amountMinor: 1, currency: "JOD", periodStart: "2026-08-01", periodEnd: "2026-08-31", dueAt: "2026-09-01" },
       "platform.invoice.issue": { invoiceId: "unknown" },

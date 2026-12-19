@@ -9,7 +9,7 @@ import { usePublicSiteHref } from "@/lib/routing/use-public-site-href";
 import { useAuth, useClerk } from "@clerk/nextjs";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { VisuallyHidden } from "@radix-ui/react-visually-hidden";
-import { BadgeDollarSign, Building2, CircleHelp, ClipboardList, CreditCard, FileSignature, Globe, Handshake, LayoutDashboard, LogOut, Mail, Menu, Search, TicketPercent, X } from "lucide-react";
+import { BadgeDollarSign, Building2, CircleHelp, ClipboardList, CreditCard, FileSignature, Globe, History, Handshake, LayoutDashboard, LogOut, Mail, Menu, Search, TicketPercent, X } from "lucide-react";
 import Image from "next/image";
 import { usePathname } from "next/navigation";
 import { useHostRouter as useRouter } from "@/lib/routing/use-host-router";
@@ -41,6 +41,7 @@ const NAVIGATION: Array<{ href: string; labelKey: TKey; icon: typeof LayoutDashb
   { href: "/platform/promos", labelKey: "platformConsole.navigation.promos", icon: TicketPercent },
   { href: "/platform/agreements", labelKey: "platformConsole.navigation.agreements", icon: FileSignature },
   { href: "/platform/email-log", labelKey: "platformConsole.navigation.emailLog", icon: Mail },
+  { href: "/platform/audit", labelKey: "platformConsole.navigation.audit", icon: History },
   { href: "/platform/support", labelKey: "platformConsole.navigation.support", icon: CircleHelp },
 ];
 

@@ -1,3 +1,11 @@
+/**
+ * NOT IN USE AT LAUNCH. Clerk sends its own sign-in and invitation emails;
+ * this relay (Clerk's "email.created" webhook, sent through Resend with
+ * RIVET's branding) only runs when `RIVET_AUTH_EMAIL_PROVIDER` is set and the
+ * webhook is configured in the Clerk dashboard. Neither is part of the launch
+ * checklist (docs/19). Kept, with its tests, for when RIVET takes over those
+ * emails; delete it if that is decided against (launch review REL-13).
+ */
 import { verifyWebhook } from "@clerk/nextjs/webhooks";
 import type { NextRequest } from "next/server";
 import { createTranslator } from "@/lib/i18n/core";

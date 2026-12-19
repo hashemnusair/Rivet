@@ -185,7 +185,7 @@ describe("PT credit lifecycle", () => {
       expect(consumedRows.reduce((total, row) => total + row.consumed, 0)).toBe(3);
 
       // Unused-credit refunds revoke package credits only, and never below zero.
-      const refunded = await owner.mutation(api.domain.mutate, operation("pt.package.refund", { orderId: order.id, sessions: 9, reason: "Member relocating; unused sessions refunded" })) as { refundedSessions: number; refundedAmount: { amount: number } };
+      const refunded = await owner.mutation(api.domain.mutate, operation("pt.package.refund", { orderId: order.id, sessions: 9, reason: "Member relocating; unused sessions refunded", idempotencyKey: "pt-refund-2" })) as { refundedSessions: number; refundedAmount: { amount: number } };
       expect(refunded).toMatchObject({ refundedSessions: 9, refundedAmount: { amount: 180_000 } });
       const refundEvent = (await t.run((ctx) => ctx.db.query("domainRecords").withIndex("by_entity_type", (q) => q.eq("entityType", "timeline")).collect()))
         .map((record) => record.data as Record<string, unknown>)
@@ -195,7 +195,7 @@ describe("PT credit lifecycle", () => {
         bodyMessage: { key: "communicationCompletion.timeline.ptCreditsRefundedBody", params: { amount: { amountMinor: 180_000, currency: "JOD" }, reason: "Member relocating; unused sessions refunded" } },
       });
       expect(refundEvent?.body).toContain("Member relocating; unused sessions refunded");
-      await expectCode(owner.mutation(api.domain.mutate, operation("pt.package.refund", { orderId: order.id, sessions: 5, reason: "Over-refund attempt" })), "VALIDATION_ERROR");
+      await expectCode(owner.mutation(api.domain.mutate, operation("pt.package.refund", { orderId: order.id, sessions: 5, reason: "Over-refund attempt", idempotencyKey: "pt-refund-3" })), "VALIDATION_ERROR");
       a = await experienceOf(memberA);
       expect(a.availableSessions).toBe(2);
       await assertConserved(t, a, "member-a");
@@ -219,7 +219,7 @@ describe("PT credit lifecycle", () => {
       expect(winnerMembership).toBeTruthy();
 
       // Two attempts to spend the final credit: exactly one succeeds.
-      await owner.mutation(api.domain.mutate, operation("pt.package.refund", { orderId: order.id, sessions: 1, reason: "Down to the last credit" }));
+      await owner.mutation(api.domain.mutate, operation("pt.package.refund", { orderId: order.id, sessions: 1, reason: "Down to the last credit", idempotencyKey: "pt-refund-4" }));
       a = await experienceOf(memberA);
       expect(a.availableSessions).toBe(1);
       const finalRace = await Promise.allSettled([

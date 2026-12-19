@@ -68,7 +68,7 @@ Read these files completely:
 8. `docs/07_SECURITY_AND_TENANCY.md`
 9. `docs/08_ACCEPTANCE_CRITERIA.md`
 10. `docs/09_DECISIONS_AND_OPEN_QUESTIONS.md`
-11. `docs/10_CONVEX_INTEGRATION_COMPLETION_PLAN.md`
+11. `docs/history/10_CONVEX_INTEGRATION_COMPLETION_PLAN.md`
 12. `docs/12_SYSTEM_MAPS_AND_RELEASE_RUNBOOK.md`
 13. `docs/13_PRODUCT_AND_OPERATIONS_TODO.md`
 14. `apps/web/src/lib/api/GymOSApi.ts`
@@ -271,7 +271,7 @@ The existing staged Playwright flow proves the core sale and check-in loop. Expa
 
 - A manual GitHub Actions run passes the read smoke and every approved staging write journey on current `main`.
 - Run URLs, commit SHA, target classification, test counts, and cleanup outcome are recorded.
-- The staged sequence covers the product-level release sequence in `docs/10_CONVEX_INTEGRATION_COMPLETION_PLAN.md` without using mock data.
+- The staged sequence covers the product-level release sequence in `docs/history/10_CONVEX_INTEGRATION_COMPLETION_PLAN.md` without using mock data.
 
 ## Milestone 5 — Production release verification
 

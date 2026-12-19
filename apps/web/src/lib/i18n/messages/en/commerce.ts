@@ -195,7 +195,7 @@ export const commerce = {
     promoRemove: "Remove",
     promoApplied: "{code}: {discount}",
     promoErrors: {
-      not_found: "We do not know this code.",
+      not_found: "This code cannot be used.",
       paused: "This code is paused.",
       expired: "This code has expired.",
       used_up: "This code has been used up.",
@@ -318,6 +318,21 @@ export const commerce = {
     rejectBody: "Tell the gym what to fix. We email this message to the gym owner and show it on their payment page.",
     rejectReason: "Message to the gym",
     rejected: "Payment sent back",
+    daysWaiting: "Days waiting: {days}",
+    holdingSuspension: "Suspension is on hold because of this payment.",
+    rejectLate: "This gym is already past the day its access stops. If you send the payment back, it can be suspended within the hour.",
+    cardReviewTitle: "Card payments to check",
+    cardReviewDescription: "A card payment arrived that does not match the invoice. Suspension is on hold until you check it in Polar, record or refund it, and clear it here.",
+    cardReviewOrder: "Polar order",
+    cardReviewWhy: "Why",
+    cardReviewReasons: {
+      amount_mismatch: "The amount does not match the invoice",
+      settlement_failed: "The payment could not be applied",
+    },
+    cardReviewClear: "Clear review",
+    cardReviewClearTitle: "Clear the card review for {gym}",
+    cardReviewClearBody: "Clear this only after the card payment is recorded or refunded. The normal payment dates then apply again.",
+    cardReviewCleared: "Review cleared",
   },
   paymentDetails: {
     title: "Where gyms pay",
@@ -337,6 +352,7 @@ export const commerce = {
   },
   settings: {
     unpaid: "You have an unpaid RIVET invoice.",
+    upgradeQuote: "Upgrade quote",
   },
   plans: {
     change: "Change plan",

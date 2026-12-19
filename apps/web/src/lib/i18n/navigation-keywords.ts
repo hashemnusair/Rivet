@@ -169,14 +169,6 @@ export const ARABIC_NAVIGATION_KEYWORDS: Readonly<Record<string, readonly string
     "أحداث",
     "من قام"
   ],
-  "page.automations": [
-    "أتمتة",
-    "تذكيرات",
-    "قواعد",
-    "رسائل",
-    "واتساب",
-    "بريد"
-  ],
   "page.exports": [
     "تحميل",
     "تنزيل",
@@ -388,7 +380,6 @@ export const ARABIC_NAVIGATION_KEYWORDS: Readonly<Record<string, readonly string
   "settings.receipts": [
     "وصل دفع",
     "وصولات",
-    "ضريبة",
     "ترقيم",
     "بادئة",
     "تذييل"

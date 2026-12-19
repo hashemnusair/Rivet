@@ -89,6 +89,96 @@ describe("member freeze requests", () => {
     expect(charge).toMatchObject({ status: "unpaid", memberId: "member-f" });
   });
 
+  it("tells the owner and writes a timeline row when a member asks, and a timeline row when staff deny", async () => {
+    const t = convexTest(schema, modules);
+    await seed(t);
+    const member = t.withIdentity({ subject: "clerk-customer-freeze" });
+    const staff = t.withIdentity({ subject: "clerk-owner-freeze" });
+    const created = await member.mutation(api.domain.mutate, operation("customer.membership.freezeRequest", { membershipId: "cm-f", startDate: day(1), days: 7, reason: "Travelling for work." })) as { id: string };
+
+    const afterRequest = await t.run(async (ctx) => ({
+      notifications: (await ctx.db.query("operationalNotifications").collect()).filter((row) => row.kind === "freeze_request"),
+      timeline: (await ctx.db.query("domainRecords").withIndex("by_entity_type", (q) => q.eq("entityType", "timeline")).collect()).map((row) => row.data as Record<string, unknown>).filter((row) => row.type === "freeze_requested"),
+    }));
+    expect(afterRequest.notifications).toHaveLength(1);
+    expect(afterRequest.notifications[0]).toMatchObject({ href: "/memberships", title: "Freeze request" });
+    expect(afterRequest.timeline).toEqual([expect.objectContaining({ memberId: "member-f", title: "Freeze requested", body: "Travelling for work." })]);
+
+    await staff.mutation(api.domain.mutate, operation("memberships.freeze_request.decide", { requestId: created.id, decision: "denied", note: "Please visit the desk." }));
+    const denied = await t.run(async (ctx) => (await ctx.db.query("domainRecords").withIndex("by_entity_type", (q) => q.eq("entityType", "timeline")).collect()).map((row) => row.data as Record<string, unknown>).filter((row) => row.type === "freeze_request_denied"));
+    expect(denied).toEqual([expect.objectContaining({ memberId: "member-f", body: "Please visit the desk." })]);
+  });
+
+  it("starts an approved freeze today when the requested start date has passed, keeping its length", async () => {
+    const t = convexTest(schema, modules);
+    await seed(t);
+    const member = t.withIdentity({ subject: "clerk-customer-freeze" });
+    const staff = t.withIdentity({ subject: "clerk-owner-freeze" });
+    const created = await member.mutation(api.domain.mutate, operation("customer.membership.freezeRequest", { membershipId: "cm-f", startDate: day(0), days: 5, reason: "Exams." })) as { id: string };
+    // The request waits two days before anyone looks at it: its start date is now in the past.
+    await t.run(async (ctx) => {
+      const row = (await ctx.db.query("domainRecords").withIndex("by_entity_type_public_id", (q) => q.eq("entityType", "freezeRequest").eq("publicId", created.id)).unique())!;
+      await ctx.db.patch(row._id, { data: { ...(row.data as Record<string, unknown>), startDate: day(-2) } });
+    });
+    const approved = await staff.mutation(api.domain.mutate, operation("memberships.freeze_request.decide", { requestId: created.id, decision: "approved" })) as { status: string; approvedStartDate?: string };
+    expect(approved).toMatchObject({ status: "approved", approvedStartDate: day(0) });
+    const frozen = await t.run(async (ctx) => (await ctx.db.query("domainRecords").withIndex("by_entity_type_public_id", (q) => q.eq("entityType", "membership").eq("publicId", "membership-f")).unique())!.data as Record<string, any>); // eslint-disable-line @typescript-eslint/no-explicit-any
+    expect(frozen.activeFreeze).toMatchObject({ startDate: day(0), endDate: day(4) });
+    expect(frozen.endDate).toBe(day(45));
+  });
+
+  it("refuses a request for more days than the plan allows, or for a membership that is not running", async () => {
+    const t = convexTest(schema, modules);
+    await seed(t);
+    const member = t.withIdentity({ subject: "clerk-customer-freeze" });
+    await t.run(async (ctx) => {
+      const plan = (await ctx.db.query("domainRecords").withIndex("by_entity_type_public_id", (q) => q.eq("entityType", "plan").eq("publicId", "plan-f")).unique())!;
+      await ctx.db.patch(plan._id, { data: { ...(plan.data as Record<string, unknown>), freezeAllowanceDays: 3 } });
+    });
+    await expectCode(member.mutation(api.domain.mutate, operation("customer.membership.freezeRequest", { membershipId: "cm-f", startDate: day(1), days: 7, reason: "Too long for this plan" })), "FREEZE_ALLOWANCE_EXCEEDED");
+    await member.mutation(api.domain.mutate, operation("customer.membership.freezeRequest", { membershipId: "cm-f", startDate: day(1), days: 3, reason: "Exactly the allowance" }));
+
+    const other = convexTest(schema, modules);
+    await seed(other);
+    await other.run(async (ctx) => {
+      const membership = (await ctx.db.query("domainRecords").withIndex("by_entity_type_public_id", (q) => q.eq("entityType", "membership").eq("publicId", "membership-f")).unique())!;
+      await ctx.db.patch(membership._id, { data: { ...(membership.data as Record<string, unknown>), cancelledAt: new Date().toISOString() } });
+    });
+    await expectCode(other.withIdentity({ subject: "clerk-customer-freeze" }).mutation(api.domain.mutate, operation("customer.membership.freezeRequest", { membershipId: "cm-f", startDate: day(1), days: 5, reason: "Cancelled term" })), "MEMBERSHIP_NOT_ACTIVE");
+  });
+
+  it("cancels a freeze that has not started: the days come back, none count as used, and another freeze is possible", async () => {
+    const t = convexTest(schema, modules);
+    await seed(t);
+    const staff = t.withIdentity({ subject: "clerk-owner-freeze" });
+    const read = async () => await t.run(async (ctx) => (await ctx.db.query("domainRecords").withIndex("by_entity_type_public_id", (q) => q.eq("entityType", "membership").eq("publicId", "membership-f")).unique())!.data as Record<string, any>); // eslint-disable-line @typescript-eslint/no-explicit-any
+    const original = (await read()).endDate as string;
+
+    await staff.mutation(api.domain.mutate, operation("memberships.freeze", { membershipId: "membership-f", startDate: day(10), endDate: day(19), reason: "Entered for the wrong month" }));
+    expect((await read()).endDate).toBe(day(50));
+    // A second freeze is blocked while one is scheduled.
+    await expectCode(staff.mutation(api.domain.mutate, operation("memberships.freeze", { membershipId: "membership-f", startDate: day(25), endDate: day(26), reason: "Second" })), "CONFLICT");
+
+    await expectCode(staff.mutation(api.domain.mutate, operation("memberships.unfreeze", { membershipId: "membership-f", reason: "" })), "VALIDATION_ERROR");
+    await staff.mutation(api.domain.mutate, operation("memberships.unfreeze", { membershipId: "membership-f", reason: "Entered for the wrong month" }));
+    const cancelled = await read();
+    expect(cancelled.endDate).toBe(original);
+    expect(cancelled.activeFreeze).toBeUndefined();
+    expect(cancelled.frozenDaysUsed).toBe(0);
+    expect((cancelled.freezes as Array<{ status: string }>).map((item) => item.status)).toEqual(["cancelled"]);
+
+    const written = await t.run(async (ctx) => ({
+      audits: (await ctx.db.query("auditEvents").collect()).filter((event) => event.action === "membership.freeze_cancel"),
+      timeline: (await ctx.db.query("domainRecords").withIndex("by_entity_type", (q) => q.eq("entityType", "timeline")).collect()).map((row) => row.data as Record<string, unknown>).filter((row) => row.title === "Scheduled freeze cancelled"),
+    }));
+    expect(written.audits).toHaveLength(1);
+    expect(written.timeline).toHaveLength(1);
+
+    // The allowance is untouched, so a correct freeze can now be entered.
+    await staff.mutation(api.domain.mutate, operation("memberships.freeze", { membershipId: "membership-f", startDate: day(12), endDate: day(14), reason: "The right month" }));
+    expect((await read()).endDate).toBe(day(43));
+  });
+
   it("refuses requests while the gym has them disabled", async () => {
     const t = convexTest(schema, modules);
     await seed(t);

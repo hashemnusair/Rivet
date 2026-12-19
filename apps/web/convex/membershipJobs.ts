@@ -3,7 +3,7 @@ import { systemMessage } from "../src/lib/i18n/system-messages";
 import { resolveRecipientLanguage } from "../src/lib/i18n/communication";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, type MutationCtx } from "./_generated/server";
-import { enqueueOperationalEmail } from "./operationalEmail";
+import { enqueueOperationalEmail, releaseOwnerHeldDelivery } from "./operationalEmail";
 
 type Data = Record<string, unknown>;
 
@@ -97,31 +97,46 @@ export const queueLifecycleReminders = internalMutation({
         scanned += 1;
         const daysLeft = daysBetween(today, endDate);
         const kind = daysLeft === 7 ? "renewal_reminder" as const : daysLeft === 1 ? "membership_expiry" as const : null;
-        if (!kind) continue;
+        // A reminder held only because the owner had not yet confirmed member
+        // email is released once they have, while its date is still ahead.
+        const heldKind = daysLeft >= 2 && daysLeft <= 7 ? "renewal_reminder" as const : daysLeft === 1 ? "membership_expiry" as const : null;
+        if (!kind && !heldKind) continue;
         const member = await ctx.db.query("domainRecords").withIndex("by_organization_type_public_id", (q) => q.eq("organizationId", organization._id).eq("entityType", "member").eq("publicId", memberId)).unique();
         const memberData = value(member?.data);
         if (!member || ["deactivated", "cancelled", "inactive"].includes(String(memberData.status))) continue;
+        const user = await customerUserForMember(ctx, organization._id, memberId);
+        const hasAccount = Boolean(user && user.status !== "deactivated");
+        const facts = { type: "membership" as const, planName: stringValue(membership.planName), endDate, hasAccount };
+        if (!kind) {
+          const held = await ctx.db.query("operationalEmailDeliveries").withIndex("by_dedupe", (q) => q.eq("dedupeKey", `${heldKind}:${organization._id}:${record.publicId}:${endDate}`)).unique();
+          if (held) await releaseOwnerHeldDelivery(ctx, held, facts);
+          continue;
+        }
         const dedupeKey = `${kind}:${organization._id}:${record.publicId}:${endDate}`;
         const existed = await ctx.db.query("operationalEmailDeliveries").withIndex("by_dedupe", (q) => q.eq("dedupeKey", dedupeKey)).unique();
         const recipient = resolveRecipientLanguage(memberData.preferredLanguage, organization.defaultLanguage);
         const legacy = await ctx.db.query("operationalEmailDeliveries").withIndex("by_dedupe", (q) => q.eq("dedupeKey", `${kind}:${record.publicId}:${endDate}`)).unique();
-        if (!legacy || legacy.organizationId !== organization._id) await enqueueOperationalEmail(ctx, {
-          organizationId: organization._id,
-          branchId: record.branchId,
-          kind,
-          templateVersion: `${kind}-v1`,
-          // The member's own language, then the gym default.
-          language: recipient.language,
-          languageSource: recipient.source,
-          recipientReference: memberId,
-          recipientEmail: stringValue(memberData.email),
-          relatedEntityType: "membership",
-          relatedEntityPublicId: record.publicId,
-          dedupeKey,
-        });
+        if (!legacy || legacy.organizationId !== organization._id) {
+          const delivery = await enqueueOperationalEmail(ctx, {
+            organizationId: organization._id,
+            branchId: record.branchId,
+            kind,
+            templateVersion: `${kind}-v1`,
+            // The member's own language, then the gym default.
+            language: recipient.language,
+            languageSource: recipient.source,
+            recipientReference: memberId,
+            recipientEmail: stringValue(memberData.email),
+            relatedEntityType: "membership",
+            relatedEntityPublicId: record.publicId,
+            dedupeKey,
+            facts,
+          });
+          // Already held only for the owner's missing confirmation, and the owner has since confirmed.
+          if (existed) await releaseOwnerHeldDelivery(ctx, delivery, facts);
+        }
         if (!existed && (!legacy || legacy.organizationId !== organization._id)) queued += 1;
-        const user = await customerUserForMember(ctx, organization._id, memberId);
-        if (user && user.status !== "deactivated" && await notifyMemberOnce(ctx, { user, organizationId: organization._id, branchId: record.branchId, kind, membershipId: record.publicId, endDate })) notified += 1;
+        if (user && hasAccount && await notifyMemberOnce(ctx, { user, organizationId: organization._id, branchId: record.branchId, kind, membershipId: record.publicId, endDate })) notified += 1;
       }
     }
     return { scanned, queued, notified };

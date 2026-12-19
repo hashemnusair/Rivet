@@ -19,6 +19,13 @@ export interface CsvSection {
 
 const UTF8_BOM = "\uFEFF";
 const FORMULA_PREFIX = /^\s*[=+\-@]/;
+/**
+ * A plain signed number or an international phone number such as -12.500 or
+ * +962791234567: digits only, so it cannot hold a formula. These stay as they
+ * are, so a refund amount can still be summed and a phone number still reads
+ * as a phone number.
+ */
+const PLAIN_SIGNED_NUMBER = /^[+-]?\d+(?:[.,]\d+)?$/;
 
 /**
  * Escapes one spreadsheet cell and prevents values from being interpreted as
@@ -27,7 +34,7 @@ const FORMULA_PREFIX = /^\s*[=+\-@]/;
 export function csvCell(value: CsvValue, locale: Locale = "en"): string {
   if (value === undefined || value === null) return "";
   const serialized = typeof value === "boolean" ? createTranslator(locale)(value ? "exportDocuments.phrases.yes" : "exportDocuments.phrases.no") : String(value);
-  const safe = FORMULA_PREFIX.test(serialized) ? `'${serialized}` : serialized;
+  const safe = FORMULA_PREFIX.test(serialized) && !PLAIN_SIGNED_NUMBER.test(serialized) ? `'${serialized}` : serialized;
   return /[",\r\n]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe;
 }
 

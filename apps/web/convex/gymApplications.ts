@@ -1,15 +1,20 @@
-import { v } from "convex/values";
+import { v, type Infer } from "convex/values";
 import { action, internalMutation, mutation, query } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { domainError, publicUserId, requirePlatformAdmin } from "./security";
 import { notifyPlatformAdmins } from "./notificationDelivery";
-import { applicantReceivedEmail, applicantReviewEmail, applicationInternalEmail } from "./gymApplicationEmail";
+import { enqueueOperationalEmail, queueOperatorAlert } from "./operationalEmail";
+import { applicantReceivedEmail, applicantReviewEmail, applicationInternalEmail, demoRequestInternalEmail, demoRequestReceivedEmail } from "./gymApplicationEmail";
 import { systemMessage } from "../src/lib/i18n/system-messages";
-import { enforcePublicRateLimit, privacyFingerprint } from "./publicAbuse";
+import { enforcePromoCheckBudget, enforcePublicRateLimit, privacyFingerprint } from "./publicAbuse";
 import { checkPromo } from "./platformCommerce";
 import { normalizePromoCode } from "./firstPayment";
 import { isQuotedPlan, validQuotedPriceMinor } from "./planCatalogue";
+
+/** Real applications are a handful a day; these only stop a flood. */
+const GYM_APPLICATIONS_PER_HOUR = 30;
+const GYM_APPLICATIONS_PER_DAY = 100;
 
 const billingInterval = v.union(v.literal("monthly"), v.literal("annual"));
 const notificationStatus = v.union(v.literal("pending"), v.literal("sent"), v.literal("failed"), v.literal("not_configured"));
@@ -24,6 +29,7 @@ const applicationArgs = {
   plan: v.union(v.literal("Basic"), v.literal("Pro")),
   billingInterval: v.optional(billingInterval),
   idempotencyKey: v.optional(v.string()),
+  editSession: v.optional(v.string()),
   website: v.optional(v.string()),
   /** The language the applicant applied in; their own copies follow it. */
   language: v.optional(v.union(v.literal("en"), v.literal("ar"))),
@@ -32,12 +38,16 @@ const applicationArgs = {
   promoCode: v.optional(v.string()),
 };
 
+const onFileChoices = v.object({ plan: v.string(), billingInterval });
+
 const applicationResult = v.object({
   applicationId: v.string(),
   status: v.union(v.literal("pending"), v.literal("under_review"), v.literal("approved"), v.literal("rejected")),
   notificationStatus,
   submittedAt: v.string(),
   duplicate: v.boolean(),
+  change: v.optional(v.union(v.literal("updated"), v.literal("locked"))),
+  onFile: v.optional(onFileChoices),
 });
 
 type ApplicationInput = {
@@ -60,6 +70,8 @@ type ApplicationResult = {
   notificationStatus: "pending" | "sent" | "failed" | "not_configured";
   submittedAt: string;
   duplicate: boolean;
+  change?: "updated" | "locked";
+  onFile?: { plan: string; billingInterval: "monthly" | "annual" };
 };
 
 type ReviewResult = {
@@ -134,6 +146,35 @@ export const requestDemo = mutation({
       titleMessage: systemMessage("communicationCompletion.notifications.demoAlert"),
       href: "/platform/applications?demos=1", dedupeKey: `demo:${id}`,
     });
+    // The bell above is only seen if an operator has the console open: RIVET's
+    // inbox gets the lead too, and the visitor gets the confirmation the form
+    // promised. Same recipients and switch as gym applications.
+    const demoValues = { name: details.name, gym: details.gym, email, interest: details.interest, language: details.language };
+    await enqueueOperationalEmail(ctx, {
+      kind: "demo_request_received_applicant",
+      templateVersion: "demo-request-received-v1",
+      language: details.language,
+      recipientReference: email,
+      recipientEmail: email,
+      dedupeKey: `demo-request-received-applicant:${id}`,
+      relatedEntityType: "demo_request",
+      relatedEntityPublicId: String(id),
+      ...demoRequestReceivedEmail(demoValues),
+    });
+    const internalCopy = demoRequestInternalEmail(demoValues, process.env.RIVET_SITE_URL);
+    const internalRecipients = recipientList(process.env.RIVET_APPLICATION_RECIPIENTS);
+    for (const [index, recipient] of (internalRecipients.length > 0 ? internalRecipients : [undefined]).entries()) {
+      await enqueueOperationalEmail(ctx, {
+        kind: "demo_request_internal",
+        templateVersion: "demo-request-internal-v1",
+        recipientReference: recipient ?? "platform-applications",
+        recipientEmail: recipient,
+        dedupeKey: `demo-request-internal:${id}:${index}`,
+        relatedEntityType: "demo_request",
+        relatedEntityPublicId: String(id),
+        ...internalCopy,
+      });
+    }
     return null;
   },
 });
@@ -169,14 +210,25 @@ function canonicalPhone(value: string): string {
   return digits;
 }
 
+/**
+ * The name part of the duplicate key. Letters and digits of every script are
+ * kept: stripping to a-z0-9 turned every Arabic name into "gym", so two
+ * different Arabic-named gyms from one email looked like the same application.
+ */
 function slug(value: string): string {
   return value
     .toLowerCase()
     .normalize("NFKD")
     .replace(/[\u0300-\u036f]/g, "")
-    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/[^\p{L}\p{N}]+/gu, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, 80) || "gym";
+}
+
+type ApplicationChoices = { plan: string; billingInterval: "monthly" | "annual"; promoCode?: string; websiteRequested: boolean };
+
+function sameChoices(left: ApplicationChoices, right: ApplicationChoices): boolean {
+  return left.plan === right.plan && left.billingInterval === right.billingInterval && (left.promoCode ?? "") === (right.promoCode ?? "") && left.websiteRequested === right.websiteRequested;
 }
 
 function inputValues(args: ApplicationInput) {
@@ -188,6 +240,27 @@ function inputValues(args: ApplicationInput) {
   return { gymName, gymAddress, ownerName, email, contactNumber, canonicalContactNumber: canonicalPhone(contactNumber), plan: args.plan, billingInterval: args.billingInterval ?? "monthly" };
 }
 
+const createResult = v.union(
+  v.object({
+    applicationDocumentId: v.id("gymApplications"),
+    applicationId: v.string(),
+    status: v.union(v.literal("pending"), v.literal("under_review"), v.literal("approved"), v.literal("rejected")),
+    notificationStatus,
+    submittedAt: v.number(),
+    duplicate: v.boolean(),
+    /** A repeat submission: "updated" changed a pending application, "locked" left a reviewed one as it was. */
+    change: v.optional(v.union(v.literal("updated"), v.literal("locked"))),
+    /** The plan and billing on file after a repeat submission. */
+    onFile: v.optional(onFileChoices),
+    amendedAt: v.optional(v.number()),
+  }),
+  // A refused promo code is a result, not a thrown error: a throw would roll
+  // back the guard counters written above it, so failed guesses would never
+  // be counted. `submit` turns this into the visitor's validation error.
+  v.object({ promoRejected: v.literal(true) }),
+);
+type CreateResult = Infer<typeof createResult>;
+
 /**
  * Stores a public application without creating a Clerk account, tenant, or
  * gym membership. This is internal so the public entry point is the action
@@ -195,18 +268,17 @@ function inputValues(args: ApplicationInput) {
  */
 export const create = internalMutation({
   args: applicationArgs,
-  returns: v.object({
-    applicationDocumentId: v.id("gymApplications"),
-    applicationId: v.string(),
-    status: v.union(v.literal("pending"), v.literal("under_review"), v.literal("approved"), v.literal("rejected")),
-    notificationStatus,
-    submittedAt: v.number(),
-    duplicate: v.boolean(),
-  }),
-  handler: async (ctx, args) => {
+  returns: createResult,
+  handler: async (ctx, args): Promise<CreateResult> => {
     const values = inputValues(args);
+    // The contact information on the form is public knowledge. A separate
+    // random, tab-scoped capability authorizes changes, never the retry key.
+    const editSessionHash = args.editSession && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(args.editSession)
+      ? await privacyFingerprint({ scope: "application_edit", session: args.editSession })
+      : undefined;
     const requestHash = await privacyFingerprint({
       scope: "gym_application",
+      ...(editSessionHash ? { editSessionHash } : {}),
       gymName: slug(values.gymName),
       gymAddress: values.gymAddress,
       ownerName: values.ownerName,
@@ -214,6 +286,8 @@ export const create = internalMutation({
       contactNumber: values.canonicalContactNumber,
       plan: values.plan,
       billingInterval: values.billingInterval,
+      ...(args.websiteRequested ? { websiteRequested: true } : {}),
+      ...(args.promoCode ? { promoCode: normalizePromoCode(args.promoCode) } : {}),
     });
     const idempotencyKey = args.idempotencyKey?.trim();
     if (idempotencyKey) {
@@ -251,7 +325,7 @@ export const create = internalMutation({
       .collect();
     const existing = matches.find((row) => row.status !== "rejected");
     if (existing) {
-      return {
+      const duplicate = {
         applicationDocumentId: existing._id,
         applicationId: existing.publicId,
         status: existing.status,
@@ -259,20 +333,74 @@ export const create = internalMutation({
         submittedAt: existing.submittedAt,
         duplicate: true,
       };
+      // Check before comparing choices so a different visitor cannot
+      // learn which plan, promo or interval was submitted, even by guessing.
+      if (!editSessionHash || existing.editSessionHash !== editSessionHash) {
+        return { ...duplicate, change: "locked" as const };
+      }
+      const onFile: ApplicationChoices = { plan: existing.plan, billingInterval: existing.billingInterval ?? "monthly", ...(existing.promoCode ? { promoCode: existing.promoCode } : {}), websiteRequested: existing.websiteRequested === true };
+      const requested: ApplicationChoices = { plan: values.plan, billingInterval: values.billingInterval, ...(normalizePromoCode(args.promoCode) ? { promoCode: normalizePromoCode(args.promoCode) } : {}), websiteRequested: args.websiteRequested === true };
+      if (sameChoices(onFile, requested)) return duplicate;
+      // Once a human has approved the application the plan and price are
+      // settled with them, so a new request cannot quietly change what the
+      // first invoice will charge. The applicant is told what is on file.
+      if (existing.status !== "pending" && existing.status !== "under_review") {
+        return { ...duplicate, change: "locked" as const, onFile: { plan: onFile.plan, billingInterval: onFile.billingInterval } };
+      }
+      const amendedAt = Date.now();
+      if (requested.promoCode) {
+        await enforcePromoCheckBudget(ctx);
+        const promo = await checkPromo(ctx, requested.promoCode, values.plan, amendedAt);
+        if (!promo.valid) return { promoRejected: true as const };
+      }
+      await ctx.db.patch(existing._id, {
+        plan: values.plan,
+        billingInterval: values.billingInterval,
+        websiteRequested: requested.websiteRequested ? true : undefined,
+        promoCode: requested.promoCode,
+        updatedAt: amendedAt,
+      });
+      await notifyPlatformAdmins(ctx, {
+        kind: "application_updated",
+        title: "Applicant changed their application",
+        body: `${existing.gymName} · ${values.plan}, ${values.billingInterval}`,
+        href: `/platform/applications?application=${existing.publicId}`,
+        dedupeKey: `gym-application-updated:${existing.publicId}:${amendedAt}`,
+      });
+      const amended = { ...duplicate, change: "updated" as const, onFile: { plan: values.plan, billingInterval: values.billingInterval }, amendedAt };
+      // Replaying a lost confirmation must not overwrite a more recent amendment.
+      if (idempotencyKey) await ctx.db.insert("publicRequestIdempotency", {
+        scope: "gym_application", key: idempotencyKey, requestHash, result: amended,
+        createdAt: amendedAt, expiresAt: amendedAt + 365 * 86_400_000,
+      });
+      return amended;
     }
 
     const now = Date.now();
     // A code is checked when the gym applies, so a mistyped one is caught on
-    // the form. It is checked again, and priced, when the gym is set up.
+    // the form. It is checked again, and priced, when the gym is set up. Every
+    // check, right or wrong, spends the same shared budget as the form's
+    // "Apply" button, and a refused code returns instead of throwing so that
+    // the spent budget is kept (SEC-02).
     const promoCode = normalizePromoCode(args.promoCode);
     if (promoCode) {
+      await enforcePromoCheckBudget(ctx);
       const promo = await checkPromo(ctx, promoCode, values.plan, now);
-      if (!promo.valid) domainError("VALIDATION_ERROR", "This promo code cannot be used.", { fieldErrors: { promoCode: [promo.reason ?? "not_found"] } });
+      if (!promo.valid) return { promoRejected: true as const };
     }
+    // Whole-platform ceilings. The per-inbox limit above stops one address;
+    // these stop a script that uses a new address on every request from
+    // growing the table, the operator queue and the RIVET mail volume without
+    // bound. They are spent only by an application that is actually stored.
+    await enforcePublicRateLimit(ctx, { scope: "gym_application_total_hour", fingerprint: "platform", maxRequests: GYM_APPLICATIONS_PER_HOUR, windowMs: 60 * 60 * 1000 });
+    await enforcePublicRateLimit(ctx, { scope: "gym_application_total_day", fingerprint: "platform", maxRequests: GYM_APPLICATIONS_PER_DAY, windowMs: 24 * 60 * 60 * 1000 });
     const publicId = crypto.randomUUID();
     const applicationDocumentId = await ctx.db.insert("gymApplications", {
       publicId,
-      applicationKey: matches.length > 0 ? `${baseKey}::${now}` : baseKey,
+      // Rejected applications are history. Keep every attempt indexed under
+      // the same key so a second submission after rejection still deduplicates.
+      applicationKey: baseKey,
+      ...(editSessionHash ? { editSessionHash } : {}),
       gymName: values.gymName,
       gymAddress: values.gymAddress,
       ownerName: values.ownerName,
@@ -446,6 +574,69 @@ export const reviewRecord = internalMutation({
   },
 });
 
+/** An approved application that still has no workspace after this long is flagged to the operators. */
+const UNPROVISIONED_APPROVAL_ALERT_MS = 4 * 60 * 60 * 1000;
+/** Most applications one hourly pass may alert about, so a backlog cannot flood the inbox. */
+const UNPROVISIONED_APPROVAL_ALERTS_PER_RUN = 20;
+
+/**
+ * Approving an application only sends the applicant "approved"; the operator
+ * sets the gym up in a separate step (a documented choice, docs/05). Nothing
+ * else notices if that step is forgotten, so the applicant would wait with no
+ * access and nobody told. This hourly pass raises one in-app alert and one
+ * operator email per application per day until the workspace exists.
+ */
+export const alertUnprovisionedApprovals = internalMutation({
+  args: {},
+  returns: v.object({ alerted: v.number() }),
+  handler: async (ctx) => {
+    const now = Date.now();
+    const day = Math.floor(now / 86_400_000);
+    // Skip completed and already-alerted applications in the index. The next
+    // hour must reach the rest of the backlog even if the first 20 stay open.
+    const candidates = await Promise.all(([undefined, "not_started", "failed", "in_progress"] as const).map(status =>
+      ctx.db.query("gymApplications").withIndex("by_setup_alert", q =>
+        q.eq("status", "approved").eq("provisioningStatus", status).lt("lastSetupAlertDay", day))
+        .take(UNPROVISIONED_APPROVAL_ALERTS_PER_RUN)));
+    const stale = candidates.flat()
+      .filter(row => now - (row.reviewedAt ?? row.updatedAt) >= UNPROVISIONED_APPROVAL_ALERT_MS &&
+        (row.provisioningStatus !== "in_progress" || now - (row.provisioningStartedAt ?? row.updatedAt) >= UNPROVISIONED_APPROVAL_ALERT_MS))
+      .sort((a, b) => (a.lastSetupAlertDay ?? -1) - (b.lastSetupAlertDay ?? -1) || a.submittedAt - b.submittedAt)
+      .slice(0, UNPROVISIONED_APPROVAL_ALERTS_PER_RUN);
+    for (const row of stale) {
+      await ctx.db.patch(row._id, { lastSetupAlertDay: day });
+      const waitedHours = Math.floor((now - (row.reviewedAt ?? row.updatedAt)) / 3_600_000);
+      await notifyPlatformAdmins(ctx, {
+        kind: "application_unprovisioned",
+        title: "Approved gym has no workspace yet",
+        body: `${row.gymName} · approved ${waitedHours} hours ago`,
+        href: `/platform/applications?application=${row.publicId}&tab=workspace`,
+        dedupeKey: `gym-application-unprovisioned:${row.publicId}:${day}`,
+      });
+      await queueOperatorAlert(ctx, {
+        kind: "platform_approval_unprovisioned_internal",
+        dedupeKey: `gym-application-unprovisioned-internal:${row.publicId}:${day}`,
+        subject: `Approved gym waiting for setup · ${row.gymName}`,
+        headline: "An approved gym has no workspace yet",
+        paragraphs: [
+          `${row.gymName} was approved ${waitedHours} hours ago and workspace setup is still incomplete. Check its current status before retrying.`,
+          "Open the application and provision the workspace.",
+        ],
+        rows: [
+          { label: "Gym", value: row.gymName, strong: true },
+          { label: "Owner email", value: row.email, mono: true },
+          { label: "Setup status", value: row.provisioningStatus ?? "not started" },
+        ],
+        consolePath: `/platform/applications?application=${row.publicId}&tab=workspace`,
+        buttonLabel: "Open the application",
+        relatedEntityType: "gym_application",
+        relatedEntityPublicId: row.publicId,
+      });
+    }
+    return { alerted: stale.length };
+  },
+});
+
 export const markReviewNotification = internalMutation({
   args: {
     applicationId: v.id("gymApplications"),
@@ -485,6 +676,31 @@ export const submit = action({
       return { applicationId: crypto.randomUUID(), status: "pending", notificationStatus: "pending", submittedAt: new Date().toISOString(), duplicate: false };
     }
     const created = await ctx.runMutation(internal.gymApplications.create, args);
+    if ("promoRejected" in created) {
+      // One answer for every kind of refusal (unknown, paused, expired, used
+      // up, wrong plan): the form must not tell a stranger that a code exists.
+      domainError("VALIDATION_ERROR", "This promo code cannot be used.", { fieldErrors: { promoCode: ["not_found"] } });
+    }
+    if (created.change === "locked") {
+      return { applicationId: created.applicationId, status: created.status, notificationStatus: created.notificationStatus, submittedAt: new Date(created.submittedAt).toISOString(), duplicate: true, change: "locked", ...(created.onFile ? { onFile: created.onFile } : {}) };
+    }
+    if (created.change === "updated") {
+      // The first confirmation named the old choices; send the new ones.
+      const updatedValues = { ...inputValues(args), websiteRequested: args.websiteRequested === true, promoCode: normalizePromoCode(args.promoCode) || undefined };
+      const updatedLanguage = args.language ?? "en";
+      await ctx.runMutation(internal.operationalEmail.enqueue, {
+        kind: "gym_application_received_applicant",
+        templateVersion: "gym-application-received-v3",
+        language: updatedLanguage,
+        recipientReference: updatedValues.email,
+        recipientEmail: updatedValues.email,
+        dedupeKey: `gym-application-updated-applicant:${created.applicationId}:${created.amendedAt ?? created.submittedAt}`,
+        relatedEntityType: "gym_application_submission",
+        relatedEntityPublicId: created.applicationId,
+        ...applicantReceivedEmail(updatedValues, updatedLanguage),
+      });
+      return { applicationId: created.applicationId, status: created.status, notificationStatus: created.notificationStatus, submittedAt: new Date(created.submittedAt).toISOString(), duplicate: true, change: "updated", ...(created.onFile ? { onFile: created.onFile } : {}) };
+    }
     if (created.duplicate && created.notificationStatus === "sent") return { applicationId: created.applicationId, status: created.status, notificationStatus: created.notificationStatus, submittedAt: new Date(created.submittedAt).toISOString(), duplicate: true };
 
     const recipients = recipientList(process.env.RIVET_APPLICATION_RECIPIENTS);
@@ -558,7 +774,7 @@ export const review = action({
     const email = applicantReviewEmail({ gymName: publicReview.gymName, ownerName: publicReview.ownerName, plan: publicReview.plan }, args.decision, applicantLanguage ?? "en");
     const queued = await ctx.runMutation(internal.operationalEmail.enqueue, {
       kind: args.decision === "approved" ? "gym_application_approved" : "gym_application_rejected",
-      templateVersion: args.decision === "approved" ? "gym-application-approved-v3" : "gym-application-rejected-v3",
+      templateVersion: args.decision === "approved" ? "gym-application-approved-v4" : "gym-application-rejected-v3",
       language: applicantLanguage ?? "en",
       recipientReference: publicReview.email,
       recipientEmail: publicReview.email,

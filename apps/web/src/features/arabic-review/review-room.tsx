@@ -395,13 +395,6 @@ export function ReviewRoomView({
             <Download className="size-4" /> Export{" "}
             {snapshot.ready ? "approved choices" : "draft choices"}
           </Button>
-          <a
-            className="inline-flex min-h-11 items-center rounded-md border border-line-2 bg-white px-3 text-sm font-medium"
-            href="/arabic-implementation-prompt.txt"
-            download
-          >
-            Agent prompt
-          </a>
         </div>
       </header>
       <div className="my-5 grid grid-cols-2 gap-4 sm:grid-cols-3">

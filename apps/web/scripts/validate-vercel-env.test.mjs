@@ -10,6 +10,7 @@ const production = {
   CLERK_SECRET_KEY: "sk_live_example",
   NEXT_PUBLIC_SITE_URL: "https://www.rivetjo.com",
   NEXT_PUBLIC_DATA_MODE: "convex",
+  NEXT_PUBLIC_RIVET_ARABIC: "1",
   RIVET_PUBLIC_REQUEST_PEPPER: "Production-Pepper-2026!rivet-strong",
 };
 
@@ -56,4 +57,13 @@ test("rejects missing and weak public request peppers without returning their va
 test("rejects a preview deployment class when Vercel is building Production", () => {
   const result = validateProductionEnv({ ...production, NEXT_PUBLIC_RIVET_DEPLOYMENT_CLASS: "preview" });
   assert.deepEqual(result.missing, ["NEXT_PUBLIC_RIVET_DEPLOYMENT_CLASS (must not be preview for Production)"]);
+});
+
+test("rejects a Production build that would ship without Arabic", () => {
+  for (const value of [undefined, "", "0", "true"]) {
+    const result = validateProductionEnv({ ...production, NEXT_PUBLIC_RIVET_ARABIC: value });
+    assert.deepEqual(result.missing, ["NEXT_PUBLIC_RIVET_ARABIC (must be 1 for Production: Arabic is shipped)"]);
+  }
+  // A preview build may ship without it (the mock preview forces Arabic on).
+  assert.deepEqual(validateProductionEnv({ ...production, VERCEL_ENV: "preview", NEXT_PUBLIC_RIVET_ARABIC: undefined }), { applicable: false, missing: [] });
 });

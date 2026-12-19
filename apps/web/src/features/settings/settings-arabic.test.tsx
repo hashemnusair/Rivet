@@ -206,20 +206,19 @@ describe("Arabic numeric settings", () => {
     await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ capacity: 60, name: "قاعة" })));
   });
 
-  it("accepts a decimal Arabic tax rate, preserves authored footer text, and does not coerce an empty rate", async () => {
+  it("preserves authored footer text across a language change and sends no tax rate", async () => {
     const user = userEvent.setup();
     const { api } = await renderWithApp(<LocaleProvider initialLocale="en"><LanguageToggle /><ReceiptsSection /></LocaleProvider>);
     const save = vi.spyOn(api, "updateOrganizationSettings");
-    const tax = await screen.findByRole("textbox", { name: "Sales tax" });
-    fireEvent.change(tax, { target: { value: "" } });
-    expect(screen.getByRole("button", { name: "Save receipt settings" })).toBeDisabled();
-    fireEvent.change(tax, { target: { value: "١٦٫٢٥" } });
-    fireEvent.change(screen.getByLabelText("Receipt footer"), { target: { value: "Thank you — شكرًا" } });
+    // FIN-06: the tax rate has no effect on receipts, so the field is gone and the stored rate is never touched.
+    expect(screen.queryByRole("textbox", { name: "Sales tax" })).toBeNull();
+    const footer = await screen.findByLabelText("Receipt footer");
+    fireEvent.change(footer, { target: { value: "Thank you — شكرًا" } });
     await user.click(screen.getByRole("button", { name: /Arabic/ }));
-    expect(tax).toHaveValue("16.25");
     expect(save).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: /English/ }));
     await user.click(screen.getByRole("button", { name: "Save receipt settings" }));
-    await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ taxRatePercent: 16.25, receiptFooter: "Thank you — شكرًا" })));
+    await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ receiptFooter: "Thank you — شكرًا" })));
+    expect(save.mock.calls[0]![0]).not.toHaveProperty("taxRatePercent");
   });
 });

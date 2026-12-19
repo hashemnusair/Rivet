@@ -70,7 +70,7 @@ const SECTIONS: Section[] = [
   { id: "users", label: "Staff", ready: async (page) => { await expect(page.getByRole("button", { name: "Invite staff", exact: true })).toBeVisible(); await expect(page.locator("main").getByText("Omar Al-Khatib", { exact: true }).locator("visible=true").first()).toBeVisible(); } },
   { id: "roles", label: "Roles & access", ready: async (page) => { await expect(page.getByRole("switch").first()).toBeVisible(); } },
   { id: "payments", label: "Payments", ready: async (page) => { await expect(page.getByRole("switch", { name: "Cash" })).toBeVisible(); await expect(page.getByLabel("Manager discount limit")).toHaveValue(/./); } },
-  { id: "receipts", label: "Receipts & tax", ready: async (page) => { await expect(page.getByLabel("Receipt prefix")).toHaveValue(/./); } },
+  { id: "receipts", label: "Receipts", ready: async (page) => { await expect(page.getByLabel("Receipt prefix")).toHaveValue(/./); } },
   { id: "notifications", label: "Notifications", ready: async (page) => { await expect(page.getByRole("switch", { name: "Renewal call tasks" })).toBeVisible(); await expect(page.locator('a[href="/settings?section=email"]')).toBeVisible(); await expect(page.getByTestId("messaging-status")).toHaveCount(0); } },
   { id: "email", label: "Emails", ready: async (page) => { await expect(page.getByTestId("email-delivery-mode")).toBeVisible(); await expect(page.getByRole("checkbox", { name: "Payment receipt" })).toBeVisible(); } },
   { id: "operations", label: "Gym rules", ready: async (page) => { await expect(page.getByRole("textbox", { name: "Ending soon warning, days" })).toHaveValue(/./); } },
@@ -180,7 +180,7 @@ test("edits are protected, saved from the shared bar and discarded cleanly", asy
   await expect(bar).toContainText("Unsaved changes");
 
   // Changing section is guarded; Stay keeps the edit.
-  await page.getByRole("tab", { name: "Receipts & tax" }).click();
+  await page.getByRole("tab", { name: "Receipts", exact: true }).click();
   const guard = page.getByRole("dialog", { name: "Unsaved settings changes" });
   await expect(guard).toBeVisible();
   await guard.getByRole("button", { name: "Stay" }).click();

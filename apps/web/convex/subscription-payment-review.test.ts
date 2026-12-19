@@ -7,7 +7,7 @@ afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); });
 const payment = (invoiceId: string) => op("billing.payment.submit", { invoiceId, method: "cliq", reference: "BANK-PAID", payerName: "Owner", paidOn: "2026-10-10" });
 
 describe("overdue submitted payment review", () => {
-  it.each(["monthly", "annual"] as const)("preserves %s clocks, routes review once, and enforces returned payments without a new grace period", async billingInterval => {
+  it.each(["monthly", "annual"] as const)("preserves %s clocks, routes review daily, and enforces returned payments without a new grace period", async billingInterval => {
     const gym = await auditGym({ billingInterval, currentPeriodEndsAt: NOW });
     await gym.t.mutation(internal.subscriptionReconciliation.reconcile, { now: NOW });
     const row = (await gym.state()).records.find(row => row.entityType === "platformInvoice")!;
@@ -30,7 +30,8 @@ describe("overdue submitted payment review", () => {
     expect(invoice).toMatchObject({ status: "past_due", dueAt: new Date(due).toISOString(), paymentClaim: { submittedAt: new Date(NOW).toISOString() } });
     expect(reviewed.organizations[0]!.status).toBe("past_due");
     expect(reviewed.audits.filter(event => event.action === "subscription.payment_review_required")).toHaveLength(1);
-    expect(reviewed.notifications.filter(event => event.dedupeKey.startsWith("subscription-payment-review:"))).toHaveLength(1);
+    // The audit event is written once; the operators hear once a day while the claim holds suspension off (SUB-03).
+    expect(reviewed.notifications.filter(event => event.dedupeKey.startsWith("subscription-payment-review:"))).toHaveLength(3);
     expect(reviewed.records.filter(item => item.entityType === "supportCase")).toHaveLength(1);
     await gym.admin.mutation(api.domain.mutate, op("platform.invoice.payment_reject", { invoiceId: row.publicId, reason: "Transfer was not received" }));
     // A corrected submission still has the same due/enforcement clock.

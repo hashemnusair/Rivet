@@ -14,18 +14,17 @@
  *              (Production before go-live, internal pilots)
  * - live       real recipients (Production after the checklist)
  *
- * A missing or unrecognised value means off. The legacy boolean
- * RIVET_OPERATIONAL_EMAIL_LIVE=true is honoured as "live" only when
- * RIVET_EMAIL_MODE is unset, so an existing deployment keeps behaving until
- * the new variable is configured. This module has no Convex imports so the
- * mock adapter and unit tests can share it.
+ * A missing or unrecognised value means off. The old boolean
+ * RIVET_OPERATIONAL_EMAIL_LIVE is no longer read; a deployment that still
+ * sets it without RIVET_EMAIL_MODE stays off and says why (`warning`). This
+ * module has no Convex imports so the mock adapter and unit tests can share it.
  */
 export const EMAIL_MODES = ["off", "sandbox", "allowlist", "live"] as const;
 export type EmailMode = (typeof EMAIL_MODES)[number];
 
 export interface EmailModeResolution {
   mode: EmailMode;
-  source: "RIVET_EMAIL_MODE" | "legacy_live_flag" | "default";
+  source: "RIVET_EMAIL_MODE" | "default";
   /** Set when the configured value was not understood and fell back to off. */
   warning?: string;
 }
@@ -38,7 +37,7 @@ export function resolveEmailMode(env: Env = process.env): EmailModeResolution {
     if ((EMAIL_MODES as readonly string[]).includes(raw)) return { mode: raw as EmailMode, source: "RIVET_EMAIL_MODE" };
     return { mode: "off", source: "default", warning: `RIVET_EMAIL_MODE "${raw}" is not one of ${EMAIL_MODES.join(", ")}; operational email stays off.` };
   }
-  if (env.RIVET_OPERATIONAL_EMAIL_LIVE === "true") return { mode: "live", source: "legacy_live_flag" };
+  if (env.RIVET_OPERATIONAL_EMAIL_LIVE === "true") return { mode: "off", source: "default", warning: "RIVET_OPERATIONAL_EMAIL_LIVE is no longer read; set RIVET_EMAIL_MODE=live to send operational email." };
   return { mode: "off", source: "default" };
 }
 

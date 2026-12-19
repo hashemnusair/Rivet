@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { convexTest } from "convex-test";
 import schema from "./schema";
 import { api, internal } from "./_generated/api";
-import { ADD_ON_CATALOGUE, EMPTY_ADD_ONS, applyAddOns, validateAddOns } from "./subscriptionAddOns";
+import { ADD_ON_CATALOGUE, EMPTY_ADD_ONS, applyAddOns, invoiceLineItems, validateAddOns } from "./subscriptionAddOns";
 import { effectiveOrganizationPlan, enforceBranchCapacity, enforceStaffCapacity, enforceMembershipCapacity } from "./planCapacity";
 import { platformPlanEntitledModules } from "./platformPlanCatalog";
 import { invoicePdfInput } from "./platformInvoiceDocument";
@@ -111,5 +111,24 @@ describe("paid Basic add-ons", () => {
     expect(renewal.amountMinor).toBe(recurring);
     expect(renewal.onboardingFeeMinor).toBeUndefined();
     expect(renewal.lines).toHaveLength(7);
+  });
+});
+
+describe("invoice lines are one rule (SUB-16)", () => {
+  const base = { amountMinor: 120_000, subtotalMinor: 150_000, onboardingFeeMinor: 25_000, websiteMinor: 0, websiteFree: true, websiteListMinor: 30_000, discountMinor: 10_000, creditMinor: 20_000 };
+
+  it("makes the subscription line what is left of the subtotal, and lists one-time parts, promo and credit once", () => {
+    const lines = invoiceLineItems(base);
+    expect(lines.map(line => line.key)).toEqual(["subscription", "onboarding", "website", "promo", "credit"]);
+    expect(lines[0]).toMatchObject({ key: "subscription", amountMinor: 125_000 });
+    expect(lines.reduce((sum, line) => sum + line.amountMinor, 0)).toBe(base.amountMinor);
+    expect(lines.find(line => line.key === "website")).toMatchObject({ free: true, listMinor: 30_000 });
+  });
+
+  it("prints the same rows on the PDF as the screen shows, apart from promo and credit that sit under the subtotal", () => {
+    const stored = { ...base, lines: [{ key: "base", quantity: 1, amountMinor: 100_000 }, { key: "members", quantity: 2, amountMinor: 25_000 }] };
+    const screenKeys = invoiceLineItems(stored).filter(line => line.key !== "promo" && line.key !== "credit").map(line => line.key);
+    const pdf = invoicePdfInput("test", { ...stored, status: "open", currency: "JOD", periodStart: "2026-12-01T00:00:00.000Z", periodEnd: "2027-01-01T00:00:00.000Z" } as never, { name: "Gym" });
+    expect(pdf.lines).toHaveLength(screenKeys.length);
   });
 });

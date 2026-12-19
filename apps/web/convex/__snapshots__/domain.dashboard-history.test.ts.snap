@@ -3,21 +3,9 @@
 exports[`dashboard over a gym with history > keeps KPIs, retention alerts and the Today queue exactly as before > every dashboard view 1`] = `
 {
   "branch-A manager": {
-    "alerts": [
-      {
-        "actorName": "Sami Sales",
-        "detail": "Loyal member",
-        "href": "/audit",
-        "id": "audit-discount",
-        "kind": "pending_discount",
-        "occurredAt": "2026-10-14T12:00:00.000Z",
-        "severity": "warning",
-        "title": "Discount of 20% requested",
-      },
-    ],
     "branchRevenue": [
       {
-        "activeMembers": 7,
+        "activeMembers": 6,
         "branchId": "dash-branch-a",
         "branchName": "Abdoun",
         "checkInsToday": 3,
@@ -27,52 +15,9 @@ exports[`dashboard over a gym with history > keeps KPIs, retention alerts and th
         },
       },
     ],
-    "funnel": [
-      {
-        "count": 5,
-        "label": "new",
-        "stage": "new",
-      },
-      {
-        "count": 3,
-        "label": "attempted",
-        "stage": "attempted",
-      },
-      {
-        "count": 2,
-        "label": "contacted",
-        "stage": "contacted",
-      },
-      {
-        "count": 1,
-        "label": "trial booked",
-        "stage": "trial_booked",
-      },
-      {
-        "count": 1,
-        "label": "trial completed",
-        "stage": "trial_completed",
-      },
-      {
-        "count": 0,
-        "label": "offer sent",
-        "stage": "offer_sent",
-      },
-      {
-        "count": 0,
-        "label": "won",
-        "stage": "won",
-      },
-      {
-        "count": 1,
-        "label": "lost",
-        "stage": "lost",
-      },
-    ],
     "kpis": {
       "activeLeads": 4,
       "checkInsToday": 1,
-      "expiredUnactioned": 2,
       "netCollectionsThisMonth": {
         "amount": 37000,
         "currency": "JOD",
@@ -150,12 +95,12 @@ exports[`dashboard over a gym with history > keeps KPIs, retention alerts and th
         "userId": "dash-desk",
       },
       {
-        "followUpsCompleted": 1,
+        "followUpsCompleted": 0,
         "leadsConverted": 0,
         "name": "Sami Sales",
-        "newSales": 8,
+        "newSales": 0,
         "overdueFollowUps": 3,
-        "renewals": 1,
+        "renewals": 0,
         "revenueCollected": {
           "amount": 30000,
           "currency": "JOD",
@@ -688,54 +633,10 @@ exports[`dashboard over a gym with history > keeps KPIs, retention alerts and th
     },
   },
   "branch-A receptionist": {
-    "alerts": [],
     "branchRevenue": [],
-    "funnel": [
-      {
-        "count": 5,
-        "label": "new",
-        "stage": "new",
-      },
-      {
-        "count": 3,
-        "label": "attempted",
-        "stage": "attempted",
-      },
-      {
-        "count": 2,
-        "label": "contacted",
-        "stage": "contacted",
-      },
-      {
-        "count": 1,
-        "label": "trial booked",
-        "stage": "trial_booked",
-      },
-      {
-        "count": 1,
-        "label": "trial completed",
-        "stage": "trial_completed",
-      },
-      {
-        "count": 0,
-        "label": "offer sent",
-        "stage": "offer_sent",
-      },
-      {
-        "count": 0,
-        "label": "won",
-        "stage": "won",
-      },
-      {
-        "count": 1,
-        "label": "lost",
-        "stage": "lost",
-      },
-    ],
     "kpis": {
       "activeLeads": 4,
       "checkInsToday": 1,
-      "expiredUnactioned": 2,
       "netCollectionsThisMonth": {
         "amount": 0,
         "currency": "JOD",
@@ -1063,21 +964,9 @@ exports[`dashboard over a gym with history > keeps KPIs, retention alerts and th
     },
   },
   "owner, September": {
-    "alerts": [
-      {
-        "actorName": "Sami Sales",
-        "detail": "Loyal member",
-        "href": "/audit",
-        "id": "audit-discount",
-        "kind": "pending_discount",
-        "occurredAt": "2026-10-14T12:00:00.000Z",
-        "severity": "warning",
-        "title": "Discount of 20% requested",
-      },
-    ],
     "branchRevenue": [
       {
-        "activeMembers": 7,
+        "activeMembers": 6,
         "branchId": "dash-branch-a",
         "branchName": "Abdoun",
         "checkInsToday": 0,
@@ -1087,7 +976,7 @@ exports[`dashboard over a gym with history > keeps KPIs, retention alerts and th
         },
       },
       {
-        "activeMembers": 4,
+        "activeMembers": 3,
         "branchId": "dash-branch-b",
         "branchName": "Sweifieh",
         "checkInsToday": 0,
@@ -1097,52 +986,9 @@ exports[`dashboard over a gym with history > keeps KPIs, retention alerts and th
         },
       },
     ],
-    "funnel": [
-      {
-        "count": 8,
-        "label": "new",
-        "stage": "new",
-      },
-      {
-        "count": 3,
-        "label": "attempted",
-        "stage": "attempted",
-      },
-      {
-        "count": 2,
-        "label": "contacted",
-        "stage": "contacted",
-      },
-      {
-        "count": 2,
-        "label": "trial booked",
-        "stage": "trial_booked",
-      },
-      {
-        "count": 1,
-        "label": "trial completed",
-        "stage": "trial_completed",
-      },
-      {
-        "count": 1,
-        "label": "offer sent",
-        "stage": "offer_sent",
-      },
-      {
-        "count": 2,
-        "label": "won",
-        "stage": "won",
-      },
-      {
-        "count": 1,
-        "label": "lost",
-        "stage": "lost",
-      },
-    ],
     "kpis": {
       "activeLeads": 5,
       "checkInsToday": 0,
-      "expiredUnactioned": 2,
       "netCollectionsThisMonth": {
         "amount": 39500,
         "currency": "JOD",
@@ -1220,12 +1066,12 @@ exports[`dashboard over a gym with history > keeps KPIs, retention alerts and th
         "userId": "dash-desk",
       },
       {
-        "followUpsCompleted": 1,
-        "leadsConverted": 2,
+        "followUpsCompleted": 0,
+        "leadsConverted": 1,
         "name": "Sami Sales",
-        "newSales": 12,
+        "newSales": 0,
         "overdueFollowUps": 3,
-        "renewals": 1,
+        "renewals": 0,
         "revenueCollected": {
           "amount": 30000,
           "currency": "JOD",
@@ -1757,21 +1603,9 @@ exports[`dashboard over a gym with history > keeps KPIs, retention alerts and th
     },
   },
   "owner, all branches": {
-    "alerts": [
-      {
-        "actorName": "Sami Sales",
-        "detail": "Loyal member",
-        "href": "/audit",
-        "id": "audit-discount",
-        "kind": "pending_discount",
-        "occurredAt": "2026-10-14T12:00:00.000Z",
-        "severity": "warning",
-        "title": "Discount of 20% requested",
-      },
-    ],
     "branchRevenue": [
       {
-        "activeMembers": 7,
+        "activeMembers": 6,
         "branchId": "dash-branch-a",
         "branchName": "Abdoun",
         "checkInsToday": 3,
@@ -1781,7 +1615,7 @@ exports[`dashboard over a gym with history > keeps KPIs, retention alerts and th
         },
       },
       {
-        "activeMembers": 4,
+        "activeMembers": 3,
         "branchId": "dash-branch-b",
         "branchName": "Sweifieh",
         "checkInsToday": 1,
@@ -1791,52 +1625,9 @@ exports[`dashboard over a gym with history > keeps KPIs, retention alerts and th
         },
       },
     ],
-    "funnel": [
-      {
-        "count": 8,
-        "label": "new",
-        "stage": "new",
-      },
-      {
-        "count": 3,
-        "label": "attempted",
-        "stage": "attempted",
-      },
-      {
-        "count": 2,
-        "label": "contacted",
-        "stage": "contacted",
-      },
-      {
-        "count": 2,
-        "label": "trial booked",
-        "stage": "trial_booked",
-      },
-      {
-        "count": 1,
-        "label": "trial completed",
-        "stage": "trial_completed",
-      },
-      {
-        "count": 1,
-        "label": "offer sent",
-        "stage": "offer_sent",
-      },
-      {
-        "count": 2,
-        "label": "won",
-        "stage": "won",
-      },
-      {
-        "count": 1,
-        "label": "lost",
-        "stage": "lost",
-      },
-    ],
     "kpis": {
       "activeLeads": 5,
       "checkInsToday": 2,
-      "expiredUnactioned": 2,
       "netCollectionsThisMonth": {
         "amount": 39500,
         "currency": "JOD",
@@ -1914,12 +1705,12 @@ exports[`dashboard over a gym with history > keeps KPIs, retention alerts and th
         "userId": "dash-desk",
       },
       {
-        "followUpsCompleted": 1,
-        "leadsConverted": 2,
+        "followUpsCompleted": 0,
+        "leadsConverted": 1,
         "name": "Sami Sales",
-        "newSales": 12,
+        "newSales": 0,
         "overdueFollowUps": 3,
-        "renewals": 1,
+        "renewals": 0,
         "revenueCollected": {
           "amount": 30000,
           "currency": "JOD",
@@ -2445,21 +2236,9 @@ exports[`dashboard over a gym with history > keeps KPIs, retention alerts and th
     },
   },
   "owner, branch A": {
-    "alerts": [
-      {
-        "actorName": "Sami Sales",
-        "detail": "Loyal member",
-        "href": "/audit",
-        "id": "audit-discount",
-        "kind": "pending_discount",
-        "occurredAt": "2026-10-14T12:00:00.000Z",
-        "severity": "warning",
-        "title": "Discount of 20% requested",
-      },
-    ],
     "branchRevenue": [
       {
-        "activeMembers": 7,
+        "activeMembers": 6,
         "branchId": "dash-branch-a",
         "branchName": "Abdoun",
         "checkInsToday": 3,
@@ -2479,52 +2258,9 @@ exports[`dashboard over a gym with history > keeps KPIs, retention alerts and th
         },
       },
     ],
-    "funnel": [
-      {
-        "count": 5,
-        "label": "new",
-        "stage": "new",
-      },
-      {
-        "count": 3,
-        "label": "attempted",
-        "stage": "attempted",
-      },
-      {
-        "count": 2,
-        "label": "contacted",
-        "stage": "contacted",
-      },
-      {
-        "count": 1,
-        "label": "trial booked",
-        "stage": "trial_booked",
-      },
-      {
-        "count": 1,
-        "label": "trial completed",
-        "stage": "trial_completed",
-      },
-      {
-        "count": 0,
-        "label": "offer sent",
-        "stage": "offer_sent",
-      },
-      {
-        "count": 0,
-        "label": "won",
-        "stage": "won",
-      },
-      {
-        "count": 1,
-        "label": "lost",
-        "stage": "lost",
-      },
-    ],
     "kpis": {
       "activeLeads": 4,
       "checkInsToday": 1,
-      "expiredUnactioned": 2,
       "netCollectionsThisMonth": {
         "amount": 37000,
         "currency": "JOD",
@@ -2602,12 +2338,12 @@ exports[`dashboard over a gym with history > keeps KPIs, retention alerts and th
         "userId": "dash-desk",
       },
       {
-        "followUpsCompleted": 1,
+        "followUpsCompleted": 0,
         "leadsConverted": 0,
         "name": "Sami Sales",
-        "newSales": 8,
+        "newSales": 0,
         "overdueFollowUps": 3,
-        "renewals": 1,
+        "renewals": 0,
         "revenueCollected": {
           "amount": 30000,
           "currency": "JOD",
@@ -3137,7 +2873,6 @@ exports[`dashboard over a gym with history > keeps KPIs, retention alerts and th
     },
   },
   "owner, branch B": {
-    "alerts": [],
     "branchRevenue": [
       {
         "activeMembers": 0,
@@ -3150,7 +2885,7 @@ exports[`dashboard over a gym with history > keeps KPIs, retention alerts and th
         },
       },
       {
-        "activeMembers": 4,
+        "activeMembers": 3,
         "branchId": "dash-branch-b",
         "branchName": "Sweifieh",
         "checkInsToday": 1,
@@ -3160,52 +2895,9 @@ exports[`dashboard over a gym with history > keeps KPIs, retention alerts and th
         },
       },
     ],
-    "funnel": [
-      {
-        "count": 3,
-        "label": "new",
-        "stage": "new",
-      },
-      {
-        "count": 0,
-        "label": "attempted",
-        "stage": "attempted",
-      },
-      {
-        "count": 0,
-        "label": "contacted",
-        "stage": "contacted",
-      },
-      {
-        "count": 1,
-        "label": "trial booked",
-        "stage": "trial_booked",
-      },
-      {
-        "count": 0,
-        "label": "trial completed",
-        "stage": "trial_completed",
-      },
-      {
-        "count": 1,
-        "label": "offer sent",
-        "stage": "offer_sent",
-      },
-      {
-        "count": 2,
-        "label": "won",
-        "stage": "won",
-      },
-      {
-        "count": 0,
-        "label": "lost",
-        "stage": "lost",
-      },
-    ],
     "kpis": {
       "activeLeads": 1,
       "checkInsToday": 1,
-      "expiredUnactioned": 0,
       "netCollectionsThisMonth": {
         "amount": 2500,
         "currency": "JOD",
@@ -3284,9 +2976,9 @@ exports[`dashboard over a gym with history > keeps KPIs, retention alerts and th
       },
       {
         "followUpsCompleted": 0,
-        "leadsConverted": 2,
+        "leadsConverted": 1,
         "name": "Sami Sales",
-        "newSales": 4,
+        "newSales": 0,
         "overdueFollowUps": 0,
         "renewals": 0,
         "revenueCollected": {
@@ -3626,54 +3318,10 @@ exports[`dashboard over a gym with history > keeps KPIs, retention alerts and th
     },
   },
   "salesperson": {
-    "alerts": [],
     "branchRevenue": [],
-    "funnel": [
-      {
-        "count": 8,
-        "label": "new",
-        "stage": "new",
-      },
-      {
-        "count": 3,
-        "label": "attempted",
-        "stage": "attempted",
-      },
-      {
-        "count": 2,
-        "label": "contacted",
-        "stage": "contacted",
-      },
-      {
-        "count": 2,
-        "label": "trial booked",
-        "stage": "trial_booked",
-      },
-      {
-        "count": 1,
-        "label": "trial completed",
-        "stage": "trial_completed",
-      },
-      {
-        "count": 1,
-        "label": "offer sent",
-        "stage": "offer_sent",
-      },
-      {
-        "count": 2,
-        "label": "won",
-        "stage": "won",
-      },
-      {
-        "count": 1,
-        "label": "lost",
-        "stage": "lost",
-      },
-    ],
     "kpis": {
       "activeLeads": 5,
       "checkInsToday": 2,
-      "expiredUnactioned": 2,
       "netCollectionsThisMonth": {
         "amount": 0,
         "currency": "JOD",
@@ -3712,12 +3360,12 @@ exports[`dashboard over a gym with history > keeps KPIs, retention alerts and th
     },
     "leaderboard": [
       {
-        "followUpsCompleted": 1,
-        "leadsConverted": 2,
+        "followUpsCompleted": 0,
+        "leadsConverted": 1,
         "name": "Sami Sales",
-        "newSales": 12,
+        "newSales": 0,
         "overdueFollowUps": 3,
-        "renewals": 1,
+        "renewals": 0,
         "revenueCollected": {
           "amount": 30000,
           "currency": "JOD",
@@ -4086,54 +3734,10 @@ exports[`dashboard over a gym with history > keeps KPIs, retention alerts and th
     },
   },
   "salesperson, branch B": {
-    "alerts": [],
     "branchRevenue": [],
-    "funnel": [
-      {
-        "count": 3,
-        "label": "new",
-        "stage": "new",
-      },
-      {
-        "count": 0,
-        "label": "attempted",
-        "stage": "attempted",
-      },
-      {
-        "count": 0,
-        "label": "contacted",
-        "stage": "contacted",
-      },
-      {
-        "count": 1,
-        "label": "trial booked",
-        "stage": "trial_booked",
-      },
-      {
-        "count": 0,
-        "label": "trial completed",
-        "stage": "trial_completed",
-      },
-      {
-        "count": 1,
-        "label": "offer sent",
-        "stage": "offer_sent",
-      },
-      {
-        "count": 2,
-        "label": "won",
-        "stage": "won",
-      },
-      {
-        "count": 0,
-        "label": "lost",
-        "stage": "lost",
-      },
-    ],
     "kpis": {
       "activeLeads": 1,
       "checkInsToday": 1,
-      "expiredUnactioned": 0,
       "netCollectionsThisMonth": {
         "amount": 0,
         "currency": "JOD",
@@ -4173,9 +3777,9 @@ exports[`dashboard over a gym with history > keeps KPIs, retention alerts and th
     "leaderboard": [
       {
         "followUpsCompleted": 0,
-        "leadsConverted": 2,
+        "leadsConverted": 1,
         "name": "Sami Sales",
-        "newSales": 4,
+        "newSales": 0,
         "overdueFollowUps": 0,
         "renewals": 0,
         "revenueCollected": {
@@ -4401,21 +4005,9 @@ exports[`dashboard over a gym with history > keeps KPIs, retention alerts and th
 exports[`dashboard over a gym with history > keeps KPIs, retention alerts and the Today queue exactly as before > unusual ranges 1`] = `
 {
   "owner, future range": {
-    "alerts": [
-      {
-        "actorName": "Sami Sales",
-        "detail": "Loyal member",
-        "href": "/audit",
-        "id": "audit-discount",
-        "kind": "pending_discount",
-        "occurredAt": "2026-10-14T12:00:00.000Z",
-        "severity": "warning",
-        "title": "Discount of 20% requested",
-      },
-    ],
     "branchRevenue": [
       {
-        "activeMembers": 7,
+        "activeMembers": 6,
         "branchId": "dash-branch-a",
         "branchName": "Abdoun",
         "checkInsToday": 0,
@@ -4425,7 +4017,7 @@ exports[`dashboard over a gym with history > keeps KPIs, retention alerts and th
         },
       },
       {
-        "activeMembers": 4,
+        "activeMembers": 3,
         "branchId": "dash-branch-b",
         "branchName": "Sweifieh",
         "checkInsToday": 0,
@@ -4435,52 +4027,9 @@ exports[`dashboard over a gym with history > keeps KPIs, retention alerts and th
         },
       },
     ],
-    "funnel": [
-      {
-        "count": 8,
-        "label": "new",
-        "stage": "new",
-      },
-      {
-        "count": 3,
-        "label": "attempted",
-        "stage": "attempted",
-      },
-      {
-        "count": 2,
-        "label": "contacted",
-        "stage": "contacted",
-      },
-      {
-        "count": 2,
-        "label": "trial booked",
-        "stage": "trial_booked",
-      },
-      {
-        "count": 1,
-        "label": "trial completed",
-        "stage": "trial_completed",
-      },
-      {
-        "count": 1,
-        "label": "offer sent",
-        "stage": "offer_sent",
-      },
-      {
-        "count": 2,
-        "label": "won",
-        "stage": "won",
-      },
-      {
-        "count": 1,
-        "label": "lost",
-        "stage": "lost",
-      },
-    ],
     "kpis": {
       "activeLeads": 5,
       "checkInsToday": 0,
-      "expiredUnactioned": 2,
       "netCollectionsThisMonth": {
         "amount": 39500,
         "currency": "JOD",
@@ -4558,12 +4107,12 @@ exports[`dashboard over a gym with history > keeps KPIs, retention alerts and th
         "userId": "dash-desk",
       },
       {
-        "followUpsCompleted": 1,
-        "leadsConverted": 2,
+        "followUpsCompleted": 0,
+        "leadsConverted": 1,
         "name": "Sami Sales",
-        "newSales": 12,
+        "newSales": 0,
         "overdueFollowUps": 3,
-        "renewals": 1,
+        "renewals": 0,
         "revenueCollected": {
           "amount": 30000,
           "currency": "JOD",
@@ -5095,21 +4644,9 @@ exports[`dashboard over a gym with history > keeps KPIs, retention alerts and th
     },
   },
   "owner, impossible start date": {
-    "alerts": [
-      {
-        "actorName": "Sami Sales",
-        "detail": "Loyal member",
-        "href": "/audit",
-        "id": "audit-discount",
-        "kind": "pending_discount",
-        "occurredAt": "2026-10-14T12:00:00.000Z",
-        "severity": "warning",
-        "title": "Discount of 20% requested",
-      },
-    ],
     "branchRevenue": [
       {
-        "activeMembers": 7,
+        "activeMembers": 6,
         "branchId": "dash-branch-a",
         "branchName": "Abdoun",
         "checkInsToday": 3,
@@ -5119,7 +4656,7 @@ exports[`dashboard over a gym with history > keeps KPIs, retention alerts and th
         },
       },
       {
-        "activeMembers": 4,
+        "activeMembers": 3,
         "branchId": "dash-branch-b",
         "branchName": "Sweifieh",
         "checkInsToday": 1,
@@ -5129,52 +4666,9 @@ exports[`dashboard over a gym with history > keeps KPIs, retention alerts and th
         },
       },
     ],
-    "funnel": [
-      {
-        "count": 8,
-        "label": "new",
-        "stage": "new",
-      },
-      {
-        "count": 3,
-        "label": "attempted",
-        "stage": "attempted",
-      },
-      {
-        "count": 2,
-        "label": "contacted",
-        "stage": "contacted",
-      },
-      {
-        "count": 2,
-        "label": "trial booked",
-        "stage": "trial_booked",
-      },
-      {
-        "count": 1,
-        "label": "trial completed",
-        "stage": "trial_completed",
-      },
-      {
-        "count": 1,
-        "label": "offer sent",
-        "stage": "offer_sent",
-      },
-      {
-        "count": 2,
-        "label": "won",
-        "stage": "won",
-      },
-      {
-        "count": 1,
-        "label": "lost",
-        "stage": "lost",
-      },
-    ],
     "kpis": {
       "activeLeads": 5,
       "checkInsToday": 2,
-      "expiredUnactioned": 2,
       "netCollectionsThisMonth": {
         "amount": 39500,
         "currency": "JOD",
@@ -5252,12 +4746,12 @@ exports[`dashboard over a gym with history > keeps KPIs, retention alerts and th
         "userId": "dash-desk",
       },
       {
-        "followUpsCompleted": 1,
-        "leadsConverted": 2,
+        "followUpsCompleted": 0,
+        "leadsConverted": 1,
         "name": "Sami Sales",
-        "newSales": 12,
+        "newSales": 0,
         "overdueFollowUps": 3,
-        "renewals": 1,
+        "renewals": 0,
         "revenueCollected": {
           "amount": 30000,
           "currency": "JOD",
@@ -5783,21 +5277,9 @@ exports[`dashboard over a gym with history > keeps KPIs, retention alerts and th
     },
   },
   "owner, since July": {
-    "alerts": [
-      {
-        "actorName": "Sami Sales",
-        "detail": "Loyal member",
-        "href": "/audit",
-        "id": "audit-discount",
-        "kind": "pending_discount",
-        "occurredAt": "2026-10-14T12:00:00.000Z",
-        "severity": "warning",
-        "title": "Discount of 20% requested",
-      },
-    ],
     "branchRevenue": [
       {
-        "activeMembers": 7,
+        "activeMembers": 6,
         "branchId": "dash-branch-a",
         "branchName": "Abdoun",
         "checkInsToday": 3,
@@ -5807,7 +5289,7 @@ exports[`dashboard over a gym with history > keeps KPIs, retention alerts and th
         },
       },
       {
-        "activeMembers": 4,
+        "activeMembers": 3,
         "branchId": "dash-branch-b",
         "branchName": "Sweifieh",
         "checkInsToday": 1,
@@ -5817,52 +5299,9 @@ exports[`dashboard over a gym with history > keeps KPIs, retention alerts and th
         },
       },
     ],
-    "funnel": [
-      {
-        "count": 8,
-        "label": "new",
-        "stage": "new",
-      },
-      {
-        "count": 3,
-        "label": "attempted",
-        "stage": "attempted",
-      },
-      {
-        "count": 2,
-        "label": "contacted",
-        "stage": "contacted",
-      },
-      {
-        "count": 2,
-        "label": "trial booked",
-        "stage": "trial_booked",
-      },
-      {
-        "count": 1,
-        "label": "trial completed",
-        "stage": "trial_completed",
-      },
-      {
-        "count": 1,
-        "label": "offer sent",
-        "stage": "offer_sent",
-      },
-      {
-        "count": 2,
-        "label": "won",
-        "stage": "won",
-      },
-      {
-        "count": 1,
-        "label": "lost",
-        "stage": "lost",
-      },
-    ],
     "kpis": {
       "activeLeads": 5,
       "checkInsToday": 2,
-      "expiredUnactioned": 2,
       "netCollectionsThisMonth": {
         "amount": 39500,
         "currency": "JOD",
@@ -5940,12 +5379,12 @@ exports[`dashboard over a gym with history > keeps KPIs, retention alerts and th
         "userId": "dash-desk",
       },
       {
-        "followUpsCompleted": 1,
-        "leadsConverted": 2,
+        "followUpsCompleted": 0,
+        "leadsConverted": 1,
         "name": "Sami Sales",
-        "newSales": 12,
+        "newSales": 0,
         "overdueFollowUps": 3,
-        "renewals": 1,
+        "renewals": 0,
         "revenueCollected": {
           "amount": 30000,
           "currency": "JOD",
@@ -6471,7 +5910,6 @@ exports[`dashboard over a gym with history > keeps KPIs, retention alerts and th
     },
   },
   "owner, today only, branch B": {
-    "alerts": [],
     "branchRevenue": [
       {
         "activeMembers": 0,
@@ -6484,7 +5922,7 @@ exports[`dashboard over a gym with history > keeps KPIs, retention alerts and th
         },
       },
       {
-        "activeMembers": 4,
+        "activeMembers": 3,
         "branchId": "dash-branch-b",
         "branchName": "Sweifieh",
         "checkInsToday": 1,
@@ -6494,52 +5932,9 @@ exports[`dashboard over a gym with history > keeps KPIs, retention alerts and th
         },
       },
     ],
-    "funnel": [
-      {
-        "count": 3,
-        "label": "new",
-        "stage": "new",
-      },
-      {
-        "count": 0,
-        "label": "attempted",
-        "stage": "attempted",
-      },
-      {
-        "count": 0,
-        "label": "contacted",
-        "stage": "contacted",
-      },
-      {
-        "count": 1,
-        "label": "trial booked",
-        "stage": "trial_booked",
-      },
-      {
-        "count": 0,
-        "label": "trial completed",
-        "stage": "trial_completed",
-      },
-      {
-        "count": 1,
-        "label": "offer sent",
-        "stage": "offer_sent",
-      },
-      {
-        "count": 2,
-        "label": "won",
-        "stage": "won",
-      },
-      {
-        "count": 0,
-        "label": "lost",
-        "stage": "lost",
-      },
-    ],
     "kpis": {
       "activeLeads": 1,
       "checkInsToday": 1,
-      "expiredUnactioned": 0,
       "netCollectionsThisMonth": {
         "amount": 2500,
         "currency": "JOD",
@@ -6618,9 +6013,9 @@ exports[`dashboard over a gym with history > keeps KPIs, retention alerts and th
       },
       {
         "followUpsCompleted": 0,
-        "leadsConverted": 2,
+        "leadsConverted": 1,
         "name": "Sami Sales",
-        "newSales": 4,
+        "newSales": 0,
         "overdueFollowUps": 0,
         "renewals": 0,
         "revenueCollected": {

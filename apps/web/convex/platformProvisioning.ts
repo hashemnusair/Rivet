@@ -4,7 +4,8 @@ import { internalMutation, internalQuery, type MutationCtx, type QueryCtx } from
 import type { Doc, Id } from "./_generated/dataModel";
 import { DEFAULT_ROLE_DEFINITIONS, PERMISSION_CATALOG_VERSION, rolePermissions } from "./permissions";
 import { domainError, publicBranchId, publicOrganizationId, publicUserId, requirePlatformAdmin, type OrganizationRole } from "./security";
-import { notifyPlatformAdmins } from "./notificationDelivery";
+import { activePlatformAdmins, notifyPlatformAdmins } from "./notificationDelivery";
+import { queueOperatorAlert } from "./operationalEmail";
 import { defaultWorkspacePreferences, entitledModulesForPlan, validateWorkspaceModuleSelection, WORKSPACE_MODULE_CATALOG_VERSION } from "./workspaceModules";
 import { seedAccountingMetadata } from "./accounting";
 import { COMMERCIAL_TERMS_VERSION, findPlan, isCurrentPlan, isQuotedPlan, validQuotedPriceMinor } from "./planCatalogue";
@@ -52,8 +53,6 @@ function marketplaceSubscriptionStatus(status: Doc<"organizations">["status"]): 
  * and the branded browser flow cannot drift apart.
  */
 export const INVITATION_REDIRECT_PATH = "/login/accept-invitation";
-/** @deprecated Use INVITATION_REDIRECT_PATH for both owner and staff invites. */
-export const OWNER_INVITATION_REDIRECT_PATH = INVITATION_REDIRECT_PATH;
 
 function slugify(value: string): string {
   return value
@@ -177,6 +176,30 @@ async function recordPermanentBeginConflict(ctx: MutationCtx, admin: Provisionin
     href: `/platform/applications?application=${application.publicId}`,
     dedupeKey: `gym-provisioning-failed:${application.publicId}:${now}`,
   });
+  await emailProvisioningFailure(ctx, application, boundedMessage, `${application.publicId}:${now}`);
+}
+
+/** The same alert as the console bell, delivered to RIVET's operator inbox. */
+async function emailProvisioningFailure(ctx: MutationCtx, application: Application, message: string, dedupeKey: string): Promise<void> {
+  await queueOperatorAlert(ctx, {
+    kind: "platform_provisioning_failed_internal",
+    dedupeKey: `provisioning-failed-internal:${dedupeKey}`,
+    subject: `Gym setup needs attention · ${application.gymName}`,
+    headline: "A gym workspace could not be set up",
+    paragraphs: [
+      `Setting up ${application.gymName} did not finish. The owner has not been invited.`,
+      "Open the application in the console to read the reason and retry or correct it.",
+    ],
+    rows: [
+      { label: "Gym", value: application.gymName, strong: true },
+      { label: "Owner email", value: application.email, mono: true },
+      { label: "Reason", value: message },
+    ],
+    consolePath: `/platform/applications?application=${application.publicId}`,
+    buttonLabel: "Open the application",
+    relatedEntityType: "gym_application",
+    relatedEntityPublicId: application.publicId,
+  });
 }
 
 /**
@@ -199,7 +222,7 @@ async function authoritativeProvisioningBranch(ctx: QueryCtx | MutationCtx, orga
 
 /** Retire stale operational failure alerts after a successful retry. */
 async function dismissProvisioningFailureNotifications(ctx: MutationCtx, applicationId: string, now: number): Promise<void> {
-  const platformOperators = (await ctx.db.query("users").collect()).filter((user) => user.platformAdmin && user.status !== "deactivated");
+  const platformOperators = await activePlatformAdmins(ctx);
   await Promise.all(platformOperators.map(async (operator) => {
     const rows = await ctx.db.query("operationalNotifications").withIndex("by_recipient_created", (q) => q.eq("recipientUserId", operator._id)).collect();
     await Promise.all(rows
@@ -498,7 +521,10 @@ export const createWorkspace = internalMutation({
         currency: "JOD",
         locale: "en-JO",
         phoneCountryCallingCode: "962",
-        defaultLanguage: "en",
+        // The workspace starts in the language the owner applied in, so the
+        // first payment email and invoice are not English for an Arabic
+        // applicant. Applications that predate the field stay English.
+        defaultLanguage: application.language === "ar" ? "ar" : "en",
         taxRatePercent: 0,
         receiptPrefix: "RV",
         nextReceiptNumber: 1001,
@@ -730,6 +756,7 @@ export const fail = internalMutation({
       href: `/platform/applications?application=${application.publicId}`,
       dedupeKey: `gym-provisioning-failed:${application.publicId}:${now}`,
     });
+    await emailProvisioningFailure(ctx, application, message, `${application.publicId}:${now}`);
     return { status: "failed" as const, outcome };
   },
 });
@@ -796,5 +823,250 @@ export const complete = internalMutation({
     const updated = await ctx.db.get(leasedApplication._id);
     if (!updated) domainError("INTERNAL_ERROR", "The provisioning result could not be read.", { correlationId: args.correlationId });
     return organizationResult(updated, organization, branch);
+  },
+});
+
+// ---------------------------------------------------------------------------
+// Owner invitation: resend, replace and correct the owner's email (ONB-04, SEC-10)
+// ---------------------------------------------------------------------------
+
+type OwnerInvitationStatus = "pending" | "accepted" | "revoked" | "expired" | "failed";
+
+/** Same shape check the public application form applies. */
+function cleanOwnerEmail(value: string, correlationId: string): string {
+  const email = value.trim().toLowerCase();
+  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    domainError("VALIDATION_ERROR", "Enter a valid owner email address.", { correlationId, fieldErrors: { email: ["Invalid"] } });
+  }
+  return email;
+}
+
+/** An owner whose membership is accepted is no longer waiting: nothing about the invitation may change. */
+function ownerHasSignedIn(membership: Doc<"organizationMemberships">, user: Doc<"users">): boolean {
+  return legacyOwnerMembershipAccepted(membership, user);
+}
+
+/** Only a placeholder created for the invitation may have its email corrected; a person who already has an account keeps theirs. */
+function isInvitationPlaceholder(user: Doc<"users">): boolean {
+  return user.authSubject.startsWith("invite:") && user.status === "invited";
+}
+
+async function ownerRecords(ctx: QueryCtx | MutationCtx, application: Application) {
+  const organization = application.provisionedOrganizationId
+    ? await ctx.db.query("organizations").withIndex("by_public_id", (q) => q.eq("publicId", application.provisionedOrganizationId!)).unique()
+    : null;
+  const user = await ctx.db.query("users").withIndex("by_email", (q) => q.eq("email", application.email)).unique();
+  const membership = organization && user
+    ? await ctx.db.query("organizationMemberships").withIndex("by_organization_user", (q) => q.eq("organizationId", organization._id).eq("userId", user._id)).unique()
+    : null;
+  return { organization, user, membership };
+}
+
+/**
+ * What the console shows on an application card: whether the owner's
+ * invitation is waiting, was accepted, or needs attention, and when it went
+ * out. Only provisioned applications have one.
+ */
+export async function ownerInvitationView(ctx: QueryCtx | MutationCtx, application: Application): Promise<{ status: OwnerInvitationStatus | "not_sent"; sentAt?: string; lastAttemptAt?: string; error?: string; awaitingFirstPaymentSince?: string } | undefined> {
+  if (application.provisioningStatus !== "completed" || !application.provisionedOrganizationId) return undefined;
+  const { organization, user, membership } = await ownerRecords(ctx, application);
+  // How long the gym has had its first invoice open. Shown to the operator only; nothing is sent from it.
+  const awaitingFirstPaymentSince = organization?.status === "pending_payment" && application.provisionedAt !== undefined ? new Date(application.provisionedAt).toISOString() : undefined;
+  if (!membership || !user) return { status: "not_sent", ...(awaitingFirstPaymentSince ? { awaitingFirstPaymentSince } : {}) };
+  const iso = (value: number | undefined) => value === undefined ? undefined : new Date(value).toISOString();
+  const status: OwnerInvitationStatus | "not_sent" = ownerHasSignedIn(membership, user)
+    ? "accepted"
+    : membership.invitationStatus === "revoked"
+      ? "revoked"
+      : membership.clerkInvitationStatus ?? (membership.clerkInvitationId ? "pending" : "not_sent");
+  return {
+    status,
+    ...(membership.invitationSentAt !== undefined ? { sentAt: iso(membership.invitationSentAt) } : {}),
+    ...(membership.invitationLastAttemptAt !== undefined ? { lastAttemptAt: iso(membership.invitationLastAttemptAt) } : {}),
+    ...(membership.invitationError ? { error: membership.invitationError } : {}),
+    ...(awaitingFirstPaymentSince ? { awaitingFirstPaymentSince } : {}),
+  };
+}
+
+/** A shared placeholder may also carry invitations into a different gym. */
+async function assertPrivatePlaceholder(ctx: MutationCtx, user: Doc<"users">, correlationId: string) {
+  const memberships = await ctx.db.query("organizationMemberships").withIndex("by_user", q => q.eq("userId", user._id)).take(2);
+  if (memberships.length !== 1 || !isInvitationPlaceholder(user)) {
+    domainError("CONFLICT", "This account is already in use. Its email cannot be changed here.", { correlationId });
+  }
+}
+
+function assertPendingOwner(membership: Doc<"organizationMemberships">, user: Doc<"users">, correlationId: string) {
+  if (membership.role !== "owner" || !membership.active || membership.invitationStatus !== "pending" ||
+      membership.clerkInvitationStatus === "accepted" || user.status === "deactivated" || user.platformAdmin) {
+    domainError("CONFLICT", "The owner invitation is no longer pending. Refresh the application.", { correlationId });
+  }
+}
+
+function assertOwnerInviteLease(application: Application, leaseId: string, correlationId: string) {
+  if (application.ownerInviteLease?.id !== leaseId) {
+    domainError("CONFLICT", "Another invitation attempt has replaced this one.", { correlationId });
+  }
+}
+
+/** Fence simultaneous resends before calling the provider. A crashed action releases its reservation after ten minutes. */
+export const planOwnerInvitation = internalMutation({
+  args: { applicationId: v.string(), email: v.optional(v.string()), correlationId: v.string() },
+  returns: v.any(),
+  handler: async (ctx, args) => {
+    await requirePlatformAdmin(ctx, args.correlationId);
+    const application = await applicationById(ctx, args.applicationId);
+    if (application.status !== "approved" || application.provisioningStatus !== "completed" || !application.provisionedOrganizationId) {
+      domainError("VALIDATION_ERROR", "Set up the gym's workspace before sending the owner an invitation.", { correlationId: args.correlationId });
+    }
+    const { organization, user, membership } = await ownerRecords(ctx, application);
+    if (!organization?.clerkOrganizationId || !user || !membership) {
+      domainError("NOT_FOUND", "The owner's invitation record could not be found.", { correlationId: args.correlationId });
+    }
+    if (ownerHasSignedIn(membership, user)) {
+      domainError("CONFLICT", "The owner has already accepted the invitation. Nothing to resend.", { correlationId: args.correlationId });
+    }
+    assertPendingOwner(membership, user, args.correlationId);
+    if (application.ownerInviteLease && Date.now() - application.ownerInviteLease.startedAt < PROVISIONING_LOCK_MS) {
+      domainError("CONFLICT", "Another invitation is being sent. Refresh the application shortly.", { correlationId: args.correlationId });
+    }
+    const targetEmail = args.email === undefined || !args.email.trim() ? application.email : cleanOwnerEmail(args.email, args.correlationId);
+    if (targetEmail !== application.email) {
+      await assertPrivatePlaceholder(ctx, user, args.correlationId);
+      const taken = await ctx.db.query("users").withIndex("by_email", (q) => q.eq("email", targetEmail)).unique();
+      if (taken) domainError("CONFLICT", "That email already has a RIVET account. Use a different address.", { correlationId: args.correlationId, fieldErrors: { email: ["Already in use"] } });
+    }
+    const leaseId = crypto.randomUUID();
+    await ctx.db.patch(application._id, { ownerInviteLease: { id: leaseId, startedAt: Date.now() } });
+    return {
+      leaseId,
+      applicationId: application.publicId,
+      gymName: application.gymName,
+      currentEmail: application.email,
+      targetEmail,
+      clerkOrganizationId: organization.clerkOrganizationId,
+      organizationPublicId: application.provisionedOrganizationId,
+      previousInvitationId: membership.clerkInvitationId ?? application.clerkInvitationId,
+    };
+  },
+});
+
+/**
+ * Called after the old Clerk invitation is gone. Records that it is revoked
+ * and, when the operator fixed a mistyped address, moves the owner placeholder
+ * to the new one in the same transaction so the three places that hold the
+ * email (application, user, membership binding) can never disagree.
+ */
+export const retireOwnerInvitation = internalMutation({
+  args: { leaseId: v.string(), applicationId: v.string(), targetEmail: v.string(), correlationId: v.string() },
+  returns: v.any(),
+  handler: async (ctx, args) => {
+    const admin = await requirePlatformAdmin(ctx, args.correlationId);
+    const application = await applicationById(ctx, args.applicationId);
+    assertOwnerInviteLease(application, args.leaseId, args.correlationId);
+    const { user, membership } = await ownerRecords(ctx, application);
+    if (!user || !membership) domainError("NOT_FOUND", "The owner's invitation record could not be found.", { correlationId: args.correlationId });
+    if (ownerHasSignedIn(membership, user)) domainError("CONFLICT", "The owner has already accepted the invitation. Nothing to resend.", { correlationId: args.correlationId });
+    const now = Date.now();
+    assertPendingOwner(membership, user, args.correlationId);
+    const previousEmail = application.email;
+    if (args.targetEmail !== previousEmail) {
+      await assertPrivatePlaceholder(ctx, user, args.correlationId);
+      const taken = await ctx.db.query("users").withIndex("by_email", (q) => q.eq("email", args.targetEmail)).unique();
+      if (taken) domainError("CONFLICT", "That email already has a RIVET account. Use a different address.", { correlationId: args.correlationId, fieldErrors: { email: ["Already in use"] } });
+      await ctx.db.patch(user._id, { email: args.targetEmail, authSubject: `invite:${args.targetEmail}`, updatedAt: now });
+      await ctx.db.patch(application._id, { email: args.targetEmail, updatedAt: now });
+      await ctx.db.insert("platformAuditEvents", {
+        publicId: crypto.randomUUID(),
+        actorUserId: admin.user._id,
+        actorPublicId: publicUserId(admin.user),
+        actorName: admin.user.fullName,
+        action: "gym.owner_email.corrected",
+        entityType: "gym_application",
+        entityPublicId: application.publicId,
+        entityLabel: application.gymName,
+        summary: `Corrected the owner email for ${application.gymName} before the owner signed in`,
+        before: { ownerEmail: previousEmail },
+        after: { ownerEmail: args.targetEmail },
+        correlationId: args.correlationId,
+        occurredAt: now,
+      });
+    }
+    if (membership.clerkInvitationId) {
+      await ctx.db.patch(membership._id, { clerkInvitationStatus: "revoked", updatedAt: now });
+    }
+    return { previousEmail };
+  },
+});
+
+/** Stores the replacement invitation on both records the claim step compares. */
+export const recordOwnerInvitation = internalMutation({
+  args: { leaseId: v.string(), applicationId: v.string(), clerkInvitationId: v.string(), previousInvitationId: v.optional(v.string()), correlationId: v.string() },
+  returns: v.any(),
+  handler: async (ctx, args) => {
+    const admin = await requirePlatformAdmin(ctx, args.correlationId);
+    const application = await applicationById(ctx, args.applicationId);
+    assertOwnerInviteLease(application, args.leaseId, args.correlationId);
+    const { user, membership } = await ownerRecords(ctx, application);
+    if (!user || !membership) domainError("NOT_FOUND", "The owner's invitation record could not be found.", { correlationId: args.correlationId });
+    // The owner may sign in with the old email while the replacement is being
+    // made. Never put a pending invitation over an accepted membership.
+    await ctx.db.patch(application._id, { ownerInviteLease: undefined });
+    if (ownerHasSignedIn(membership, user)) return { status: "accepted" as const };
+    assertPendingOwner(membership, user, args.correlationId);
+    const now = Date.now();
+    await ctx.db.patch(membership._id, { clerkInvitationId: args.clerkInvitationId, clerkInvitationStatus: "pending", invitationStatus: "pending", invitationSentAt: now, invitationLastAttemptAt: now, invitationError: undefined, updatedAt: now });
+    await ctx.db.patch(application._id, { clerkInvitationId: args.clerkInvitationId, clerkInvitationStatus: "pending", updatedAt: now });
+    await ctx.db.insert("platformAuditEvents", {
+      publicId: crypto.randomUUID(),
+      actorUserId: admin.user._id,
+      actorPublicId: publicUserId(admin.user),
+      actorName: admin.user.fullName,
+      action: "gym.owner_invitation.resent",
+      entityType: "gym_application",
+      entityPublicId: application.publicId,
+      entityLabel: application.gymName,
+      summary: `Sent a new owner invitation for ${application.gymName}`,
+      before: { clerkInvitationId: args.previousInvitationId },
+      after: { clerkInvitationId: args.clerkInvitationId, ownerEmail: application.email },
+      correlationId: args.correlationId,
+      occurredAt: now,
+    });
+    return { status: "pending" as const };
+  },
+});
+
+/** Keeps the reason a replacement failed where the application card can show it. */
+export const failOwnerInvitation = internalMutation({
+  args: { leaseId: v.string(), applicationId: v.string(), message: v.string(), correlationId: v.string() },
+  returns: v.any(),
+  handler: async (ctx, args) => {
+    const admin = await requirePlatformAdmin(ctx, args.correlationId);
+    const application = await applicationById(ctx, args.applicationId);
+    if (application.ownerInviteLease?.id !== args.leaseId) return;
+    await ctx.db.patch(application._id, { ownerInviteLease: undefined });
+    const { user, membership } = await ownerRecords(ctx, application);
+    const now = Date.now();
+    const message = args.message.slice(0, 500);
+    if (membership && user && !ownerHasSignedIn(membership, user)) {
+      // "failed" only once the old invitation was cancelled; if the cancel
+      // itself failed the old link is still live and its status stays.
+      await ctx.db.patch(membership._id, { ...(membership.clerkInvitationStatus === "revoked" ? { clerkInvitationStatus: "failed" as const } : {}), invitationLastAttemptAt: now, invitationError: message, updatedAt: now });
+    }
+    await ctx.db.insert("platformAuditEvents", {
+      publicId: crypto.randomUUID(),
+      actorUserId: admin.user._id,
+      actorPublicId: publicUserId(admin.user),
+      actorName: admin.user.fullName,
+      action: "gym.owner_invitation.failed",
+      entityType: "gym_application",
+      entityPublicId: application.publicId,
+      entityLabel: application.gymName,
+      summary: `Could not send a new owner invitation for ${application.gymName}`,
+      reason: message,
+      correlationId: args.correlationId,
+      occurredAt: now,
+    });
+    return undefined;
   },
 });

@@ -198,7 +198,7 @@ describe("mock system-message descriptors", () => {
     const order = await api.requestPtPackage({ membershipId: active.membershipId, packageId: ptPackage.id, idempotencyKey: "pt-system-message-refund-order" });
     await api.createPayment({ memberId: active.memberId, chargeId: order.chargeId, amount: ptPackage.totalPrice, method: "card", externalReference: "MOCK-POS-PT-REFUND" }, "pt-system-message-refund-payment");
     const reason = "Member relocating; refund one unused session.";
-    await api.refundPtPackage(order.id, { sessions: 1, reason });
+    await api.refundPtPackage(order.id, { sessions: 1, reason, idempotencyKey: "pt-refund-1" });
     const refunded = (await api.listMemberTimeline(active.memberId, { pageSize: 30 })).items.find((item) => item.type === "pt_credit_refunded");
     expect(refunded?.titleMessage).toBeDefined();
     if (!refunded) throw new Error("Refunding an unused PT package session should create a timeline event.");

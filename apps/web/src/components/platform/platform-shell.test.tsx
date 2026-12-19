@@ -130,7 +130,8 @@ describe("PlatformShell navigation", () => {
 
     const sidebar = screen.getByRole("navigation", { name: "Platform navigation" }).closest("aside")!;
     const links = within(sidebar).getAllByRole("link");
-    expect(links).toHaveLength(12);
+    expect(links).toHaveLength(13);
+    expect(within(sidebar).getByRole("link", { name: "Activity log" })).toHaveAttribute("href", "/platform/audit");
     for (const link of links) expect(link).toHaveAttribute("data-prefetch", "false");
 
     const nav = within(sidebar).getByRole("navigation", { name: "Platform navigation" });

@@ -11,7 +11,7 @@ import { presentNotification } from "../src/lib/i18n/system-messages";
 
 declare global { interface ImportMeta { glob(pattern: string): Record<string, () => Promise<unknown>>; } }
 const modules = import.meta.glob("./**/*.ts");
-const ENV = ["RIVET_OPERATIONAL_EMAIL_LIVE", "RESEND_API_KEY", "RESEND_FROM_EMAIL", "RIVET_EMAIL_MODE"] as const;
+const ENV = ["RESEND_API_KEY", "RESEND_FROM_EMAIL", "RIVET_EMAIL_MODE"] as const;
 const saved = Object.fromEntries(ENV.map((key) => [key, process.env[key]]));
 afterEach(() => {
   for (const key of ENV) if (saved[key] === undefined) delete process.env[key]; else process.env[key] = saved[key];

@@ -11,12 +11,12 @@ import { Field } from "@/components/ui/field";
 import { Input, Textarea } from "@/components/ui/input";
 import type { PlatformSaasPlan, PromoDiscount, PromoUnavailableReason, SubmitGymApplicationResult } from "@/lib/api/GymOSApi";
 import { getApi } from "@/lib/api/client";
+import { RIVET_CONTACT } from "@/lib/rivet-contact";
 import { isApiError, localizeApiError } from "@/lib/api/errors";
 import { useExperience } from "@/lib/providers/experience-provider";
 import {
   ANNUAL_DISCOUNT_PERCENT,
   calculatePlanPrice,
-  isPublicQuotePlan,
   isBillingInterval,
   isPublicPricingPlanName,
   resolvePublicPricingPlans,
@@ -27,6 +27,21 @@ import { localizedPublicPlanFeatures, formatPublicJod } from "@/components/publi
 import { FirstPaymentOptions } from "./first-payment-options";
 import { latinDigits } from "@/lib/utils/text";
 import { cn } from "@/lib/utils/cn";
+
+// Keep the edit capability out of URLs and persistent storage. A visitor
+// who disables session storage can still apply and contact us for changes.
+function applicationEditSession(): string | undefined {
+  try {
+    const key = "rivet.application.edit";
+    const existing = sessionStorage.getItem(key);
+    if (existing) return existing;
+    const session = crypto.randomUUID();
+    sessionStorage.setItem(key, session);
+    return session;
+  } catch {
+    return undefined;
+  }
+}
 
 type FormField = "ownerName" | "gymName" | "gymAddress" | "email" | "contactNumber";
 type SignupValidationKey =
@@ -116,6 +131,7 @@ export default function GymApplicationPage() {
         plan: plan as PlatformSaasPlan["name"],
         billingInterval,
         language: locale,
+        editSession: applicationEditSession(),
         idempotencyKey: applicationRequestKeyRef.current ?? (applicationRequestKeyRef.current = crypto.randomUUID()),
         ...(typeof website === "string" && website.trim() ? { website: website.trim() } : {}),
         ...(websiteRequested ? { websiteRequested: true } : {}),
@@ -194,9 +210,7 @@ export default function GymApplicationPage() {
                           >
                             {interval === "monthly"
                               ? t("publicCompletion.landing.pricing.monthly")
-                              : plan === "Enterprise"
-                                ? t("publicCompletion.signup.annualQuoteTab")
-                                : t("publicCompletion.landing.pricing.annualSave", { percent: f.number(ANNUAL_DISCOUNT_PERCENT) })}
+                              : t("publicCompletion.landing.pricing.annualSave", { percent: f.number(ANNUAL_DISCOUNT_PERCENT) })}
                           </button>
                         );
                       })}
@@ -214,10 +228,8 @@ export default function GymApplicationPage() {
                       const selected = plan === item.name;
                       const price = calculatePlanPrice(item, billingInterval);
                       const featureList = localizedPublicPlanFeatures(item, f, t);
-                      const quoteOnly = isPublicQuotePlan(item);
-                      const cadence = t(billingInterval === "annual" ? "publicCompletion.signup.annualCadence" : "publicCompletion.signup.monthlyCadence");
-                      const capacitySummary = quoteOnly ? (featureList[0] ?? "") : featureList.slice(0, 4).join(" · ");
-                      const capabilitySummary = quoteOnly ? featureList.slice(1, featureList.length - 2).join(" · ") : featureList.slice(4, featureList.length - 2).join(" · ");
+                      const capacitySummary = featureList.slice(0, 4).join(" · ");
+                      const capabilitySummary = featureList.slice(4, featureList.length - 2).join(" · ");
                       return (
                         <button
                           key={item.name}
@@ -238,19 +250,11 @@ export default function GymApplicationPage() {
                               <span className={cn("size-[7px] rounded-full bg-signal transition-[opacity,transform] duration-200 ease-out", selected ? "opacity-100" : "scale-50 opacity-0")} />
                             </span>
                           </span>
-                          {quoteOnly ? (
-                            <span className="mt-2 block text-[14px] leading-snug text-ink">{t("publicCompletion.landing.pricing.customQuoteCadence", { cadence })}. {t("publicCompletion.landing.pricing.customQuotePriceDetails")}</span>
-                          ) : (
-                            <span className="tabular mt-2 block text-[14px] leading-snug text-ink">{t("publicCompletion.signup.monthlyPrice", { amount: isolateLtr(formatPublicJod(price.effectiveMonthlyMinor, f, locale)) })}{billingInterval === "annual" ? ` · ${t("publicCompletion.signup.annualPrice", { amount: isolateLtr(formatPublicJod(price.annualTotalMinor, f, locale)) })}` : ""}</span>
-                          )}
+                          <span className="tabular mt-2 block text-[14px] leading-snug text-ink">{t("publicCompletion.signup.monthlyPrice", { amount: isolateLtr(formatPublicJod(price.effectiveMonthlyMinor, f, locale)) })}{billingInterval === "annual" ? ` · ${t("publicCompletion.signup.annualPrice", { amount: isolateLtr(formatPublicJod(price.annualTotalMinor, f, locale)) })}` : ""}</span>
                           {capacitySummary ? <span className="mt-3 block text-[12.5px] leading-relaxed text-ink-2">{capacitySummary}</span> : null}
                           <span className="mt-1 block text-[12.5px] leading-relaxed text-ink-3">{t("publicCompletion.signup.included")} {capabilitySummary}</span>
                           <span className="mt-auto block pt-4">
-                            {quoteOnly ? (
-                              <span className="block border-t border-line pt-3 text-[12px] leading-relaxed text-ink-3">{t("publicCompletion.signup.customOnboarding")} {t("publicCompletion.signup.customFirstPayment")}</span>
-                            ) : (
-                              <span className="tabular block border-t border-line pt-3 text-[12px] leading-relaxed text-ink-3">{t("publicCompletion.landing.pricing.oneTimeOnboarding", { amount: isolateLtr(formatPublicJod(price.onboardingFeeMinor ?? 0, f, locale)) })} · {t("publicCompletion.landing.pricing.firstPayment", { amount: isolateLtr(formatPublicJod(price.firstPaymentMinor, f, locale)) })}</span>
-                            )}
+                            <span className="tabular block border-t border-line pt-3 text-[12px] leading-relaxed text-ink-3">{t("publicCompletion.landing.pricing.oneTimeOnboarding", { amount: isolateLtr(formatPublicJod(price.onboardingFeeMinor ?? 0, f, locale)) })} · {t("publicCompletion.landing.pricing.firstPayment", { amount: isolateLtr(formatPublicJod(price.firstPaymentMinor, f, locale)) })}</span>
                           </span>
                         </button>
                       );
@@ -325,6 +329,12 @@ function ApplicationReceived({ result, gymName, email }: { result: SubmitGymAppl
     : result.notificationStatus === "pending"
       ? t("publicCompletion.signup.confirmationPending", { email: isolate(email) })
       : t("publicCompletion.signup.confirmationUnavailable");
+  // A second send of the same application says what happened to the new choices.
+  const repeatNote = result.change === "updated"
+    ? t("publicCompletion.signup.updated")
+    : result.change === "locked" && result.onFile
+      ? t("publicCompletion.signup.locked", { plan: isolate(result.onFile.plan), billing: t(result.onFile.billingInterval === "annual" ? "publicCompletion.signup.annualCadence" : "publicCompletion.signup.monthlyCadence") })
+      : t("publicCompletion.signup.duplicate");
   const titleRef = useRef<HTMLHeadingElement>(null);
   // The receipt replaces a long form whose button was at the bottom: show it from its top, and continue from it.
   useEffect(() => {
@@ -337,12 +347,13 @@ function ApplicationReceived({ result, gymName, email }: { result: SubmitGymAppl
       <div className="max-w-[62ch]">
         <p className="flex items-center gap-2 text-[13px] font-medium text-success-deep"><CheckCircle2 className="size-4" aria-hidden />{t("publicCompletion.signup.received")}</p>
         <p className="mt-4 text-[14.5px] leading-[1.7] text-ink-2">{t("publicCompletion.signup.receivedFor")} <strong className="font-semibold text-ink"><bdi dir="auto">{isolate(gymName || t("publicCompletion.signup.gymFallback"))}</bdi></strong>. {confirmation} {t("publicCompletion.signup.reviewedNext")}</p>
-        {result.duplicate ? <p className="mt-3 text-[12.5px] text-ink-3">{t("publicCompletion.signup.duplicate")}</p> : null}
+        {result.duplicate ? <p className="mt-3 text-[12.5px] text-ink-3">{repeatNote}{result.change === "locked" && <>{" "}<a className="font-medium text-ink underline underline-offset-4" href={RIVET_CONTACT.emailHref}>{t("publicCompletion.footer.contact")}</a></>}</p> : null}
+        {/* An applicant has no account yet, so the way forward is the invitation email, not the sign-in door. */}
         <div className="mt-8 flex flex-wrap gap-3">
-          <Button asChild size="lg" className="w-full sm:w-auto sm:min-w-48"><Link href="/login/gym">{t("common.action.signIn")}{" "}<ArrowRight /></Link></Button>
-          <Button asChild variant="secondary" size="lg" className="w-full sm:w-auto sm:min-w-48"><Link href="/">{t("publicCompletion.signup.returnHome")}</Link></Button>
+          <Button asChild size="lg" className="w-full sm:w-auto sm:min-w-48"><Link href="/">{t("publicCompletion.signup.returnHome")}</Link></Button>
         </div>
         <p className="mt-5 text-[12.5px] text-ink-3">{t("publicCompletion.signup.invitation")}</p>
+        <p className="mt-2 text-[12.5px] text-ink-3">{t("publicCompletion.signup.existingAccess")}{" "}<Link href="/login/gym" className="font-medium text-ink underline underline-offset-4">{t("common.action.signIn")}</Link></p>
       </div>
     </div>
   );

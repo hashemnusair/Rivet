@@ -538,6 +538,37 @@ describe("settling card payments", () => {
     expect((await state(t)).invoices[0]!.data).toMatchObject({ status: "paid", paymentReference: "CLIQ-1" });
   });
 
+  it("a card payment on an invoice the gym also sent transfer details for takes it off the confirmation queue and asks staff to give the transfer back (SUB-13)", async () => {
+    const t = convexTest(schema, modules);
+    const { cycleKey } = await seed(t, { invoice: { paymentClaim: { status: "submitted", method: "cliq", reference: "C-1", payerName: "Owner", paidOn: "2026-12-01", amountMinor: PRO_MONTHLY_FILS, submittedAt: new Date().toISOString() } } });
+    expect(await deliver(t, orderPayload({}, { rivet_cycle_key: cycleKey }))).toEqual({ outcome: "applied" });
+    const after = await state(t);
+    expect(invoiceData(after.invoices[0])).toMatchObject({ status: "paid", paymentMethod: "card", paymentClaim: expect.objectContaining({ status: "superseded_by_card", supersededAt: expect.any(String) }) });
+    expect(after.notifications.filter((row) => row.dedupeKey === "polar-return-transfer:INV-CARD").length).toBeGreaterThan(0);
+  });
+
+  it("paying never makes a gym public that the owner hid, and restores a suspended gym to what it was (SUB-12)", async () => {
+    const hidden = convexTest(schema, modules);
+    const first = await seed(hidden);
+    await hidden.run(async (ctx) => {
+      const listing = (await ctx.db.query("domainRecords").withIndex("by_entity_type", (q) => q.eq("entityType", "marketplaceGym")).collect())[0]!;
+      await ctx.db.patch(listing._id, { data: { ...(listing.data as Record<string, unknown>), isPublic: false } });
+    });
+    await deliver(hidden, orderPayload({}, { rivet_cycle_key: first.cycleKey }));
+    expect((await state(hidden)).listing.data).toMatchObject({ isPublic: false });
+
+    const suspended = convexTest(schema, modules);
+    const second = await seed(suspended, { status: "suspended" });
+    await suspended.run(async (ctx) => {
+      const listing = (await ctx.db.query("domainRecords").withIndex("by_entity_type", (q) => q.eq("entityType", "marketplaceGym")).collect())[0]!;
+      await ctx.db.patch(listing._id, { data: { ...(listing.data as Record<string, unknown>), isPublic: false, publicBeforeSuspension: true } });
+    });
+    await deliver(suspended, orderPayload({}, { rivet_cycle_key: second.cycleKey }));
+    const restored = await state(suspended);
+    expect(restored.organization.status).toBe("active");
+    expect(restored.listing.data).toMatchObject({ isPublic: true });
+  });
+
   it("settles each card renewal under the job's cycle key, so the hourly job never raises the cycle again", async () => {
     vi.stubEnv("RIVET_SUBSCRIPTION_RECONCILIATION_ENABLED", "1");
     const t = convexTest(schema, modules);
@@ -553,6 +584,48 @@ describe("settling card payments", () => {
     expect((await state(t)).invoices).toHaveLength(2);
   });
 
+  it("recovers a missed renewal once, even if the real webhook arrives later", async () => {
+    const t = convexTest(schema, modules);
+    await seed(t, { boundary: Date.now() - DAY, organization: { polarSubscriptionId: "sub-1", cardAutoPay: "active" } });
+    const renewal = orderPayload({ id: "missed", billing_reason: "subscription_cycle", metadata: {} });
+    const provider = stubPolar(() => ({ body: { items: [
+      renewal.data,
+      { ...renewal.data, id: "old", created_at: new Date(Date.now() - 32 * DAY).toISOString() },
+      { ...renewal.data, id: "another", subscription_id: "elsewhere" },
+      { ...renewal.data, id: "wrong-gym", customer: { id: "cus-2", external_id: "different-gym" } },
+      { ...renewal.data, id: "refund", refunded_amount: 1 },
+    ] } }));
+    expect(await t.action(internal.polar.reconcileCardOrders, {})).toEqual({ checked: 1, replayed: 1 });
+    expect(provider.calls()[0]).toMatchObject({ method: "GET", path: "/orders/?subscription_id=sub-1&status=paid&sorting=-created_at&limit=5" });
+    const paid = await state(t);
+    expect(paid.invoices).toHaveLength(1);
+    expect(paid.invoices[0]!.data).toMatchObject({ status: "paid", paymentReference: "missed" });
+    expect(paid.events.map(event => event.providerObjectId)).toEqual(["missed"]);
+    expect(await t.action(internal.polar.reconcileCardOrders, {})).toEqual({ checked: 1, replayed: 0 });
+    expect(await deliver(t, renewal)).toMatchObject({ outcome: "ignored", detail: "order_already_applied" });
+    const after = await state(t);
+    expect(after.invoices).toHaveLength(1);
+    expect(after.organization.currentPeriodEndsAt).toBe(paid.organization.currentPeriodEndsAt);
+  });
+
+  it("does not reapply a rejected payment or silently accept a failed provider lookup", async () => {
+    const t = convexTest(schema, modules);
+    await seed(t, { boundary: Date.now() - DAY, organization: { polarSubscriptionId: "sub-1", cardAutoPay: "active" } });
+    const disputed = orderPayload({ id: "review", billing_reason: "subscription_cycle", metadata: {} }, {}, 100);
+    expect(await deliver(t, disputed)).toMatchObject({ outcome: "rejected", detail: "amount_mismatch" });
+    stubPolar(() => ({ body: { items: [disputed.data] } }));
+    expect(await t.action(internal.polar.reconcileCardOrders, {})).toEqual({ checked: 1, replayed: 0 });
+    expect((await state(t)).events).toHaveLength(1);
+    stubPolar(() => ({ status: 503, body: { message: "fixture detail" } }));
+    const logger = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      await expect(t.action(internal.polar.reconcileCardOrders, {})).rejects.toThrow("Card order recovery failed for 1 checks.");
+      expect(JSON.stringify(logger.mock.calls)).not.toMatch(/sub-1|fixture detail/);
+    } finally {
+      logger.mockRestore();
+    }
+  });
+
   it("refuses a renewal from a subscription RIVET does not have on record", async () => {
     const t = convexTest(schema, modules);
     const { cycleKey } = await seed(t);
@@ -560,12 +633,44 @@ describe("settling card payments", () => {
     expect(await deliver(t, orderPayload({ id: "order-9", billing_reason: "subscription_cycle", subscription_id: "sub-other" }))).toEqual({ outcome: "rejected", detail: "subscription_mismatch" });
   });
 
-  it("raises nothing for a renewal at a price RIVET no longer charges", async () => {
+  it("never settles a renewal at a price RIVET no longer charges, but raises its invoice flagged for review so the gym is not locked out (SUB-05)", async () => {
     const t = convexTest(schema, modules);
-    const { cycleKey } = await seed(t);
+    const { boundary, cycleKey } = await seed(t);
     await deliver(t, orderPayload({}, { rivet_cycle_key: cycleKey }));
     expect(await deliver(t, orderPayload({ id: "order-3", billing_reason: "subscription_cycle", subtotal_amount: 100, net_amount: 100, total_amount: 100 }))).toEqual({ outcome: "rejected", detail: "amount_mismatch" });
-    expect((await state(t)).invoices).toHaveLength(1);
+    const after = await state(t);
+    expect(after.invoices).toHaveLength(2);
+    const flagged = after.invoices.find((row) => invoiceData(row).cycleKey === `subscription:org-card:monthly:${boundary + 30 * DAY}`);
+    expect(invoiceData(flagged)).toMatchObject({ status: "open", cardReview: expect.objectContaining({ orderId: "order-3", reason: "amount_mismatch", amountMinor: 100 }) });
+    expect(after.organization.status).toBe("active");
+  });
+
+  it("lets a platform operator clear a flagged card payment with a reason, and nobody else (SUB-03)", async () => {
+    const t = convexTest(schema, modules);
+    await seed(t, { invoice: { cardReview: { orderId: "order-x", amountMinor: 100, currency: "USD", reason: "amount_mismatch", at: new Date().toISOString() } } });
+    const owner = t.withIdentity({ subject: "clerk-owner-card" });
+    const admin = t.withIdentity({ subject: "clerk-admin-card" });
+    await expect(owner.mutation(api.domain.mutate, operation("platform.invoice.card_review_clear", { invoiceId: "INV-CARD", reason: "Looked at it." }))).rejects.toBeTruthy();
+    await expect(admin.mutation(api.domain.mutate, operation("platform.invoice.card_review_clear", { invoiceId: "INV-CARD", reason: "" }))).rejects.toBeTruthy();
+    await admin.mutation(api.domain.mutate, operation("platform.invoice.card_review_clear", { invoiceId: "INV-CARD", reason: "Refunded in Polar." }));
+    const after = await state(t);
+    expect(invoiceData(after.invoices[0]).cardReview).toBeUndefined();
+    expect(after.audits.map((event) => event.action)).toContain("invoice.card_review_cleared");
+  });
+
+  it("a paid upgrade that can no longer settle is flagged for review, not thrown back at Polar (SUB-06)", async () => {
+    const t = convexTest(schema, modules);
+    await seed(t, { plan: "Basic", invoice: { cycleKey: "upgrade:org-card:1", planChange: { from: "Basic", to: "Pro" }, amountMinor: 199_000, lines: [{ key: "base", quantity: 1, amountMinor: 199_000 }] } });
+    // The plan changed while the gym was on the card page, so the quote no longer fits.
+    await t.run(async (ctx) => {
+      const organization = (await ctx.db.query("organizations").withIndex("by_public_id", (q) => q.eq("publicId", "org-card")).unique())!;
+      await ctx.db.patch(organization._id, { subscriptionPlan: "Pro" });
+    });
+    const result = await deliver(t, orderPayload({ billing_reason: "purchase", subscription_id: null, product_id: "prod-one-time" }, { rivet_cycle_key: "upgrade:org-card:1", rivet_card_mode: "one_time" }));
+    expect(result).toEqual({ outcome: "rejected", detail: "settlement_failed" });
+    const after = await state(t);
+    expect(invoiceData(after.invoices[0])).toMatchObject({ status: "open", cardReview: expect.objectContaining({ reason: "settlement_failed" }) });
+    expect(after.notifications.some((row) => row.dedupeKey === "polar-charge-not-applied:order-1")).toBe(true);
   });
 
   it("follows the subscription: ending, back on, failed, ended, and ignores stale events", async () => {

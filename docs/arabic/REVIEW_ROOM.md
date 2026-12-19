@@ -42,6 +42,6 @@ The 247 editorial questions sample recurring and exceptional language decisions 
 
 ## Agent handoff
 
-Read `IMPLEMENTATION_PROMPT.md`, the current approved JSON export, `CURRENT_STATE.md`, `DESIGN.md`, and `docs/22_PLAIN_LANGUAGE_GUIDE.md`. The public download at `apps/web/public/arabic-implementation-prompt.txt` matches the Markdown prompt. The prompt requires full Arabic implementation based on actual approved choices and keeps unresolved or stale exports from silently becoming a language specification.
+Read `IMPLEMENTATION_PROMPT.md`, the current approved JSON export, `CURRENT_STATE.md`, `DESIGN.md`, and `docs/22_PLAIN_LANGUAGE_GUIDE.md`. The launch review retired the public prompt download. The implementation prompt stays in the repository. The room still exports the decisions as JSON. The prompt requires full Arabic implementation based on actual approved choices and keeps unresolved or stale exports from silently becoming a language specification.
 
 This release only adds the review tool and future implementation prompt. It does not enable Arabic in the product or merge `origin/arabic-localisation`. No runtime translation service or new paid dependency is used.

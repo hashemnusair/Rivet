@@ -19,6 +19,7 @@ export const askRivet = {
   deleted: "Conversation deleted.",
   when: { today: "Today", yesterday: "Yesterday", week: "Previous 7 days", older: "Older" },
   launcher: { placeholder: "Ask Wazen anything…" },
+  checkFacts: "Wazen can make mistakes. Check important facts before you act.",
   testAnswers: "Test answers",
   testAnswersHint: "These answers come from RIVET's test reader, not a live assistant.",
   palette: "Ask Wazen: “{query}”",

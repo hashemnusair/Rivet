@@ -147,7 +147,8 @@ function ReportsPageInner() {
           ],
           sections: [
             {
-              title: t("nav.section.overview"),
+              // Today and this-month figures are always as of now, whatever range was picked.
+              title: t("reportsWorkspace.overviewAsOf", { date: f.date(todayISODate(timeZone)) }),
               headers: [t("reportsWorkspace.item"), t("reportsWorkspace.value")],
               rows: [
                 [t("reportsWorkspace.revenueToday"), f.money(dashboard.kpis.revenueToday)],

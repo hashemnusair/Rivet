@@ -8,6 +8,10 @@ Verification column: `Confirmed`, `Partly right` (read the verifier notes for wh
 
 Limits: read-only review of code and docs. No browser run, no Production inspection, no test run. Items about Production settings or backups must be checked by an owner in the provider dashboards.
 
+## Fix cycle
+
+The tables below are the original review. Use [onboarding results](ONB-results.md), [release results](REL-results.md) and the [current launch checklist](../../12_SYSTEM_MAPS_AND_RELEASE_RUNBOOK.md#launch-checklist) for remediation evidence. The status of the combined build and final review belongs in [CURRENT_STATE](../../../CURRENT_STATE.md).
+
 ## Area files
 
 - [ONB.md](ONB.md): Sign-up to first payment

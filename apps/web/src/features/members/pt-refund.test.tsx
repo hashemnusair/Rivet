@@ -46,7 +46,7 @@ it("refunds unused sessions of a paid package with a reason, and never more than
   await user.type(sessions!, "2");
   expect(within(dialog).getByText(/20/)).toBeInTheDocument();
   await user.click(confirm);
-  await waitFor(() => expect(refund).toHaveBeenCalledWith("order-1", { sessions: 2, reason: "Member is moving abroad" }));
+  await waitFor(() => expect(refund).toHaveBeenCalledWith("order-1", { sessions: 2, reason: "Member is moving abroad", idempotencyKey: expect.any(String) }));
 });
 
 it("offers no refund to a role without the PT refund permission", async () => {
