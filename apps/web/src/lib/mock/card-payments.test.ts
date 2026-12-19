@@ -63,6 +63,23 @@ describe("manual renewals in the preview", () => {
   });
 });
 
+describe("the reactivation fee in the preview", () => {
+  it("is added once on suspension, then an operator can waive it with a reason", async () => {
+    await api.reconcilePlatformSubscriptions(BOUNDARY - 24 * DAY_MS);
+    const plain = renewal()!.amountMinor!;
+    await api.reconcilePlatformSubscriptions(BOUNDARY);
+    expect(await api.reconcilePlatformSubscriptions(BOUNDARY + 21 * DAY_MS)).toMatchObject({ suspended: 1 });
+    expect(renewal()).toMatchObject({ amountMinor: plain + 50_000, reactivationFeeMinor: 50_000 });
+    expect(await api.reconcilePlatformSubscriptions(BOUNDARY + 22 * DAY_MS)).toMatchObject({ suspended: 0 });
+    expect(renewal()!.amountMinor).toBe(plain + 50_000);
+    await expect(api.waivePlatformInvoiceReactivationFee(renewal()!.id, " ")).rejects.toBeTruthy();
+    const waived = await api.waivePlatformInvoiceReactivationFee(renewal()!.id, "Our bank was late");
+    expect(waived.amountMinor).toBe(plain);
+    expect(waived.reactivationFeeMinor).toBeUndefined();
+    await expect(api.waivePlatformInvoiceReactivationFee(renewal()!.id, "Again")).rejects.toMatchObject({ code: ERR.CONFLICT });
+  });
+});
+
 describe("card auto-pay in the preview", () => {
   it("is not offered until the preview turns it on", async () => {
     await api.reconcilePlatformSubscriptions(BOUNDARY - 24 * DAY_MS);

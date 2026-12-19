@@ -33,6 +33,7 @@ import {
   renewalInvoiceDue,
   renewalReminderDay,
   renewalSuspensionAt,
+  withReactivationFee,
 } from "./subscriptionTerm";
 
 export { renewalReminderDay } from "./subscriptionTerm";
@@ -170,7 +171,7 @@ type SystemAuditInput = {
   summary: string;
   reason: string;
   cycleKey: string;
-  phase: "invoice_created" | "past_due" | "gym_past_due" | "suspended" | "payment_review" | "voided_cycle" | "reconcile_failed";
+  phase: "invoice_created" | "past_due" | "gym_past_due" | "suspended" | "reactivation_fee_added" | "payment_review" | "voided_cycle" | "reconcile_failed";
   before: Record<string, unknown>;
   after: Record<string, unknown>;
   occurredAt: number;
@@ -231,7 +232,7 @@ const TEMPLATE_VERSIONS: Record<PlatformEmailKind, string> = {
 };
 
 /** Kinds that carry the invoice as a PDF with where to pay: the notice the gym acts on, not every reminder (launch review SUB-10). */
-const PDF_ATTACHED_KINDS: ReadonlySet<PlatformEmailKind> = new Set<PlatformEmailKind>(["platform_invoice_issued", "platform_invoice_past_due"]);
+const PDF_ATTACHED_KINDS: ReadonlySet<PlatformEmailKind> = new Set<PlatformEmailKind>(["platform_invoice_issued", "platform_invoice_past_due", "platform_subscription_suspended"]);
 
 async function queuePlatformEmail(ctx: MutationCtx, input: {
   organizationId: Id<"organizations">;
@@ -540,7 +541,29 @@ async function suspendForBilling(ctx: MutationCtx, input: {
   if (latestListing) {
     await ctx.db.patch(latestListing._id, { data: { ...listingData, subscriptionStatus: "suspended", isPublic: false, publicBeforeSuspension: Boolean(listingData.isPublic), subscriptionStatusReason: input.reason }, updatedAt });
   }
-  if (recipient) await queuePlatformEmail(ctx, { organizationId: organization._id, kind: "platform_subscription_suspended", invoiceId: invoiceRow.publicId, cycleKey, recipient, ...(card ? { invoice, cardFailure: true } : {}) });
+  // The fee (owner decision, 19 December 2026) joins the invoice the gym must pay to come back,
+  // once, in the same transaction as the suspension. A claim awaiting review, a first invoice or
+  // a fee already there leaves the invoice alone.
+  const withFee = withReactivationFee(invoice, iso(updatedAt));
+  let emailInvoice = invoice;
+  if (withFee) {
+    await ctx.db.patch(invoiceRow._id, { data: withFee, updatedAt });
+    emailInvoice = withFee;
+    await recordSystemAudit(ctx, {
+      action: "invoice.reactivation_fee.added",
+      entityType: "platform_invoice",
+      entityPublicId: invoiceRow.publicId,
+      entityLabel: invoiceRow.publicId,
+      summary: `Reactivation fee added to ${invoiceRow.publicId}: ${organization.name} was suspended for non-payment.`,
+      reason: input.reason,
+      cycleKey,
+      phase: "reactivation_fee_added",
+      before: { amountMinor: invoice.amountMinor, reactivationFeeMinor: 0, cycleKey },
+      after: { amountMinor: withFee.amountMinor, reactivationFeeMinor: withFee.reactivationFeeMinor, cycleKey },
+      occurredAt: now,
+    });
+  }
+  if (recipient) await queuePlatformEmail(ctx, { organizationId: organization._id, kind: "platform_subscription_suspended", invoiceId: invoiceRow.publicId, cycleKey, recipient, invoice: emailInvoice, ...(card ? { cardFailure: true } : {}) });
   await recordSystemAudit(ctx, {
     action: "subscription.suspended",
     entityType: "platform_gym",

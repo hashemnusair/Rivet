@@ -1,12 +1,20 @@
 "use client";
 
 import { invoiceLineItems, type InvoiceLineItem } from "../../../convex/subscriptionAddOns";
+import { REACTIVATION_FEE_MINOR } from "../../../convex/subscriptionTerm";
 import type { PlatformBillingInvoice } from "@/lib/api/GymOSApi";
 import { useFormat } from "@/lib/i18n/format";
 import { useLocale } from "@/lib/i18n/provider";
 import { cn } from "@/lib/utils/cn";
 
 export type InvoiceLine = InvoiceLineItem;
+
+/** The reactivation fee as it reads in a warning, in the current language (JOD 50). */
+export function useReactivationFeeText(): string {
+  const { isolateLtr } = useLocale();
+  const f = useFormat();
+  return isolateLtr(f.money({ amount: REACTIVATION_FEE_MINOR, currency: "JOD" }));
+}
 
 /** The lines a RIVET invoice is made of: one rule for the screen, the PDF and the emails (`invoiceLineItems`). */
 export function invoiceLines(invoice: PlatformBillingInvoice): InvoiceLine[] {
@@ -23,6 +31,7 @@ export function InvoiceLines({ invoice, plan, className }: { invoice: PlatformBi
     if (line.key === "subscription") return plan ? t("commerce.lines.subscription", { plan, cadence }) : t("commerce.lines.subscription", { plan: "RIVET", cadence });
     if (line.key === "onboarding") return t("commerce.lines.onboarding");
     if (line.key === "website") return t("commerce.lines.website");
+    if (line.key === "reactivation") return t("commerce.lines.reactivation");
     if (line.key === "promo") return t("commerce.lines.promo", { code: invoice.promoCode ?? "" });
     if (line.key === "credit") return t("commerce.lines.credit");
     return t("platformFinance.addOns.line", { name: t(`platformFinance.addOns.${line.key}`), quantity: line.quantity ?? 1 });

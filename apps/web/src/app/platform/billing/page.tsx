@@ -31,7 +31,7 @@ import { buildCsvDocument, formatMinorUnits } from "@/lib/exports/csv";
 import { downloadTextFile } from "@/lib/exports/download";
 import { paymentNoteReference } from "../../../../convex/firstPayment";
 
-type InvoiceAction = { invoice: PlatformBillingInvoice; kind: "payment" | "void" };
+type InvoiceAction = { invoice: PlatformBillingInvoice; kind: "payment" | "void" | "waive_fee" };
 type InvoiceFilter = "unpaid" | "paid" | "all";
 
 const UNPAID = ["open", "past_due", "failed"];
@@ -112,6 +112,11 @@ export default function BillingPage() {
     onSuccess: (updated) => { replaceInvoice(updated); setAction(undefined); },
   });
 
+  const waiveFee = useApiMutation((api, input: { invoiceId: string; reason: string }) => api.waivePlatformInvoiceReactivationFee(input.invoiceId, input.reason), {
+    successMessage: t("platformFinance.billingPage.waiveFeeDone"),
+    onSuccess: (updated) => { replaceInvoice(updated); setAction(undefined); },
+  });
+
   return (
     <PlatformPage>
       <PageHeader
@@ -176,7 +181,7 @@ export default function BillingPage() {
 
       <PaymentDetailsPanel />
 
-      <InvoiceActionDialog action={action} onOpenChange={(open) => { if (!open) setAction(undefined); }} onPayment={(input) => recordPayment.mutate(input)} onVoid={(input) => voidInvoice.mutate(input)} saving={recordPayment.isPending || voidInvoice.isPending} />
+      <InvoiceActionDialog action={action} onOpenChange={(open) => { if (!open) setAction(undefined); }} onPayment={(input) => recordPayment.mutate(input)} onVoid={(input) => voidInvoice.mutate(input)} onWaiveFee={(input) => waiveFee.mutate(input)} saving={recordPayment.isPending || voidInvoice.isPending || waiveFee.isPending} />
     </PlatformPage>
   );
 }
@@ -209,7 +214,7 @@ function InvoiceRow({ invoice, focused, onAction }: { invoice: PlatformBillingIn
         <span className="mt-0.5 block font-mono text-[11.5px] text-ink-3" dir="ltr" title={invoice.id}>{paymentNoteReference(invoice.id)}</span>
       </TableCell>
       <TableCell className="text-[12.5px] text-ink-2">{invoiceKind(invoice, t, isolate)}</TableCell>
-      <TableCell className="text-end text-[13px] font-semibold tabular">{amount}</TableCell>
+      <TableCell className="text-end text-[13px] font-semibold tabular">{amount}{(invoice.reactivationFeeMinor ?? 0) > 0 ? <span className="mt-0.5 block text-[11.5px] font-normal text-ink-3" data-testid="invoice-reactivation-fee">{t("platformFinance.billingPage.includesFee", { fee: isolateLtr(f.money(money(invoice.reactivationFeeMinor ?? 0, invoice.currency ?? "JOD"))) })}</span> : null}</TableCell>
       <TableCell className="whitespace-nowrap text-[12.5px] text-ink-2">{date}{invoice.status === "paid" ? <PaidWith invoice={invoice} /> : null}</TableCell>
       <TableCell>{waiting ? <Badge variant="warning">{t("platformFinance.billingPage.waiting")}</Badge> : <InvoiceStatusBadge status={invoice.status} />}</TableCell>
       <TableCell className="pe-4 sm:pe-5">
@@ -222,6 +227,7 @@ function InvoiceRow({ invoice, focused, onAction }: { invoice: PlatformBillingIn
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
                 {!waiting ? <DropdownMenuItem onClick={() => onAction("payment")}><CheckCircle2 /> {t("platformFinance.billingPage.markPaid")}</DropdownMenuItem> : null}
+                {!waiting && (invoice.reactivationFeeMinor ?? 0) > 0 ? <DropdownMenuItem onClick={() => onAction("waive_fee")}><Ban /> {t("platformFinance.billingPage.waiveFee")}</DropdownMenuItem> : null}
                 <DropdownMenuItem onClick={() => onAction("void")}><Ban /> {t("platformFinance.billingPage.void")}</DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
@@ -255,33 +261,35 @@ function PaidWith({ invoice }: { invoice: PlatformBillingInvoice }) {
   );
 }
 
-function InvoiceActionDialog({ action, onOpenChange, onPayment, onVoid, saving }: { action?: InvoiceAction; onOpenChange: (open: boolean) => void; onPayment: (input: RecordPlatformInvoicePaymentInput) => void; onVoid: (input: { invoiceId: string; reason: string }) => void; saving: boolean }) {
+function InvoiceActionDialog({ action, onOpenChange, onPayment, onVoid, onWaiveFee, saving }: { action?: InvoiceAction; onOpenChange: (open: boolean) => void; onPayment: (input: RecordPlatformInvoicePaymentInput) => void; onVoid: (input: { invoiceId: string; reason: string }) => void; onWaiveFee: (input: { invoiceId: string; reason: string }) => void; saving: boolean }) {
   const t = useT();
   const { isolate, isolateLtr } = useLocale();
   const [reference, setReference] = useState("");
   const [reason, setReason] = useState("");
   const payment = action?.kind === "payment";
+  const waive = action?.kind === "waive_fee";
   const label = action ? isolateLtr(paymentNoteReference(action.invoice.id)) : "";
   const submit = () => {
     if (!action || !reason.trim()) return;
     if (payment) onPayment({ invoiceId: action.invoice.id, reference: reference.trim(), reason: reason.trim() });
+    else if (waive) onWaiveFee({ invoiceId: action.invoice.id, reason: reason.trim() });
     else onVoid({ invoiceId: action.invoice.id, reason: reason.trim() });
   };
   return (
     <Dialog open={Boolean(action)} onOpenChange={onOpenChange}>
       <DialogContent key={action ? `${action.invoice.id}:${action.kind}` : "closed"}>
         <DialogHeader>
-          <DialogTitle>{payment ? t("platformFinance.billingPage.markPaidTitle", { id: label, gym: isolate(action?.invoice.gym ?? "") }) : t("platformFinance.billingPage.voidTitle", { id: label, gym: isolate(action?.invoice.gym ?? "") })}</DialogTitle>
-          <DialogDescription>{payment ? t("platformFinance.billingPage.markPaidBody") : t("platformFinance.billingPage.voidBody")}</DialogDescription>
+          <DialogTitle>{payment ? t("platformFinance.billingPage.markPaidTitle", { id: label, gym: isolate(action?.invoice.gym ?? "") }) : t(waive ? "platformFinance.billingPage.waiveFeeTitle" : "platformFinance.billingPage.voidTitle", { id: label, gym: isolate(action?.invoice.gym ?? "") })}</DialogTitle>
+          <DialogDescription>{payment ? t("platformFinance.billingPage.markPaidBody") : t(waive ? "platformFinance.billingPage.waiveFeeBody" : "platformFinance.billingPage.voidBody")}</DialogDescription>
         </DialogHeader>
         <DialogBody className="grid gap-4">
-          {!payment && action?.invoice.cycleKey?.startsWith("subscription:") ? <p role="note" className="text-sm text-warning-fg" data-testid="void-renewal-note">{t("platformFinance.billingPage.voidRenewalNote")}</p> : null}
+          {!payment && !waive && action?.invoice.cycleKey?.startsWith("subscription:") ? <p role="note" className="text-sm text-warning-fg" data-testid="void-renewal-note">{t("platformFinance.billingPage.voidRenewalNote")}</p> : null}
           {payment ? <Field label={t("platformFinance.billingPage.reference")} htmlFor="platform-invoice-reference" required><Input id="platform-invoice-reference" value={reference} onChange={(event) => setReference(event.target.value)} dir="ltr" autoComplete="off" /></Field> : null}
           <Field label={t("platformFinance.billingPage.reason")} htmlFor="platform-invoice-reason" required><Textarea id="platform-invoice-reason" value={reason} onChange={(event) => setReason(event.target.value)} rows={2} dir="auto" /></Field>
         </DialogBody>
         <DialogFooter>
           <Button variant="secondary" onClick={() => onOpenChange(false)}>{t("common.action.cancel")}</Button>
-          <Button loading={saving} disabled={!action || !reason.trim() || (payment && !reference.trim())} variant={payment ? "primary" : "danger"} onClick={submit}>{payment ? t("platformFinance.billingPage.markPaid") : t("platformFinance.billingPage.void")}</Button>
+          <Button loading={saving} disabled={!action || !reason.trim() || (payment && !reference.trim())} variant={payment || waive ? "primary" : "danger"} onClick={submit}>{payment ? t("platformFinance.billingPage.markPaid") : t(waive ? "platformFinance.billingPage.waiveFee" : "platformFinance.billingPage.void")}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

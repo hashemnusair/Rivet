@@ -11,6 +11,7 @@ import { useFormat } from "@/lib/i18n/format";
 import { useLocale } from "@/lib/i18n/provider";
 import { cn } from "@/lib/utils/cn";
 import { POLAR_TAX_BEHAVIOR } from "../../../convex/polarModel";
+import { useReactivationFeeText } from "./invoice-lines";
 
 /** The card payment provider's name, shown as a brand in both languages. */
 export const CARD_PROVIDER = "Polar";
@@ -169,6 +170,7 @@ export function CardReturnNote({ state }: { state: CardReturn }) {
 export function CardAutoPayStatus({ card, organizationId, className, payHref }: { card?: BillingCheckout["card"]; organizationId?: string; className?: string; /** Where to pay a failed card renewal, on screens other than the payment page. */ payHref?: string }) {
   const { t, isolateLtr } = useLocale();
   const f = useFormat();
+  const reactivationFee = useReactivationFeeText();
   const redirect = useProviderRedirect(
     (api) => api.openCardPortal(organizationId ? { organizationId } : {}),
     (result) => result.portalUrl,
@@ -188,7 +190,7 @@ export function CardAutoPayStatus({ card, organizationId, className, payHref }: 
   const body = endedForFailure
     ? t("commerce.card.status.endedFailed")
     : card.lockoutAt
-      ? t(card.canManage ? "commerce.card.status.failedUntil" : "commerce.card.status.failedUntilPay", { date: f.date(card.lockoutAt) })
+      ? t(card.canManage ? "commerce.card.status.failedUntil" : "commerce.card.status.failedUntilPay", { date: f.date(card.lockoutAt), fee: reactivationFee })
       : state === "scheduled"
         ? scheduledDate
           ? scheduledAmount !== undefined ? t("commerce.card.status.scheduled", { usd: money(scheduledAmount), date: scheduledDate }) : t("commerce.card.status.scheduledNoAmount", { date: scheduledDate })

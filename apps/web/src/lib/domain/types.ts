@@ -3652,6 +3652,12 @@ export interface RoleDefinition {
   catalogVersion?: number;
 }
 
+/** Whether large discounts and refunds are flagged for review after they happen, and which role reviews them. A missing value means off. */
+export interface ApprovalReviewSetting {
+  required: boolean;
+  reviewerRole: RoleKey;
+}
+
 export interface OrganizationSettings {
   organization: Organization;
   brand: BrandKit;
@@ -3660,6 +3666,7 @@ export interface OrganizationSettings {
   roles: RoleDefinition[];
   notifications: NotificationSettings;
   operationalPolicies: OperationalPolicies;
+  approvalReview?: ApprovalReviewSetting;
   workspace?: WorkspaceAccess;
 }
 

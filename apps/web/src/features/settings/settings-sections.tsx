@@ -11,7 +11,7 @@ import { toast } from "sonner";
 import { ApiError, isApiError, localizeApiError } from "@/lib/api/errors";
 import { qk } from "@/lib/api/keys";
 import { useApiMutation, useApiQuery, useInvalidate } from "@/lib/hooks/use-api";
-import { PERMISSIONS } from "@/lib/domain/permissions";
+import { canReviewApprovals, PERMISSIONS } from "@/lib/domain/permissions";
 import type { Branch, NotificationSettings, PaymentMethod, RoleKey, StaffUser, Zone, ZoneKind } from "@/lib/domain/types";
 import { useApp } from "@/lib/providers/app-providers";
 import { money, parseMoneyInput, toMajorString } from "@/lib/utils/money";
@@ -909,7 +909,7 @@ export function RolesSection() {
 // Payments
 // ---------------------------------------------------------------------------
 
-type PaymentsForm = { methods: PaymentMethod[]; limits: Record<string, string> };
+type PaymentsForm = { methods: PaymentMethod[]; limits: Record<string, string>; review: { required: boolean; reviewerRole: RoleKey } };
 
 function limitsFromRoles(roles: Array<{ key: RoleKey; discountLimitMinor: number }>, currency: string): Record<string, string> {
   const next: Record<string, string> = {};
@@ -938,17 +938,20 @@ export function PaymentsSection() {
 
   const limitRoles = useMemo(() => (settingsQuery.data?.roles ?? []).filter((r) => r.key !== "owner" && r.key !== "trainer"), [settingsQuery.data?.roles]);
 
+  // Only a role that can read the activity log and decide discounts and refunds can review them.
+  const reviewerRoles = useMemo(() => (settingsQuery.data?.roles ?? []).filter((r) => r.key === "owner" || canReviewApprovals(r.permissions)), [settingsQuery.data?.roles]);
+
   useEffect(() => {
     if (!settingsQuery.data || dirtyRef.current) return;
-    const next: PaymentsForm = { methods: settingsQuery.data.paymentMethods.map((m) => ({ ...m })), limits: limitsFromRoles(limitRoles, currency) };
+    const next: PaymentsForm = { methods: settingsQuery.data.paymentMethods.map((m) => ({ ...m })), limits: limitsFromRoles(limitRoles, currency), review: { required: settingsQuery.data.approvalReview?.required === true, reviewerRole: settingsQuery.data.approvalReview?.reviewerRole ?? "owner" } };
     setForm(next);
     setBaseline(next);
   }, [currency, limitRoles, settingsQuery.data]);
 
   const save = useApiMutation(async (api) => {
     if (!form || !baseline) return;
-    const saved: PaymentsForm = { methods: baseline.methods, limits: { ...baseline.limits } };
-    const failures: Array<{ kind: "methods" | "limit"; role?: RoleKey; error: unknown }> = [];
+    const saved: PaymentsForm = { methods: baseline.methods, limits: { ...baseline.limits }, review: baseline.review };
+    const failures: Array<{ kind: "methods" | "limit" | "review"; role?: RoleKey; error: unknown }> = [];
     if (JSON.stringify(form.methods) !== JSON.stringify(baseline.methods)) {
       try {
         await api.updatePaymentMethods(form.methods);
@@ -968,8 +971,16 @@ export function PaymentsSection() {
         failures.push({ kind: "limit", role: role.key, error });
       }
     }
+    if (JSON.stringify(form.review) !== JSON.stringify(baseline.review)) {
+      try {
+        await api.updateApprovalReview(form.review);
+        saved.review = form.review;
+      } catch (error) {
+        failures.push({ kind: "review", error });
+      }
+    }
     setBaseline(saved);
-    setForm((current) => current ? { ...current, limits: { ...current.limits, ...Object.fromEntries(Object.entries(saved.limits).filter(([key]) => form.limits[key] !== baseline.limits[key])) } } : current);
+    setForm((current) => current ? { ...current, review: saved.review, limits: { ...current.limits, ...Object.fromEntries(Object.entries(saved.limits).filter(([key]) => form.limits[key] !== baseline.limits[key])) } } : current);
     if (failures.length > 0) throw ApiError.of("VALIDATION_ERROR", "Some payment settings could not be saved.", { message: { key: "apiErrors.paymentSettingsPartial" }, details: { settingsFailures: failures } });
   }, {
     onSuccess: async () => {
@@ -982,10 +993,10 @@ export function PaymentsSection() {
   if (settingsQuery.isLoading || !form || !baseline) return <SettingsSection title={t("renewFlow.receipt.back")} description={PAYMENTS_DESCRIPTION}><Skeleton className="h-64 w-full" /></SettingsSection>;
   if (settingsQuery.isError) return <SettingsSection title={t("renewFlow.receipt.back")} description={PAYMENTS_DESCRIPTION}><ErrorState layout="section" onRetry={() => settingsQuery.refetch()} /></SettingsSection>;
 
-  const failures = isApiError(save.error) ? save.error.details?.settingsFailures as Array<{ kind: "methods" | "limit"; role?: RoleKey; error: unknown }> | undefined : undefined;
+  const failures = isApiError(save.error) ? save.error.details?.settingsFailures as Array<{ kind: "methods" | "limit" | "review"; role?: RoleKey; error: unknown }> | undefined : undefined;
   const failureMessage = failures?.map(failure => {
     const error = localizeApiError(failure.error, locale).message;
-    return failure.kind === "methods" ? t("settingsCore.partialMethods", { error }) : t("settingsCore.partialLimit", { role: roleLabel(t, failure.role), error });
+    return failure.kind === "methods" ? t("settingsCore.partialMethods", { error }) : failure.kind === "review" ? t("settingsCore.partialReview", { error }) : t("settingsCore.partialLimit", { role: roleLabel(t, failure.role), error });
   }).join(" · ");
   const invalidLimit = limitRoles.some((role) => parseLimit(form.limits[role.key] ?? "", currency) === null);
   const noMethod = form.methods.every((m) => !m.enabled);
@@ -1028,6 +1039,23 @@ export function PaymentsSection() {
                 </div>
               );
             })}
+          </div>
+          <div className="border-t border-line py-2.5">
+            <SettingsToggleRow
+              label={t("settingsCore.approvalReviewLabel")}
+              hint={t("settingsCore.approvalReviewHint")}
+              checked={form.review.required}
+              onCheckedChange={(required) => setForm((current) => current ? { ...current, review: { ...current.review, required } } : current)}
+            />
+            <div className="flex min-h-11 items-center justify-between gap-4 py-2.5">
+              <span id="approval-reviewer-label" className="text-[13.5px] font-medium text-ink">{t("settingsCore.approvalReviewerLabel")}</span>
+              <Select value={form.review.reviewerRole} disabled={!form.review.required} onValueChange={(value) => setForm((current) => current ? { ...current, review: { ...current.review, reviewerRole: value as RoleKey } } : current)}>
+                <SelectTrigger aria-labelledby="approval-reviewer-label" className="w-44"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {reviewerRoles.map((r) => <SelectItem key={r.key} value={r.key}>{roleLabel(t, r.key)}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </div>
           </div>
         </SettingsPanel>
       </div>

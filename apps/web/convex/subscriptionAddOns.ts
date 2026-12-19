@@ -49,7 +49,7 @@ export function subscriptionInvoiceLines(basePriceMinor: number, input: Subscrip
 
 /** One row of a printed or on-screen RIVET invoice. Negative amounts are money off. */
 export interface InvoiceLineItem {
-  key: "subscription" | "onboarding" | "website" | "promo" | "credit" | AddOnKey;
+  key: "subscription" | "onboarding" | "website" | "reactivation" | "promo" | "credit" | AddOnKey;
   quantity?: number;
   amountMinor: number;
   /** A free website still shows what it would have cost. */
@@ -64,6 +64,8 @@ export interface InvoiceLineSource {
   subtotalMinor?: unknown;
   onboardingFeeMinor?: unknown;
   websiteMinor?: unknown;
+  /** The reactivation fee added when a gym is suspended for non-payment (JOD 50). */
+  reactivationFeeMinor?: unknown;
   websiteFree?: unknown;
   websiteListMinor?: unknown;
   discountMinor?: unknown;
@@ -89,10 +91,11 @@ export function invoiceLineItems(invoice: InvoiceLineSource): InvoiceLineItem[] 
   const total = typeof invoice.amountMinor === "number" ? invoice.amountMinor : 0;
   const onboarding = positive(invoice.onboardingFeeMinor);
   const website = positive(invoice.websiteMinor);
+  const reactivation = positive(invoice.reactivationFeeMinor);
   const discount = positive(invoice.discountMinor);
   const credit = positive(invoice.creditMinor);
   const subtotal = positive(invoice.subtotalMinor) || total + credit + discount;
-  const subscription = subtotal - onboarding - website;
+  const subscription = subtotal - onboarding - website - reactivation;
   const stored = storedSubscriptionLines(invoice.lines);
   const itemized = stored.length > 0 && stored.reduce((sum, line) => sum + line.amountMinor, 0) === subscription;
   const items: InvoiceLineItem[] = itemized
@@ -100,6 +103,7 @@ export function invoiceLineItems(invoice: InvoiceLineSource): InvoiceLineItem[] 
     : [{ key: "subscription", amountMinor: subscription }];
   if (onboarding > 0) items.push({ key: "onboarding", amountMinor: onboarding });
   if (typeof invoice.websiteFree === "boolean") items.push({ key: "website", amountMinor: website, ...(typeof invoice.websiteListMinor === "number" ? { listMinor: invoice.websiteListMinor } : {}), free: invoice.websiteFree });
+  if (reactivation > 0) items.push({ key: "reactivation", amountMinor: reactivation });
   if (discount > 0) items.push({ key: "promo", amountMinor: -discount });
   if (credit > 0) items.push({ key: "credit", amountMinor: -credit });
   return items;

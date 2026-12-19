@@ -76,7 +76,7 @@ describe("gym application pricing selection", () => {
     const website = screen.getByRole("checkbox", { name: /Do you want a public landing page for your gym/ });
     expect(screen.getByText(/Free for the first 3 gyms · 2 free places left/)).toBeInTheDocument();
     await user.click(website);
-    expect(within(summary).getByText("Custom website")).toBeInTheDocument();
+    expect(within(summary).getByText("Public landing page")).toBeInTheDocument();
     expect(within(summary).getByText("Free (launch offer)")).toBeInTheDocument();
 
     await user.type(screen.getByLabelText("Promo code (optional)"), "nope");

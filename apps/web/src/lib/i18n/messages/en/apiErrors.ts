@@ -10,6 +10,7 @@ export const apiErrors = {
   refundFreezeFeeFirst: "Refund the freeze fee before cancelling this scheduled freeze.",
   refundRenewalFirst: "Refund the advance payment before cancelling this scheduled renewal.",
   gymRulesInvalid: "Check the membership and refund settings.",
+  reviewerRoleInvalid: "Choose a role that can review discounts and refunds.",
   clearBalanceFirst: "Record the unpaid amount before cancelling this membership.",
   planCapacity: "The {plan} plan limit ({limit}) has been reached. Upgrade the plan, ask RIVET support to add more room, or free capacity before continuing.",
   paymentSettingsPartial: "Some payment settings could not be saved.",
@@ -1122,6 +1123,10 @@ export const apiErrors = {
   "fixedBasicLimits": "Basic base allowances are fixed. Use the capped per-gym add-ons for more capacity.",
   "proIncludesAll": "Pro includes every workspace capability.",
   "reviewPaymentBeforeVoid": "Confirm or return the submitted payment before voiding its invoice.",
+  "reactivationFeeWaiveUnpaid": "Only an unpaid invoice can have its reactivation fee waived.",
+  "noReactivationFee": "This invoice has no reactivation fee.",
+  "reviewPaymentBeforeWaive": "Confirm or return the submitted payment before waiving the reactivation fee.",
+  "paymentBeforeReactivationFee": "These payment details were sent before the reactivation fee was added. Send them back so the gym can pay the new total.",
   "birthDate": "Date of birth must be a calendar date.",
   "freezeEndStatus": "Only a freeze that is scheduled or in progress can be ended.",
   "dayPassWithoutPrice": "This day pass has no price to collect.",
@@ -1233,7 +1238,11 @@ export const apiErrors = {
   "paymentMethodNeedsName": "Each payment method needs a name of up to 40 characters.",
   "paymentMethodNeedsSettings": "Each payment method needs enabled and cash drawer settings.",
   "paymentMethodListedTwice": "List each payment method once.",
-  "paymentMethodCashRequired": "Cash must stay in the list of payment methods."
+  "paymentMethodCashRequired": "Cash must stay in the list of payment methods.",
+  "challengeFailed": "We could not confirm you are a person. Please try again.",
+  "challengeUnavailable": "The security check is not available right now. Please try again or email RIVET.",
+  "noPaymentsAccess": "You do not have permission to see payments.",
+  "approvalReviewChoice": "Choose whether discounts and refunds need a review."
 };
 
 // Older clients and servers exchange these exact strings. Keep them separate

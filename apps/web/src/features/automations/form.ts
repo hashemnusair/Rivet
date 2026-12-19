@@ -1,3 +1,4 @@
+/** DORMANT (19 Dec 2026): Automations feature (rule screens and the rule evaluator), hidden for launch. Not reachable by gyms. Kept on purpose by the owners; do not delete or wire in without their decision. See docs/12 "Dormant code". */
 import { AUTOMATION_LIMITS } from "@/lib/domain/input-limits";
 import type { AutomationTriggerKey } from "@/lib/domain/types";
 import { createTranslator } from "@/lib/i18n/core";

@@ -98,7 +98,7 @@ import { MockChatEngine } from "./chat";
 import { ChatReadError, type ChatReadOperation } from "@/lib/ai/chat/sources";
 import { readableAreas } from "@/lib/ai/chat/prompt";
 import type * as Chat from "@/lib/ai/chat/contracts";
-import { discountNeedsApproval, effectiveRolePermissions, PERMISSION_CATALOG_VERSION, PERMISSIONS, type Permission } from "@/lib/domain/permissions";
+import { canReviewApprovals, discountNeedsApproval, effectiveRolePermissions, PERMISSION_CATALOG_VERSION, PERMISSIONS, type Permission } from "@/lib/domain/permissions";
 import { BRAND_PALETTE_PRESETS, deriveBrandTokens, isBrandPaletteKey, normalizeBrandHex } from "@/lib/domain/brand";
 import { classUtilizationReport, collectionsReport, controlTrendsReport, crmFunnelReport, peakHoursReport, renewalForecastReport, retentionReport } from "@/lib/analytics/operational-reports";
 import {
@@ -130,7 +130,7 @@ import { buildMemberFollowUpContext, followUpHandoffDraft, type FollowUpMembersh
 import { BRIEF_QUEUE_LIMIT, buildOperatingBrief, type BriefQueueItem, type BriefSourceInput, type BriefSourceKey } from "../../../convex/operatingBrief";
 import { feeLabel, findPlan, gymMonthlyPriceMinor, isQuotedPlan, termPriceMinor, validQuotedPriceMinor } from "../../../convex/planCatalogue";
 import { DEFAULT_WEBSITE_PLACES, DEFAULT_WEBSITE_PRICE_MINOR, firstPaymentQuote, normalizePromoCode, paymentNoteReference, PROMO_TARGETS, validPromoCodeShape, type PromoCheck } from "../../../convex/firstPayment";
-import { addCalendarMonths, CARD_PAYMENT_LOCKOUT_DAYS, DAY_MS, MANUAL_PAYMENT_ADVANCE_DAYS, PAYMENT_TERM_DAYS, SUSPENSION_AFTER_DUE_DAYS, cardLockoutAt, cardRenewalStage, invoiceAccessEndsAt, manualRenewalDueAt, renewalEnforcementFrom, renewalInvoiceDue, renewalReminderDay, renewalSuspensionAt, termChange, termEnd, fundedSubscriptionValue, quoteCreditStableUntil, samePaidTerm, upgradeActivation, type CardAutoPayState, type OutgoingTerm } from "../../../convex/subscriptionTerm";
+import { addCalendarMonths, CARD_PAYMENT_LOCKOUT_DAYS, DAY_MS, MANUAL_PAYMENT_ADVANCE_DAYS, PAYMENT_TERM_DAYS, SUSPENSION_AFTER_DUE_DAYS, cardLockoutAt, cardRenewalStage, invoiceAccessEndsAt, manualRenewalDueAt, renewalEnforcementFrom, renewalInvoiceDue, renewalReminderDay, renewalSuspensionAt, termChange, termEnd, fundedSubscriptionValue, quoteCreditStableUntil, samePaidTerm, upgradeActivation, withReactivationFee, withoutReactivationFee, type CardAutoPayState, type OutgoingTerm } from "../../../convex/subscriptionTerm";
 import { CARD_CHARGE_CURRENCY_CODE, CARD_FOREIGN_CURRENCY_FEE_BASIS_POINTS, cardChargeFor, cardCheckoutAvailability, type CardCharge } from "../../../convex/polarModel";
 import { MESSAGE_TEMPLATE_CATALOGUE_VERSION } from "../../../convex/messagingTemplates";
 import { AGREEMENT_COPY_RECIPIENTS, AGREEMENT_PLANS, CARD_PAYMENT_TERMS_VERSION, MAX_SIGNATURE_IMAGE_LENGTH, MAX_SIGNATURE_PRINT_IMAGE_LENGTH, SUBSCRIPTION_AGREEMENT_VERSION, SUBSCRIPTION_AGREEMENT_VERSION_AR, agreementIncludesCardTerms, agreementVersionForLanguage, agreementLanguageForVersion, agreementSectionsForVersion, agreementReference, canonicalAgreementText, maskIdNumber, sha256Hex, validCalendarDate, validNationalId, validPassportNumber } from "../../../convex/legalAgreementText";
@@ -2933,6 +2933,13 @@ export class MockGymOSApi implements GymOSApi {
       if (!this.platformAuditEvents.some(event => event.action === "subscription.payment_review_required" && event.entityPublicId === invoice.id)) this.recordPlatformAudit({ action: "subscription.payment_review_required", entityType: "platform_invoice", entityPublicId: invoice.id, entityLabel: invoice.id, summary: "Automatic suspension withheld: submitted payment requires operator review.", reason: "Original due date and enforcement clock retained." });
       return { processed: 1, invoicesCreated, markedPastDue, suspended: 0 };
     }
+    // Parity with Convex: the suspension adds the JOD 50 reactivation fee to the invoice, once.
+    const withFee = withReactivationFee({ ...invoice }, nowISO());
+    if (withFee) {
+      const before = invoice.amountMinor;
+      Object.assign(invoice, withFee);
+      this.recordPlatformAudit({ action: "invoice.reactivation_fee.added", entityType: "platform_invoice", entityPublicId: invoice.id, entityLabel: invoice.id, summary: `Reactivation fee added to ${invoice.id}: ${organization.name} was suspended for non-payment.`, reason: `Subscription invoice ${invoice.id} is unpaid and the paid term has ended.`, before: { amountMinor: before, reactivationFeeMinor: 0 }, after: { amountMinor: invoice.amountMinor, reactivationFeeMinor: invoice.reactivationFeeMinor } });
+    }
     organization.status = "suspended";
     organization.subscriptionStatusReason = lockoutAt !== undefined
       ? `Card payment for subscription invoice ${invoice.id} did not arrive within ${CARD_PAYMENT_LOCKOUT_DAYS} days of the renewal date.`
@@ -3212,6 +3219,7 @@ export class MockGymOSApi implements GymOSApi {
       amountMinor: invoice.amountMinor ?? 0,
       onboardingFeeMinor: invoice.onboardingFeeMinor,
       websiteMinor: invoice.websiteMinor,
+      reactivationFeeMinor: invoice.reactivationFeeMinor,
       discountMinor: invoice.discountMinor,
       creditMinor: invoice.creditMinor,
     });
@@ -4792,6 +4800,8 @@ export class MockGymOSApi implements GymOSApi {
       const invoice = this.platformInvoices.find((item) => item.id === input.invoiceId);
       if (!invoice) throw ApiError.of(ERR.NOT_FOUND, "Invoice not found.");
       if (!["open", "past_due", "failed"].includes(invoice.status)) throw ApiError.of(ERR.VALIDATION, "Only an outstanding invoice can be marked paid.");
+      // Details sent for the amount before a reactivation fee was added do not cover the invoice now.
+      if (invoice.paymentClaim?.status === "submitted" && (invoice.reactivationFeeMinor ?? 0) > 0 && typeof invoice.paymentClaim.amountMinor === "number" && invoice.paymentClaim.amountMinor !== invoice.amountMinor) throw ApiError.of(ERR.CONFLICT, "These payment details were sent before the reactivation fee was added. Send them back so the gym can pay the new total.");
       const gym = invoice.gymId ? this.platformGyms.find((item) => item.id === invoice.gymId) : undefined;
       if (gym && this.isProvisionedGym(gym) && this.db.organization.archivedAt) throw ApiError.of(ERR.CONFLICT, "Archived gyms cannot be reactivated by recording a subscription payment.");
       if (invoice.planChange?.to && this.platformInvoices.some(other => other.id !== invoice.id && other.gymId === invoice.gymId && replaceableSubscriptionInvoice(other) && submittedPayment(other))) throw ApiError.of(ERR.CONFLICT, "Confirm or return the submitted payment before replacing its subscription invoice.");
@@ -4897,6 +4907,24 @@ export class MockGymOSApi implements GymOSApi {
       if (submittedPayment(invoice)) throw ApiError.of(ERR.CONFLICT, "Confirm or return the submitted payment before voiding its invoice.");
       invoice.status = "void";
       invoice.voidedAt = nowISO();
+      return { ...invoice };
+    });
+  }
+
+  waivePlatformInvoiceReactivationFee(invoiceId: string, reason: string): Promise<PlatformBillingInvoice> {
+    return this.respond(() => {
+      const invoice = this.platformInvoices.find((item) => item.id === invoiceId);
+      if (!invoice) throw ApiError.of(ERR.NOT_FOUND, "Invoice not found.");
+      if (!["open", "past_due", "failed"].includes(invoice.status)) throw ApiError.of(ERR.VALIDATION, "Only an unpaid invoice can have its reactivation fee waived.");
+      this.requireReason(reason);
+      if ((invoice.reactivationFeeMinor ?? 0) <= 0) throw ApiError.of(ERR.CONFLICT, "This invoice has no reactivation fee.");
+      if (submittedPayment(invoice)) throw ApiError.of(ERR.CONFLICT, "Confirm or return the submitted payment before waiving the reactivation fee.");
+      const updated = withoutReactivationFee({ ...invoice }, nowISO());
+      if (!updated) throw ApiError.of(ERR.CONFLICT, "This invoice has no reactivation fee.");
+      const before = { amountMinor: invoice.amountMinor, reactivationFeeMinor: invoice.reactivationFeeMinor };
+      Object.assign(invoice, updated);
+      delete invoice.reactivationFeeMinor;
+      this.recordPlatformAudit({ action: "invoice.reactivation_fee.waived", entityType: "platform_invoice", entityPublicId: invoice.id, entityLabel: invoice.id, summary: "Waived the reactivation fee on a platform invoice", reason: reason.trim(), before, after: { amountMinor: invoice.amountMinor, reactivationFeeMinor: 0 } });
       return { ...invoice };
     });
   }
@@ -7710,7 +7738,9 @@ export class MockGymOSApi implements GymOSApi {
         throw ApiError.of(ERR.VALIDATION, "A reason is required for discounts.", { fieldErrors: { discountReason: ["Required when a discount is applied"] } });
       }
     }
-    const approvalPending = discountNeedsApproval(this.db.roles, currentRole(this.db), discountMinor);
+    const overLimit = discountNeedsApproval(this.db.roles, currentRole(this.db), discountMinor);
+    // Over the limit only asks for a review when the gym switched reviews on. It is still recorded below either way.
+    const approvalPending = overLimit && this.db.approvalReview?.required === true;
     const operation = args.operation ?? (args.previousMembershipId ? "renewal" : "sale");
     const idempotencyKey = args.idempotencyKey?.trim();
     const idempotencyMapKey = idempotencyKey ? `${operation}:${idempotencyKey}` : undefined;
@@ -7765,7 +7795,7 @@ export class MockGymOSApi implements GymOSApi {
       salePrice: money(priceMinor, saleCurrency),
       discount: money(discountMinor, saleCurrency),
       discountReason: args.discountReason,
-      discountApprovalStatus: discountMinor > 0 ? (approvalPending ? "pending" : "approved") : "none",
+      discountApprovalStatus: discountMinor > 0 ? (approvalPending ? "pending" : overLimit ? "none" : "approved") : "none",
       soldById: args.soldBy,
       previousMembershipId: args.previousMembershipId,
       frozenDaysUsed: 0,
@@ -7837,8 +7867,8 @@ export class MockGymOSApi implements GymOSApi {
           : `Discount of ${this.amountText(discountMinor)} applied`,
         reason: args.discountReason,
         before: { price: priceMinor, discount: 0, approvalStatus: "none" },
-        after: { price: priceMinor, discount: discountMinor, approvalStatus: approvalPending ? "pending" : "approved" },
-        approvalStatus: approvalPending ? "pending" : "approved",
+        after: { price: priceMinor, discount: discountMinor, approvalStatus: approvalPending ? "pending" : overLimit ? "none" : "approved" },
+        approvalStatus: approvalPending ? "pending" : overLimit ? undefined : "approved",
         branchId: member.homeBranchId,
       });
     }
@@ -10112,7 +10142,9 @@ export class MockGymOSApi implements GymOSApi {
       }
 
       const member = this.db.members.find((m) => m.id === original.memberId)!;
-      const needsReview = amount > (this.db.operationalPolicies.membership.refundReviewThresholdMinor ?? DEFAULT_GYM_RULES.refundReviewThresholdMinor); // large refunds are flagged for manager review
+      const overThreshold = amount > (this.db.operationalPolicies.membership.refundReviewThresholdMinor ?? DEFAULT_GYM_RULES.refundReviewThresholdMinor);
+      // A large refund is flagged for review only when the gym switched reviews on. It is always audited.
+      const needsReview = overThreshold && this.db.approvalReview?.required === true;
       this.audit({
         category: "payments",
         action: "payment.refund",
@@ -10123,7 +10155,7 @@ export class MockGymOSApi implements GymOSApi {
         reason: input.reason,
         before: { paymentStatus: "completed", chargePaid: original.amount.amount },
         after: { paymentStatus: original.status, refunded: alreadyRefunded + amount },
-        approvalStatus: needsReview ? "pending" : "approved",
+        approvalStatus: needsReview ? "pending" : overThreshold ? undefined : "approved",
         branchId: original.branchId,
       });
       this.activity({
@@ -11904,6 +11936,7 @@ export class MockGymOSApi implements GymOSApi {
       roles: this.db.roles,
       notifications: this.db.notificationSettings,
       operationalPolicies: this.db.operationalPolicies,
+      approvalReview: this.approvalReviewSetting(),
       workspace: this.workspaceAccess(),
     }));
   }
@@ -12070,6 +12103,7 @@ export class MockGymOSApi implements GymOSApi {
       roles: this.db.roles,
       notifications: this.db.notificationSettings,
       operationalPolicies: this.db.operationalPolicies,
+      approvalReview: this.approvalReviewSetting(),
       workspace: this.workspaceAccess(),
     };
   }
@@ -12094,6 +12128,35 @@ export class MockGymOSApi implements GymOSApi {
     return this.respond(() => {
       this.require("settings.manage");
       this.db.notificationSettings = { ...input, automationDeliveryMode: "sandbox" };
+      return this.getOrganizationSettingsSync();
+    });
+  }
+
+  private approvalReviewSetting(): T.ApprovalReviewSetting {
+    return { required: this.db.approvalReview?.required === true, reviewerRole: this.db.approvalReview?.reviewerRole ?? "owner" };
+  }
+
+  updateApprovalReview(input: T.ApprovalReviewSetting): Promise<T.OrganizationSettings> {
+    return this.respond(() => {
+      this.require("settings.manage");
+      if (typeof input.required !== "boolean") throw ApiError.of(ERR.VALIDATION, "Choose whether discounts and refunds need a review.");
+      const role = this.db.roles.find((candidate) => candidate.key === input.reviewerRole);
+      if (!role || !canReviewApprovals(effectiveRolePermissions(role.key, role.permissions, role.catalogVersion))) {
+        throw ApiError.of(ERR.VALIDATION, "Choose a role that can review discounts and refunds.", { message: { key: "apiErrors.reviewerRoleInvalid" } });
+      }
+      const before = this.approvalReviewSetting();
+      this.db.approvalReview = { required: input.required, reviewerRole: input.reviewerRole };
+      this.audit({
+        category: "settings",
+        action: "settings.approval_review",
+        entityType: "organization",
+        entityId: this.db.organization.id,
+        entityLabel: this.db.organization.name,
+        summary: input.required ? "Discounts and refunds now need a review" : "Discounts and refunds no longer need a review",
+        // The server records the flag as a real boolean; the shared audit type only names strings and numbers.
+        before: before as unknown as T.AuditEvent["before"],
+        after: this.approvalReviewSetting() as unknown as T.AuditEvent["after"],
+      });
       return this.getOrganizationSettingsSync();
     });
   }

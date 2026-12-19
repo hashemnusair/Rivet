@@ -18,11 +18,11 @@ Boundaries kept: OPS owns OPS-15 (renewal policy) and desk writes. FIN owns shif
 | OPS-08 | Done (roster removed). |
 | OPS-09 | Done. |
 | OPS-10 | Done (narrowed). |
-| OPS-11 | Deferred (owner decision, tied to SEC approvals history). |
+| OPS-11 | Done (owner decision, 19 Dec 2026): review is a gym setting, off by default. |
 | OPS-12 | Done. |
 | OPS-13 | Partly done. List below. |
 | OPS-14 | Done (shift part was already done by FIN). |
-| OPS-15 | Done. Leftovers listed. |
+| OPS-15 | Done. Leftovers listed. Owner decision 19 Dec 2026: keep the leftover retired-channel code, marked dormant. |
 
 ## Per ID
 
@@ -83,7 +83,17 @@ Boundaries kept: OPS owns OPS-15 (renewal policy) and desk writes. FIN owns shif
 - **Tests:** `domain.ops-launch-review.test.ts` — duplicate ignored, notification count unchanged, a later override outside the window records.
 
 ### OPS-11 — Approval sign-off versus gate
-- **Not changed. Owner decision.** Whether an approval is a gate or a sign-off is tied to SEC's approvals history (SEC-08). Wording waits for both.
+- **Owner decision (Elias, 19 Dec 2026):** no manager sign-off is needed; most managers never log in. Add a setting: does a discount or refund need approval (yes or no), and who it goes to. It stays a review after the fact, not a gate.
+- **Changed:**
+  - New gym setting `approvalReview { required, reviewerRole }`, stored in the gym's settings record beside the other gym rules. A missing value means off and reviewer Owner, for new and existing gyms. Mutation `settings.approvalReview` needs `settings.manage`, rejects a role that cannot review (a reviewer must hold `audit.read`, `payments.discount` and `payments.refund`), and writes `settings.approval_review` with before and after.
+  - Off (default): a discount over the role limit and a refund over the review threshold create no pending request and no notification. They are still audited (who, reason, amounts) and the refund is still on the member timeline. Per-role discount limits are unchanged (they only decide what gets flagged; they never blocked a sale).
+  - On: as before, a pending request is created. The refund notification goes to the chosen role only (was owner and manager). On Today, the approval item shows to the chosen role and the owner.
+  - Pending requests that exist when the switch is turned off stay in the list and can still be closed.
+  - Settings, Payments, Discount limits: the switch, a "Who reviews them" picker (disabled while off) and the sentence about what off means. Same draft and save bar.
+  - Wording on the activity log is now a review: "Waiting for review", "Reviewed", "Flagged", buttons "Mark as reviewed" and "Flag". The sale dialog warning only shows when the switch is on and now says the discount "will be flagged for review".
+  - Mock parity in `MockGymOSApi` (`updateApprovalReview`, same off/on behaviour).
+- **Not done:** no navigation entry is hidden. There is no separate approvals screen; reviews live in the activity log, which is still needed as the audit log. Price overrides never created a request and still do not.
+- **Tests:** `convex/domain.approval-review.test.ts`, `src/lib/mock/approval-review.mock.test.ts`, `src/features/settings/approval-review-setting.test.tsx`. Changed to switch the setting on first: `domain.money-staff-matrix.test.ts` (discount review flow), `domain.membership-plan-change.test.ts` (large refund flagged), and `audit/page.test.tsx` (new button names).
 
 ### OPS-12 — Plan edits not audited with before and after
 - **Changed:** `plans.update` audit now records `before` and `after` for price, currency, duration, freeze allowance, and status.
@@ -104,7 +114,7 @@ Boundaries kept: OPS owns OPS-15 (renewal policy) and desk writes. FIN owns shif
 ### OPS-15 — Renewal policy
 - **Changed (`convex/renewalPolicy.ts`):** removed the unused SMS channel and `RenewalMessageChannel`. `consentForRenewalChannel` is replaced by `memberContactConsent(member)`, which returns `{status, source?, changedAt?, optedOut}`. The legacy stored `whatsapp*` flags are still honoured. The dedupe key channel is only `staff_task`. Callers updated: `followupAssist.ts`, `domain.ts`, `MockGymOSApi.ts`, `renewalPolicy.test.ts`.
 - **Tests:** `renewalPolicy.test.ts` and the follow-up suites pass.
-- **Leftovers:** the `channelOptedOut` field name is still read in `followupAssist.ts`, `follow-up-context.tsx`, `member-brief.ts`, `renewal-batch.ts`, and `types.ts`. `renewalDeliveries` still has the old schema fields. Retired-channel code belongs to MSG-09.
+- **Leftovers:** the `channelOptedOut` field name is still read in `followupAssist.ts`, `follow-up-context.tsx`, `member-brief.ts`, `renewal-batch.ts`, and `types.ts`. `renewalDeliveries` still has the old schema fields. Retired-channel code belongs to MSG-09. Owner decision (19 Dec 2026): keep it; it is listed in docs/12 "Dormant code" (legacy `whatsapp*` flags in `renewalPolicy.ts` lines 40 to 57 are read-only compatibility). The manual WhatsApp handoff stays live.
 
 ## Unverified leads from OPS.md
 - **Midnight edge in the sale dialog:** fixed. If the dialog was opened before midnight and not changed, the start date is recomputed at submit. Test in `sale-dialog.test.tsx`.

@@ -88,6 +88,7 @@ export function invoiceCardCharge(invoice: Record<string, unknown>, organization
     amountMinor,
     onboardingFeeMinor: number("onboardingFeeMinor"),
     websiteMinor: number("websiteMinor"),
+    reactivationFeeMinor: number("reactivationFeeMinor"),
     discountMinor: number("discountMinor"),
     creditMinor: number("creditMinor"),
   });

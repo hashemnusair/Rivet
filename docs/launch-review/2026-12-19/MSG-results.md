@@ -15,10 +15,10 @@ Ownership: renewal policy is OPS-owned, so `renewalPolicy`, `renewalJobs` and `f
 | MSG-03 | Done. |
 | MSG-04 | Done. |
 | MSG-05 | Done. |
-| MSG-06 | Safe part done (hidden from search and palette). Cut-or-keep is the owner's. |
+| MSG-06 | Done. Owner decision 19 Dec 2026: cut Automations from launch, keep the code hidden and dormant. |
 | MSG-07 | Done. |
 | MSG-08 | Done. |
-| MSG-09 | Deferred (needs codegen and the OPS-owned renewal policy). |
+| MSG-09 | Owner decision 19 Dec 2026: keep the scaffolding, mark it dormant. Nothing deleted. |
 | MSG-10 | "Check facts" line done. The launch-availability decision is the owner's. |
 | MSG-11 | Search entry hidden. The daily-screen decision is the owner's. |
 | MSG-12 | Quiet-hours default fixed. The scale items are deferred with reasons. |
@@ -83,6 +83,8 @@ Tests: new `convex/domain.lead-stage-guard.test.ts`. Existing `ai.sales`, `domai
 
 ## MSG-06: Automations hidden from discovery (cut-or-keep deferred)
 
+Owner decision (19 Dec 2026): cut Automations from the launch product, but keep the code, hidden. Done: `AUTOMATIONS_AVAILABLE = false` in `src/features/automations/availability.ts`; `/automations` and `/automations/[ruleId]` call `notFound()`; recents and page titles skip it (the navigation, search and palette entries were already gone and have tests). Server cron checked: `convex/crons.ts` still registers `automations.evaluate` every 15 minutes, but `evaluate` returns the zero summary unless `RIVET_AUTOMATIONS_LIVE=true` (`automationsGloballyPaused()`), so it does nothing at launch. Only comments changed on the server. The modules carry a DORMANT comment and are listed in docs/12 "Dormant code". Tests: `src/features/automations/availability.test.tsx`, `command-palette.ui.test.tsx`. Playwright specs updated: `workflow-pass-5.spec.ts`, `rtl-audit.spec.ts`, `staging-automation.spec.ts`. Still open: `domain.ts` automation commands and `ConvexGymOSApi.ts` calls stay (not touched).
+
 Changes
 - Removed the "Automation monitoring" entry from global search (`workspacePages`), and the `page.automations` entry from the navigation catalogue, its English and Arabic catalogue files, the navigation keywords and `PAGE_IDS`. The route and its breadcrumb remain, so a direct link still opens the paused page.
 
@@ -106,7 +108,9 @@ Changes
 
 Tests: `operationalEmail.launch-review.test.ts` (all three queue for a gym with no settings row; a member receipt is still held); `domain.operational-email-settings.test.ts` still passes.
 
-## MSG-09: retired-channel scaffolding (deferred)
+## MSG-09: retired-channel scaffolding (kept, marked dormant)
+
+Owner decision (19 Dec 2026): do not delete. `convex/messagingMode.ts`, `messagingQueue.ts`, `messagingTemplates.ts` and `messagingWorker.ts` now start with a DORMANT comment (comments only). The places inside `domain.ts`, `schema.ts`, `renewalJobs.ts`, `marketing.ts` and `renewalPolicy.ts` are listed by line in docs/12 "Dormant code". The deletion steps below stay valid if the owners later choose removal.
 
 Not done. Deleting `messagingQueue.ts`, `messagingWorker.ts`, `messagingMode.ts` compatibility code and the non-email renewal channels requires `pnpm convex:codegen` (which updates `_generated/api.d.ts` and pushes to the dev deployment) and touches OPS-owned renewal policy. Steps for whoever picks it up: confirm no scheduled call to `messagingWorker` is pending, remove the modules and their tests, run `pnpm convex:codegen`, remove `messageDelivery` writes from `domain.ts` (with MSG-06), then re-run the Convex tests.
 

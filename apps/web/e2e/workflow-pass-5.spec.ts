@@ -84,7 +84,6 @@ const OWNER_ROUTES: Route[] = [
   { path: "/finance/controls?tab=journals", slug: "finance-controls", heading: /^Bookkeeping$/, ready: async (page) => { await expect(page.getByRole("tab", { name: /journals/i })).toHaveAttribute("aria-selected", "true"); await expect(page.getByRole("heading", { name: "Journal entries", exact: true })).toBeVisible(); await expect(page.getByRole("region", { name: "Chart of accounts" })).toHaveCount(0); } },
   { path: "/audit", slug: "audit", heading: /^Activity log$/, ready: async (page) => { await expect(page.getByRole("button", { name: /Voided JOD 40\.000/ })).toBeVisible(); } },
   { path: "/exports", slug: "exports", heading: /^Downloads$/, ready: async (page) => { await expect(page.getByRole("heading", { name: "Choose what to download" })).toBeVisible(); await expect(page.getByText("No downloads yet")).toBeVisible(); } },
-  { path: "/automations", slug: "automations", heading: /^Automations$/, ready: async (page) => { await expect(page.getByRole("region", { name: "Connected services" }).locator("article")).toHaveCount(2); await expect(page.getByRole("link", { name: /Renewal reminder/ }).first()).toBeVisible(); await expect(page.getByRole("region", { name: "Recent runs" }).getByText(/Showing 1 to 15 of/)).toBeVisible(); } },
   { path: "/support", slug: "support", heading: /^RIVET support$/, ready: async (page) => { await page.getByRole("complementary", { name: "Your requests" }).getByRole("button", { name: /SUP-218.*Payment retry failed/ }).click(); await expect(page.getByRole("heading", { name: "Payment retry failed", level: 2 })).toBeVisible(); } },
 ];
 
@@ -118,14 +117,6 @@ for (const width of [360, 390, 768, 820, 1280, 1440]) {
     await expect(page.getByRole("button", { name: /Approve( cash difference)?$/ }).first()).toBeVisible();
     await fits(page);
     if (shoot) await capture(page, `pass-5-shifts-oversight-${width}.png`, width);
-
-    // A saved rule, read-only, with its own history.
-    await visit(page, "/automations", /^Automations$/);
-    await page.getByRole("link", { name: /Renewal reminder/ }).first().click();
-    await expect(page.getByRole("heading", { level: 1, name: /Renewal reminder/ })).toBeVisible({ timeout: 60_000 });
-    await expect(page.getByRole("region", { name: "Runs for this automation" }).getByText(/recorded|need attention/)).toBeVisible();
-    await fits(page);
-    if (shoot) await capture(page, `pass-5-automation-rule-${width}.png`, width);
 
     await signIn(page, "Manager");
     await visit(page, "/dashboard", /^(Good morning|Good afternoon|Good evening), Layla$/);
@@ -229,27 +220,6 @@ test("exports read as one list and each request is recorded with its state", asy
   await expect(recent.getByText("Completed")).toBeVisible();
   await expect(recent.getByRole("button", { name: "Download CSV" })).toBeEnabled();
   await expect(recent.getByText(/rows · /)).toBeVisible();
-});
-
-test("automations read in a narrow touch window as lists that keep every state", async ({ browser }) => {
-  // Automations are not on phones; this is a tablet in split view (src/lib/routing/phone-pages.ts).
-  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, screen: { width: 1024, height: 1366 }, hasTouch: true, locale: "en-US", timezoneId: "Asia/Amman", reducedMotion: "reduce" });
-  const page = await context.newPage();
-  await fixClock(page);
-  await signIn(page, "Owner");
-  await visit(page, "/automations", /^Automations$/);
-  await expect(page.getByRole("list", { name: "Automations" })).toBeVisible();
-  await expect(page.getByRole("region", { name: "Automations" }).getByRole("table")).toBeHidden();
-  await expect(page.getByRole("list", { name: "Recent runs" }).getByText("done").first()).toBeVisible();
-  await expect(page.getByText("on · on hold").first()).toBeVisible();
-  await expect(page.getByText("off", { exact: true }).first()).toBeVisible();
-  await fits(page);
-  await page.getByRole("list", { name: "Automations" }).getByRole("link", { name: /Outstanding payment/ }).tap();
-  await expect(page.getByRole("heading", { level: 1, name: /Outstanding payment/ })).toBeVisible();
-  await expect(page.getByText("Turned off")).toBeVisible();
-  await expect(page.getByRole("list", { name: "Runs for this automation" })).toBeVisible();
-  await fits(page);
-  await context.close();
 });
 
 test("support keeps the case, its state and the reply together", async ({ page }) => {

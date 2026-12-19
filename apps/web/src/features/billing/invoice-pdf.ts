@@ -48,6 +48,7 @@ export async function invoicePdf(invoice: PlatformBillingInvoice, customer: Invo
     subtotalMinor: invoice.subtotalMinor,
     onboardingFeeMinor: invoice.onboardingFeeMinor,
     websiteMinor: invoice.websiteMinor,
+    reactivationFeeMinor: invoice.reactivationFeeMinor,
     websiteFree: invoice.websiteFree,
     discountMinor: invoice.discountMinor,
     promoCode: invoice.promoCode,

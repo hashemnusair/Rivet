@@ -25,6 +25,24 @@ These steps apply to the new build. They do not certify the currently deployed r
 4. Add a second uptime monitor for `/api/health/jobs` and send a test alert to both designated responders. Confirm that billing has run at least once and email delivery is enabled where expected. A deliberately disabled job can report HTTP 200. Investigate `never_run` or `stale` in the billing cron, `failing` in the platform audit under `subscription.reconcile.failed`, and `backlog` in the operational email queue. Check the next scheduled run after resolving the cause. Never replay a payment to clear an alert.
 5. Verify webhook delivery and suppression in the provider dashboard separately. The queue check cannot establish that callbacks are arriving. Decide on an error reporting service, confirm redaction with a synthetic event and record the responder, alert time and acknowledgement in [CURRENT_STATE](../CURRENT_STATE.md).
 
+## Bot check on the public forms (Turnstile) · 19 December 2026
+
+The gym application (`/signup`) and the demo request form can carry a Cloudflare Turnstile check. It is off until both values exist, so nothing breaks before the owners create the keys. The existing rate limits and caps stay in force either way.
+
+| Variable | Local mock preview / CI | Isolated dev Convex (test) | Production Convex | Vercel / Next.js |
+| --- | --- | --- | --- | --- |
+| `NEXT_PUBLIC_TURNSTILE_SITE_KEY` | Unset: no widget (the mock data mode never shows it) | Unset | Never | Production: the widget's site key (public by design). Needs a redeploy because it is built into the page |
+| `TURNSTILE_SECRET_KEY` | Unset | Optional, a Cloudflare test secret | Set in the Convex dashboard. While unset, verification is off | Never |
+
+Steps for the owner:
+1. In the Cloudflare dashboard, create a Turnstile widget (mode Managed) for the public hostname, for example `www.rivetjo.com`. Copy the site key and the secret key.
+2. Set `NEXT_PUBLIC_TURNSTILE_SITE_KEY` in Vercel (Production). Set the site key first, so the widget is never missing while the check is on.
+3. Set `TURNSTILE_SECRET_KEY` in the Convex Production dashboard. Never through chat, a shell command or a file in the repository. Check with `pnpm convex:env:names -- --prod` (names only).
+4. Redeploy the frontend, and the backend if it has not been released since this change (`pnpm convex:deploy -- --yes`).
+5. Submit one test application and one demo request on the live site. Both should succeed. If the check cannot be reached, the forms refuse with "try again or email RIVET" (they fail closed).
+
+The secret is read only inside `convex/publicChallenge.ts` and sent only to Cloudflare. The browser token is the only visitor data sent. The Content-Security-Policy already allows `https://challenges.cloudflare.com`.
+
 ## Public site · 14 December 2026 · release procedure
 
 The public host serves the root, `/ar`, signup and legal pages. The home
@@ -2857,3 +2875,14 @@ The [release CI run](https://github.com/hashemnusair/Rivet/actions/runs/39674533
 passed all eleven jobs; the following main run found a midnight-dependent
 checklist test, corrected with a fixed midday clock (test-only).
 Read CURRENT_STATE.md and docs/14 for operation, billing and cap details.
+
+## Dormant code
+
+Code that stays in the repository on purpose but that no gym can reach. The owners decided on 19 December 2026 to keep it, not delete it. Each dormant module starts with a `DORMANT (19 Dec 2026)` comment. Do not delete it or wire it back in without the owners' decision.
+
+| What | Where | Why kept | How it is switched off | Before it is switched on |
+| --- | --- | --- | --- | --- |
+| Automations (rule screens, rule evaluator, run now, retry) | `convex/automations.ts`; `src/features/automations/**`; `src/app/(app)/automations/**`; automation commands in `convex/domain.ts` (import line 98, pause checks lines 187 and 7837, `queue_message` channel check line 5062, delivery rows around lines 9427 to 9440); client API methods in `src/lib/api/ConvexGymOSApi.ts` (the `automations.*` calls) | Owners may bring back an email-only version later | Screens: `AUTOMATIONS_AVAILABLE = false` in `src/features/automations/availability.ts`; the two routes call `notFound()`, and navigation, search, palette and recents do not list it. Server: `RIVET_AUTOMATIONS_LIVE` is unset, so `automationsGloballyPaused()` is true; the 15-minute cron `automations.evaluate` (`convex/crons.ts` line 6) returns at once and the commands in `domain.ts` refuse | Owner decision. Set `RIVET_AUTOMATIONS_LIVE=true`, flip the constant, make `queue_message` use the email path (it currently creates `queued` rows that nobody sends), check Production for old `automationRule` rows, then retest the screens and the scheduler |
+| WhatsApp/SMS messaging scaffolding (retired 7 Oct 2026) | `convex/messagingMode.ts`, `messagingQueue.ts`, `messagingTemplates.ts`, `messagingWorker.ts`; `messagingWorkerState` table and the whatsapp/sms channel unions in `convex/schema.ts` (`messageDelivery` and `renewalDeliveries`, around lines 1495 to 1510); `convex/domain.ts` lines 78, 5062, 9427, 9440, 13242, 13249 (channel checks and `RETIRED_CHANNEL_REASON`); `convex/renewalJobs.ts` lines 292, 387, 460; `convex/marketing.ts` `normalizeMarketingChannel` (line 46); legacy `whatsapp*` consent flags in `convex/renewalPolicy.ts` (lines 40 to 57) | Compatibility for stored rows and for jobs the scheduler may still hold; removing it needs `pnpm convex:codegen` and a data migration | `resolveMessagingMode` always returns `off`, `routeMessage` always drops, `messagingWorker` is a no-op, and renewal jobs cancel any delivery that is not `staff_task`. Nothing in the product sends WhatsApp or SMS. The manual WhatsApp handoff (staff open a chat link) is live and is not dormant | Owner decision plus a real provider, consent and quiet-hours rules. To remove instead: confirm no pending `messagingWorker` scheduled call, delete the modules and tests, run `pnpm convex:codegen`, then migrate the stored channel values |
+
+AI features (Wazen, Ask RIVET, assist) are not listed here. The review results (`docs/launch-review/2026-12-19/MSG-results.md`, MSG-10) leave the launch availability as an owner decision, so they are not recorded as dormant yet. Add a row when the owners decide to launch with AI off.

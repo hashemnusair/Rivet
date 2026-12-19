@@ -150,6 +150,33 @@ fails closed for review before any upgrade side effects. Later term
 changes credit that actual funded service value. No refunds, new commercial
 policy, or rewrites of historical signed agreements are introduced.
 
+## Reactivation fee — decided 19 December 2026 (Elias)
+
+"If a gym doesn't pay, they are suspended and they have to pay a JOD 50
+reactivation fee instead of other months stacking up." The fee is
+`REACTIVATION_FEE_MINOR` (JOD 50.000, 50 000 fils) in
+`apps/web/convex/subscriptionTerm.ts`.
+
+- When the hourly job suspends a gym for non-payment (the manual rule and the
+  3-day card lockout), it adds one "Reactivation fee" line to the unpaid
+  renewal invoice, raises the total and writes an `invoice.reactivation_fee.added`
+  audit event. Once per invoice: a second run, a waived fee or an invoice with a
+  submitted CliQ/bank claim is left alone.
+- Not charged: gyms already suspended before release, gyms an operator
+  suspends by hand, first invoices, upgrade invoices.
+- A gym that was suspended through whole terms still starts a new term on the
+  day its payment is confirmed and does not owe the missed months (SUB-11).
+- The payment page, invoice PDF, emails, operator screens, the claim check and
+  the card charge all read the stored `reactivationFeeMinor`. By card the fee
+  converts at the fixed rate like any line that is not the list price, then the
+  2% fee applies.
+- An operator can waive it from the billing page (`platform.invoice.reactivation_fee.waive`,
+  reason required, audited as `invoice.reactivation_fee.waived`); refused once
+  paid or while a claim awaits review.
+- Warning before it happens: the overdue and card-failed emails and the
+  on-screen past-due notice say access stops and a JOD 50 fee is added.
+- The signed agreement does not mention the fee yet (see docs/19).
+
 ## Enforcement and compatibility
 
 `apps/web/convex/planCatalogue.ts` is canonical; its public mirror is held to it by

@@ -91,7 +91,7 @@ type InvitationActionArgs = {
 };
 
 export interface ConvexTransport {
-  mutation(reference: typeof api.gymApplications.requestDemo, args: DemoRequest & { website: string }): Promise<unknown>;
+  mutation(reference: typeof api.gymApplications.requestDemo, args: DemoRequest & { website: string; challengeToken?: string }): Promise<unknown>;
   query(reference: typeof api.gymApplications.demos, args: Record<string, never>): Promise<unknown>;
   query(reference: typeof api.domain.query, args: ConvexOperationArgs): Promise<unknown>;
   mutation(reference: typeof api.domain.mutate, args: ConvexOperationArgs): Promise<unknown>;
@@ -104,6 +104,7 @@ export interface ConvexTransport {
     onValue: (value: unknown) => void,
     onError: (error: unknown) => void,
   ) => () => void;
+  action(reference: typeof api.publicChallenge.verify, args: { token?: string }): Promise<unknown>;
   action(reference: typeof api.gymApplications.submit, args: SubmitGymApplicationInput): Promise<unknown>;
   action(reference: typeof api.gymApplications.review, args: ReviewGymApplicationInput & { correlationId: string }): Promise<unknown>;
   action(reference: typeof api.platformProvisioningAction.provision, args: ProvisionGymInput & { correlationId: string }): Promise<unknown>;
@@ -589,9 +590,11 @@ export class ConvexGymOSApi implements GymOSApi {
   cancelPlanChange(input: { invoiceId: string }): Promise<BillingPlans> { return this.mutate("billing.plan_change.cancel", input); }
   requestSubscriptionCancel(input: { reason: string }): Promise<BillingPlans> { return this.mutate("billing.cancel_request.create", input); }
   withdrawSubscriptionCancel(): Promise<BillingPlans> { return this.mutate("billing.cancel_request.withdraw", {}); }
-  async requestDemo(input: DemoRequest & { website: string }): Promise<"received"> {
+  async requestDemo(input: DemoRequest & { website: string; challengeToken?: string }): Promise<"received"> {
     if (!this.transport) throw ApiError.of(ERR.CONFIGURATION, "Convex is not configured for this deployment.");
     try {
+      // A mutation cannot call Cloudflare, so the server checks the token first and leaves a one-use marker.
+      if (input.challengeToken) await this.transport.action(api.publicChallenge.verify, { token: input.challengeToken });
       await this.transport.mutation(api.gymApplications.requestDemo, input);
       return "received";
     } catch (error) { throw errorFromConvex(error); }
@@ -663,6 +666,7 @@ export class ConvexGymOSApi implements GymOSApi {
   markPlatformInvoicePastDue(invoiceId: string, reason: string): Promise<PlatformBillingInvoice> { return this.mutate("platform.invoice.past_due", { invoiceId, reason }); }
   recordPlatformInvoicePayment(input: RecordPlatformInvoicePaymentInput): Promise<PlatformBillingInvoice> { return this.mutate("platform.invoice.payment", input); }
   voidPlatformInvoice(invoiceId: string, reason: string): Promise<PlatformBillingInvoice> { return this.mutate("platform.invoice.void", { invoiceId, reason }); }
+  waivePlatformInvoiceReactivationFee(invoiceId: string, reason: string): Promise<PlatformBillingInvoice> { return this.mutate("platform.invoice.reactivation_fee.waive", { invoiceId, reason }); }
   listSupportCases(): Promise<PlatformSupportCase[]> { return this.query("support.list"); }
   subscribeSupportCases(onValue: (cases: PlatformSupportCase[]) => void, onError?: (error: unknown) => void): Promise<() => void> { return this.subscribeQuery("support.list", {}, onValue, onError); }
   createSupportCase(input: CreateSupportCaseInput): Promise<PlatformSupportCase> { return this.mutate("support.create", input); }
@@ -895,6 +899,7 @@ export class ConvexGymOSApi implements GymOSApi {
   updatePaymentMethods(input: T.PaymentMethod[]): Promise<T.OrganizationSettings> { return this.mutate("settings.paymentMethods", { paymentMethods: input }); }
   updateNotificationSettings(input: T.NotificationSettings): Promise<T.OrganizationSettings> { return this.mutate("settings.notifications", { notifications: input }); }
   updateOperationalPolicies(input: T.OperationalPolicies): Promise<T.OrganizationSettings> { return this.mutate("settings.operationalPolicies", { operationalPolicies: input }); }
+  updateApprovalReview(input: T.ApprovalReviewSetting): Promise<T.OrganizationSettings> { return this.mutate("settings.approvalReview", { required: input.required, reviewerRole: input.reviewerRole }); }
   getOperationalEmailSettings(): Promise<T.OperationalEmailActivationSettings> { return this.query("settings.operationalEmail.get"); }
   updateOperationalEmailSettings(input: { enabledKinds: string[]; reason: string }): Promise<T.OperationalEmailActivationSettings> { return this.mutate("settings.operationalEmail.update", input); }
   listBranches(): Promise<T.Branch[]> { return this.query("branches.list"); }

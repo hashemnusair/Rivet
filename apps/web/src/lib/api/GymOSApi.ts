@@ -419,6 +419,10 @@ export interface PlatformBillingInvoice {
   subtotalMinor?: number;
   /** One-time setup fee included in the first term invoice, when applicable. */
   onboardingFeeMinor?: number;
+  /** The JOD 50 fee added when the gym was suspended for non-payment; part of the amount, shown as its own line. */
+  reactivationFeeMinor?: number;
+  reactivationFeeAddedAt?: string;
+  reactivationFeeWaivedAt?: string;
   /** What the unfinished part of a replaced term was worth, deducted from the amount. */
   creditMinor?: number;
   /** Unused paid days behind that credit. */
@@ -1045,6 +1049,8 @@ export interface SubmitGymApplicationInput {
   /** Launch offers chosen on the form. */
   websiteRequested?: boolean;
   promoCode?: string;
+  /** Bot-check token; sent only when the public site key is configured. */
+  challengeToken?: string;
 }
 
 export type GymApplicationStatus = "pending" | "under_review" | "approved" | "rejected";
@@ -1324,7 +1330,7 @@ export interface DemoRequest {
 export type DemoEnquiry = DemoRequest & { submittedAt: string };
 
 export interface GymOSApi {
-  requestDemo(input: DemoRequest & { website: string }): Promise<"received" | "preview">;
+  requestDemo(input: DemoRequest & { website: string; challengeToken?: string }): Promise<"received" | "preview">;
   listDemoRequests(): Promise<DemoEnquiry[]>;
   // Session
   getSession(): Promise<Session>;
@@ -1462,6 +1468,8 @@ export interface GymOSApi {
   markPlatformInvoicePastDue(invoiceId: string, reason: string): Promise<PlatformBillingInvoice>;
   recordPlatformInvoicePayment(input: RecordPlatformInvoicePaymentInput): Promise<PlatformBillingInvoice>;
   voidPlatformInvoice(invoiceId: string, reason: string): Promise<PlatformBillingInvoice>;
+  /** Platform admin only: takes the reactivation fee off an unpaid invoice. Needs a reason; refused once paid or while a payment awaits review. */
+  waivePlatformInvoiceReactivationFee(invoiceId: string, reason: string): Promise<PlatformBillingInvoice>;
   listSupportCases(): Promise<PlatformSupportCase[]>;
   subscribeSupportCases(onValue: (cases: PlatformSupportCase[]) => void, onError?: (error: unknown) => void): Promise<() => void>;
   createSupportCase(input: CreateSupportCaseInput): Promise<PlatformSupportCase>;
@@ -1703,6 +1711,7 @@ export interface GymOSApi {
   updatePaymentMethods(input: PaymentMethod[]): Promise<OrganizationSettings>;
   updateNotificationSettings(input: NotificationSettings): Promise<OrganizationSettings>;
   updateOperationalPolicies(input: OperationalPolicies): Promise<OrganizationSettings>;
+  updateApprovalReview(input: import("@/lib/domain/types").ApprovalReviewSetting): Promise<OrganizationSettings>;
   getOperationalEmailSettings(): Promise<import("@/lib/domain/types").OperationalEmailActivationSettings>;
   updateOperationalEmailSettings(input: { enabledKinds: string[]; reason: string }): Promise<import("@/lib/domain/types").OperationalEmailActivationSettings>;
   listBranches(): Promise<Branch[]>;

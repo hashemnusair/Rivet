@@ -90,6 +90,7 @@ import type * as polar from "../polar.js";
 import type * as polarModel from "../polarModel.js";
 import type * as ptJobs from "../ptJobs.js";
 import type * as publicAbuse from "../publicAbuse.js";
+import type * as publicChallenge from "../publicChallenge.js";
 import type * as qolMaintenance from "../qolMaintenance.js";
 import type * as reconciliation from "../reconciliation.js";
 import type * as renewalInvoice from "../renewalInvoice.js";
@@ -197,6 +198,7 @@ declare const fullApi: ApiFromModules<{
   polarModel: typeof polarModel;
   ptJobs: typeof ptJobs;
   publicAbuse: typeof publicAbuse;
+  publicChallenge: typeof publicChallenge;
   qolMaintenance: typeof qolMaintenance;
   reconciliation: typeof reconciliation;
   renewalInvoice: typeof renewalInvoice;

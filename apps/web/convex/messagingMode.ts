@@ -1,3 +1,4 @@
+/** DORMANT (19 Dec 2026): retired WhatsApp/SMS messaging scaffolding (compatibility only, nothing sends). Not reachable by gyms. Kept on purpose by the owners; do not delete or wire in without their decision. See docs/12 "Dormant code". */
 /** Compatibility types for historical deliveries. Automated WhatsApp/SMS were
  * retired on 7 October 2026. Staff use the manual WhatsApp handoff instead. */
 export const MESSAGING_MODES = ["off", "sandbox", "allowlist", "live"] as const;

@@ -1,7 +1,8 @@
 export const documents = {
   onboardingFee: "One-time onboarding",
-  websiteLine: "Custom website",
-  websiteFreeLine: "Custom website, free (launch offer)",
+  websiteLine: "Public landing page",
+  websiteFreeLine: "Public landing page, free (launch offer)",
+  reactivationFee: "Reactivation fee",
   promoDiscount: "Promo code {code}",
   csvTitle: "RIVET export",
   csvRowCount: "Data rows",

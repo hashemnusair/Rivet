@@ -130,7 +130,9 @@ describe("subscription reconciliation lifecycle", () => {
       expect.objectContaining({ kind: "platform_invoice_past_due" }),
       expect.objectContaining({ kind: "platform_subscription_suspended" }),
     ]));
-    expect(state.audits).toHaveLength(3);
+    // The suspension also adds the reactivation fee to the invoice, with its own audit event.
+    expect(state.audits).toHaveLength(4);
+    expect(state.audits.find((event) => event.action === "invoice.reactivation_fee.added")).toMatchObject({ before: expect.objectContaining({ reactivationFeeMinor: 0 }), after: expect.objectContaining({ reactivationFeeMinor: 50_000 }) });
     const createdAudit = state.audits.find((event) => event.action === "subscription.invoice.created");
     const pastDueAudit = state.audits.find((event) => event.action === "subscription.invoice.past_due");
     const suspendedAudit = state.audits.find((event) => event.action === "subscription.suspended");
@@ -250,12 +252,12 @@ describe("subscription reconciliation lifecycle", () => {
       after = await cardState(t);
       expect(after.organization).toMatchObject({ status: "suspended", cardAutoPayEndedReason: "payment_failed" });
       expect(after.listing?.data).toMatchObject({ subscriptionStatus: "suspended", isPublic: false });
-      expect(after.invoices[0]!.data).toMatchObject({ status: "past_due", issuedBy: "card_payment_failed", amountMinor: 199_000, dueAt: new Date(lockout).toISOString(), periodStart: new Date(boundary).toISOString() });
+      expect(after.invoices[0]!.data).toMatchObject({ status: "past_due", issuedBy: "card_payment_failed", amountMinor: 199_000 + 50_000, reactivationFeeMinor: 50_000, dueAt: new Date(lockout).toISOString(), periodStart: new Date(boundary).toISOString() });
       // One email: the suspension, saying it was the card renewal.
       expect(after.emails.map((row) => row.kind)).toEqual(["platform_subscription_suspended"]);
       expect(after.emails[0]).toMatchObject({ templateVersion: "platform-subscription-suspended-card-v1" });
       expect(after.emails[0]!.text).toContain("was not paid within 3 days of your renewal date");
-      expect(after.audits.map((event) => event.action).sort()).toEqual(["subscription.invoice.created", "subscription.suspended"]);
+      expect(after.audits.map((event) => event.action).sort()).toEqual(["invoice.reactivation_fee.added", "subscription.invoice.created", "subscription.suspended"]);
       expect(after.audits.find((event) => event.action === "subscription.suspended")).toMatchObject({ after: expect.objectContaining({ organizationStatus: "suspended", isPublic: false, cardAutoPayEndedReason: "payment_failed" }) });
       expect(await t.mutation(internal.subscriptionReconciliation.reconcile, { now: lockout + day })).toMatchObject({ suspended: 0 });
 

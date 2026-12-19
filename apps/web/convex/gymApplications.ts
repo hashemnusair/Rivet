@@ -11,6 +11,7 @@ import { enforcePublicRateLimit, privacyFingerprint, tryPromoCheckBudget, tryPub
 import { checkPromo } from "./platformCommerce";
 import { normalizePromoCode } from "./firstPayment";
 import { isQuotedPlan, validQuotedPriceMinor } from "./planCatalogue";
+import { consumeChallengeMarker, requireChallenge } from "./publicChallenge";
 
 /** Real applications are a handful a day; these only stop a flood. */
 const GYM_APPLICATIONS_PER_HOUR = 30;
@@ -133,6 +134,8 @@ export const requestDemo = mutation({
     name: v.string(), gym: v.string(), email: v.string(), website: v.string(),
     language: v.union(v.literal("en"), v.literal("ar")),
     interest: v.union(v.literal("all"), v.literal("sales"), v.literal("payments"), v.literal("desk"), v.literal("renewals")),
+    /** The browser's bot-check token; required (and spent once) only when TURNSTILE_SECRET_KEY is set. */
+    challengeToken: v.optional(v.string()),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
@@ -140,6 +143,7 @@ export const requestDemo = mutation({
       || args.email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(args.email.trim())) {
       domainError("VALIDATION_ERROR", "Check the demo request fields.");
     }
+    await consumeChallengeMarker(ctx, args.challengeToken);
     const email = cleanEmail(args.email);
     const details = {
       name: clean(args.name, "name", 100, 1),
@@ -721,15 +725,18 @@ function recipientList(value: string | undefined): string[] {
  * delivery, so a temporary provider failure never loses a lead.
  */
 export const submit = action({
-  args: applicationArgs,
+  args: { ...applicationArgs, challengeToken: v.optional(v.string()) },
   returns: applicationResult,
-  handler: async (ctx, args): Promise<ApplicationResult> => {
+  handler: async (ctx, input): Promise<ApplicationResult> => {
+    const { challengeToken, ...args } = input;
     // A hidden field catches unsophisticated automated form submissions. It
     // intentionally returns the same generic success shape without creating
     // a lead, logging raw input, or revealing which field was detected.
     if (args.website?.trim()) {
       return { applicationId: crypto.randomUUID(), status: "pending", notificationStatus: "pending", submittedAt: new Date().toISOString(), duplicate: false };
     }
+    // Mandatory when TURNSTILE_SECRET_KEY is set; nothing happens otherwise.
+    await requireChallenge(challengeToken);
     const created = await ctx.runMutation(internal.gymApplications.create, args);
     if ("platformBusy" in created) {
       // The form shows "temporarily unavailable, email RIVET".

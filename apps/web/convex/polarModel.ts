@@ -202,6 +202,8 @@ export interface CardChargeInput {
   amountMinor: number;
   onboardingFeeMinor?: number;
   websiteMinor?: number;
+  /** The reactivation fee line: JOD converted at the peg like any line that is not the list price. */
+  reactivationFeeMinor?: number;
   /** The whole promo discount on the invoice. */
   discountMinor?: number;
   /** Credit for the unused days of an upgraded term. */
@@ -243,7 +245,7 @@ export function cardChargeFor(input: CardChargeInput): CardCharge | undefined {
       cents += filsToUsdCents(line.amountMinor);
     }
   }
-  for (const [amount, sign] of [[wholeOr0(input.onboardingFeeMinor), 1], [wholeOr0(input.websiteMinor), 1], [wholeOr0(input.discountMinor), -1], [wholeOr0(input.creditMinor), -1]] as const) {
+  for (const [amount, sign] of [[wholeOr0(input.onboardingFeeMinor), 1], [wholeOr0(input.websiteMinor), 1], [wholeOr0(input.reactivationFeeMinor), 1], [wholeOr0(input.discountMinor), -1], [wholeOr0(input.creditMinor), -1]] as const) {
     if (amount === 0) continue;
     jod += sign * amount;
     cents += sign * filsToUsdCents(amount);
@@ -410,7 +412,7 @@ export function isLiveCardState(state: CardAutoPayState | undefined): boolean {
 }
 
 function hasOneTimeCharges(invoice: Record<string, unknown>): boolean {
-  return ["onboardingFeeMinor", "websiteMinor", "creditMinor", "discountMinor", "subscriptionDiscountMinor"].some((key) => wholeOr0(invoice[key]) > 0);
+  return ["onboardingFeeMinor", "websiteMinor", "reactivationFeeMinor", "creditMinor", "discountMinor", "subscriptionDiscountMinor"].some((key) => wholeOr0(invoice[key]) > 0);
 }
 
 export type CardAvailability =

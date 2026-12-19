@@ -8,7 +8,7 @@ import BillingPage from "./page";
 const state = vi.hoisted(() => ({
   snapshot: undefined as PlatformSnapshot | undefined,
   download: vi.fn(),
-  mutations: [] as Array<{ isPending: boolean; mutate: ReturnType<typeof vi.fn> }>,
+  mutations: [] as Array<{ isPending: boolean; mutate: ReturnType<typeof vi.fn>; fn?: (api: unknown, input: never) => unknown; options?: { successMessage?: string } }>,
 }));
 
 vi.mock("@/lib/exports/download", () => ({ downloadTextFile: state.download }));
@@ -26,8 +26,8 @@ vi.mock("@/lib/providers/experience-provider", () => ({
 vi.mock("@/lib/hooks/use-api", () => ({
   // The payment details panel reads the console's commerce view; these tests leave it loading.
   useApiQuery: () => ({ data: undefined, isLoading: true, isError: false, refetch: vi.fn() }),
-  useApiMutation: () => {
-    const mutation = { isPending: false, mutate: vi.fn() };
+  useApiMutation: (fn: (api: unknown, input: never) => unknown, options?: { successMessage?: string }) => {
+    const mutation = { isPending: false, mutate: vi.fn(), fn, options };
     state.mutations.push(mutation);
     return mutation;
   },
@@ -204,6 +204,27 @@ describe("BillingPage", () => {
     await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "تسجيل كمدفوعة" }));
     const payment = state.mutations.find((mutation) => mutation.mutate.mock.calls.length > 0);
     expect(payment?.mutate).toHaveBeenCalledWith({ invoiceId: "INV-LATE", reference: "حوالة-٧١", reason: "تأكيد الحوالة البنكية." });
+  });
+
+  it("waives a reactivation fee only with a reason, through the operator API, and says it is done", async () => {
+    const user = userEvent.setup();
+    state.snapshot = snapshot([invoice({ id: "INV-FEE", status: "past_due", amountMinor: 199_000, reactivationFeeMinor: 50_000 })]);
+    render(<BillingPage />);
+    await user.click(screen.getByRole("button", { name: "More actions for invoice INV-FEE" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Waive reactivation fee" }));
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText(/Waive the reactivation fee on/)).toBeInTheDocument();
+    const confirm = within(dialog).getByRole("button", { name: "Waive reactivation fee" });
+    expect(confirm).toBeDisabled();
+    await user.type(within(dialog).getByRole("textbox"), "  Paid by cash at the desk  ");
+    expect(confirm).toBeEnabled();
+    await user.click(confirm);
+    const waive = state.mutations.find((mutation) => mutation.mutate.mock.calls.length > 0);
+    expect(waive?.mutate).toHaveBeenCalledWith({ invoiceId: "INV-FEE", reason: "Paid by cash at the desk" });
+    const api = { waivePlatformInvoiceReactivationFee: vi.fn() };
+    waive?.fn?.(api, { invoiceId: "INV-FEE", reason: "Paid by cash at the desk" } as never);
+    expect(api.waivePlatformInvoiceReactivationFee).toHaveBeenCalledWith("INV-FEE", "Paid by cash at the desk");
+    expect(waive?.options?.successMessage).toBe("Reactivation fee waived");
   });
 
   it("does not offer Mark paid while payment details a gym sent are waiting", async () => {

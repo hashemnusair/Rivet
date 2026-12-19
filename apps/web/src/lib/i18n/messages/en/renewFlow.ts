@@ -56,7 +56,7 @@ export const renewFlow = {
     discountHint: "You can't give discounts",
     discountReason: "Discount reason",
     discountReasonPlaceholder: "For example: Corporate rate",
-    needsApproval: "This discount is over your limit. A manager will need to approve it.",
+    needsApproval: "This discount is over your limit. It will be flagged for review.",
     collectNow: "Collect payment now",
     payAmountHint: "Leave empty to collect the full total.",
     paymentLaterFuture: "You can take this payment once the new membership starts.",

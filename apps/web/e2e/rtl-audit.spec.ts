@@ -37,7 +37,6 @@ const SCREENS: Array<{ name: string; path: string; persona: Persona }> = [
   { name: "crm-queues", path: "/crm/queues", persona: "Sales" },
   { name: "audit", path: "/audit", persona: "Owner" },
   { name: "checklists", path: "/checklists", persona: "Owner" },
-  { name: "automations", path: "/automations", persona: "Owner" },
   { name: "support", path: "/support", persona: "Owner" },
   { name: "exports", path: "/exports", persona: "Owner" },
   { name: "settings", path: "/settings", persona: "Owner" },

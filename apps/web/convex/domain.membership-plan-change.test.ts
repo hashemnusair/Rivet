@@ -116,6 +116,8 @@ describe("desk rules for renewals", () => {
     await expect(cancel()).rejects.toThrow(/Refund the advance/);
     await change({ allowRenewalPrepayment: false });
     await expect(owner.mutation(api.domain.mutate, operation("payments.create", { ...payment, memberId: "member-next", chargeId: term.charge.id, idempotencyKey: "deposit-002" }))).rejects.toThrow(/collectible/);
+    // Reviews are off by default; this gym has switched them on, so the large refund is flagged.
+    await owner.mutation(api.domain.mutate, operation("settings.approvalReview", { required: true, reviewerRole: "owner" }));
     await owner.mutation(api.domain.mutate, operation("payments.refund", { paymentId: term.payment.id, amount: payment.amount, reason: "Return unused advance", idempotencyKey: "deposit-return-001" }));
     const audit = await t.run(ctx => ctx.db.query("auditEvents").collect());
     expect(audit.find(event => event.action === "payment.refund")).toMatchObject({ approvalStatus: "pending" });

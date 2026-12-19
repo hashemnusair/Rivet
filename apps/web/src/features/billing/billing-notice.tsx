@@ -9,6 +9,7 @@ import type { BillingNotice } from "@/lib/domain/types";
 import { useFormat } from "@/lib/i18n/format";
 import { useLocale } from "@/lib/i18n/provider";
 import { useApp } from "@/lib/providers/app-providers";
+import { useReactivationFeeText } from "./invoice-lines";
 import { cn } from "@/lib/utils/cn";
 
 function useNoticeCopy(notice: BillingNotice) {
@@ -17,6 +18,7 @@ function useNoticeCopy(notice: BillingNotice) {
   const amount = notice.amountMinor === undefined ? "" : isolateLtr(f.money({ amount: notice.amountMinor, currency: notice.currency ?? "JOD" }));
   const id = isolateLtr(notice.invoiceId);
   const [shownAt] = useState(() => Date.now());
+  const fee = useReactivationFeeText();
   if (notice.state === "payment_sent") return { title: t("commerce.notice.paymentSent.title"), body: t("commerce.notice.paymentSent.body", { id }) };
   if (notice.state === "last_day") return { title: t("commerce.notice.lastDay.title"), body: t("commerce.notice.lastDay.body", { id, amount }) };
   // The stop date is the first day RIVET may stop access. Once it has passed
@@ -25,12 +27,12 @@ function useNoticeCopy(notice: BillingNotice) {
   if (notice.cardFailed) {
     return {
       title: t("commerce.notice.cardFailed.title"),
-      body: stopPassed ? t("commerce.notice.overdue.bodyStopPassed", { id, amount }) : t("commerce.notice.cardFailed.body", { id, amount, date: f.date(notice.accessEndsAt) }),
+      body: stopPassed ? t("commerce.notice.overdue.bodyStopPassed", { id, amount, fee }) : t("commerce.notice.cardFailed.body", { id, amount, fee, date: f.date(notice.accessEndsAt) }),
     };
   }
   return {
     title: t("commerce.notice.overdue.title"),
-    body: stopPassed ? t("commerce.notice.overdue.bodyStopPassed", { id, amount }) : t("commerce.notice.overdue.body", { id, amount, date: f.date(notice.accessEndsAt) }),
+    body: stopPassed ? t("commerce.notice.overdue.bodyStopPassed", { id, amount, fee }) : t("commerce.notice.overdue.body", { id, amount, fee, date: f.date(notice.accessEndsAt) }),
   };
 }
 

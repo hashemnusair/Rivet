@@ -35,11 +35,11 @@ import {
   type RequestArgs,
   membershipInvitationAccepted,
 } from "./security";
-import { DEFAULT_ROLE_DEFINITIONS, PERMISSIONS, PERMISSION_CATALOG_VERSION, roleDiscountLimit, rolePermissions, toFrontendRole } from "./permissions";
+import { canReviewApprovals, DEFAULT_ROLE_DEFINITIONS, PERMISSIONS, PERMISSION_CATALOG_VERSION, roleDiscountLimit, rolePermissions, toFrontendRole } from "./permissions";
 import { approvalPermissionForAction, countsAsActiveSubscriber, dashboardRevenueSummary, deriveServerMembershipStatus, duplicateMemberMatches, formatPaymentAuditEntityLabel, isValidMinorUnit, marketingPreference, paymentAllocation, refundAllocation, trialTransitionAllowed } from "./invariants";
 import { buildCustomerProfileDraft, customerProfileOwnership, findCustomerProfileByUserId } from "./customer";
 import { buildPlatformGymDetail } from "./platformGymDetail";
-import { addCalendarMonths, billingAnchorDayOf, DAY_MS, PAYMENT_TERM_DAYS, termChange, termEnd, fundedSubscriptionValue } from "./subscriptionTerm";
+import { addCalendarMonths, billingAnchorDayOf, DAY_MS, PAYMENT_TERM_DAYS, termChange, termEnd, fundedSubscriptionValue, withoutReactivationFee } from "./subscriptionTerm";
 import { buildPlatformOverview } from "./platformOverview";
 import { varianceApprovalStatusForAmount, varianceAuditApprovalStatusForAmount } from "./reconciliation";
 import { logRedactedServerError } from "./telemetry";
@@ -1053,6 +1053,10 @@ export async function settlePlatformInvoicePayment(ctx: MutationCtx, input: {
   };
   const current = data(record.data);
   const claim = data(current.paymentClaim);
+  // Details sent for the amount before a reactivation fee was added do not cover the invoice now.
+  if (payer.kind === "admin" && claim.status === "submitted" && numberValue(current.reactivationFeeMinor) > 0 && typeof claim.amountMinor === "number" && claim.amountMinor !== current.amountMinor) {
+    domainError("CONFLICT", "These payment details were sent before the reactivation fee was added. Send them back so the gym can pay the new total.", { correlationId });
+  }
   let updated: Data = {
     ...current,
     status: "paid",
@@ -1775,13 +1779,25 @@ async function settingsRecord(ctx: ReadContext, actor: ActorContext): Promise<Do
     .unique();
 }
 
+/** Whether big discounts and refunds are flagged for review, and the stored role that reviews them. */
+async function approvalReviewOf(ctx: ReadContext, actor: ActorContext): Promise<{ required: boolean; reviewerRole: OrganizationRole }> {
+  const value = data((await settingsData(ctx, actor)).approvalReview);
+  const key = stringValue(value.reviewerRole, "owner");
+  const normalized = key === "salesperson" ? "sales" : key;
+  const reviewerRole = Object.prototype.hasOwnProperty.call(DEFAULT_ROLE_DEFINITIONS, normalized) ? (normalized as OrganizationRole) : "owner";
+  return { required: value.required === true, reviewerRole };
+}
+
 async function settingsData(ctx: ReadContext, actor: ActorContext): Promise<Data> {
   const record = await settingsRecord(ctx, actor);
   const current = data(record?.data);
   const operational = data(current.operationalPolicies);
+  const approvalReview = data(current.approvalReview);
   return {
     paymentMethods: current.paymentMethods ?? DEFAULT_PAYMENT_METHODS,
     notifications: current.notifications ?? DEFAULT_NOTIFICATIONS,
+    // Off unless the gym switched it on. A missing value is off, for every existing gym.
+    approvalReview: { required: approvalReview.required === true, reviewerRole: typeof approvalReview.reviewerRole === "string" && approvalReview.reviewerRole ? approvalReview.reviewerRole : "owner" },
     operationalPolicies: {
       entry: { ...DEFAULT_OPERATIONAL_POLICIES.entry, ...data(operational.entry) },
       membership: { ...DEFAULT_OPERATIONAL_POLICIES.membership, ...data(operational.membership) },
@@ -6891,6 +6907,7 @@ async function queryData(ctx: QueryCtx, operation: string, input: Data, request:
         lines: invoice.lines,
         addOns: invoice.addOns,
         onboardingFeeMinor: typeof invoice.onboardingFeeMinor === "number" ? invoice.onboardingFeeMinor : undefined,
+        reactivationFeeMinor: typeof invoice.reactivationFeeMinor === "number" ? invoice.reactivationFeeMinor : undefined,
         creditMinor: typeof invoice.creditMinor === "number" ? invoice.creditMinor : undefined,
         creditDays: typeof invoice.creditDays === "number" ? invoice.creditDays : undefined,
         status: optionalString(invoice.status),
@@ -7233,6 +7250,7 @@ async function queryData(ctx: QueryCtx, operation: string, input: Data, request:
         roles: await roleViews(ctx, actor),
         notifications: settings.notifications,
         operationalPolicies: settings.operationalPolicies,
+        approvalReview: settings.approvalReview,
         workspace: await workspaceAccessData(ctx, actor),
       };
     }
@@ -8990,7 +9008,9 @@ async function createMembershipMutation(
     requireReason(input.discountReason, actor.correlationId, "discountReason");
   }
   const roleDefinition = await ctx.db.query("roleDefinitions").withIndex("by_organization_role", (q) => q.eq("organizationId", actor.organization._id).eq("role", actor.role)).unique();
-  const approvalPending = discount > roleDiscountLimit(actor.role, roleDefinition?.discountLimitMinor);
+  const overDiscountLimit = discount > roleDiscountLimit(actor.role, roleDefinition?.discountLimitMinor);
+  // Over the limit only asks for a review when the gym switched reviews on. The discount is audited either way.
+  const approvalPending = overDiscountLimit && (await approvalReviewOf(ctx, actor)).required;
   const operation = options.operation ?? (previousMembershipId ? "renewal" : "sale");
   const idempotencyKey = optionalString(input.idempotencyKey);
   const requestHash = idempotencyKey ? JSON.stringify({ input, previousMembershipId, options }) : undefined;
@@ -9041,7 +9061,7 @@ async function createMembershipMutation(
     createdAt: isoNow(),
   }] : [];
   const membership = await insertRecord(ctx, actor, "membership", {
-    id: membershipId, organizationId: publicOrganizationId(actor.organization), memberId: memberData.id, planId: planData.id, homeBranchId: stringValue(memberData.homeBranchId), startDate, endDate, totalVisits: stringValue(planData.kind) === "visits" ? numberValue(planData.visitAllowance) : undefined, remainingVisits: stringValue(planData.kind) === "visits" ? numberValue(planData.visitAllowance) : undefined, salePrice: money(price, actor.organization.currency), discount: money(discount, actor.organization.currency), discountReason: optionalString(input.discountReason), discountApprovalStatus: discount > 0 ? (approvalPending ? "pending" : "approved") : "none", soldById: publicUserId(actor.user), previousMembershipId, frozenDaysUsed: 0, freezes: [], adjustments, createdAt: isoNow(),
+    id: membershipId, organizationId: publicOrganizationId(actor.organization), memberId: memberData.id, planId: planData.id, homeBranchId: stringValue(memberData.homeBranchId), startDate, endDate, totalVisits: stringValue(planData.kind) === "visits" ? numberValue(planData.visitAllowance) : undefined, remainingVisits: stringValue(planData.kind) === "visits" ? numberValue(planData.visitAllowance) : undefined, salePrice: money(price, actor.organization.currency), discount: money(discount, actor.organization.currency), discountReason: optionalString(input.discountReason), discountApprovalStatus: discount > 0 ? (approvalPending ? "pending" : overDiscountLimit ? "none" : "approved") : "none", soldById: publicUserId(actor.user), previousMembershipId, frozenDaysUsed: 0, freezes: [], adjustments, createdAt: isoNow(),
   }, { branchId: stringValue(memberData.homeBranchId), memberPublicId: memberData.id });
   await grantIncludedPtCredits(ctx, actor, membership, planData);
   const total = price - discount;
@@ -9065,7 +9085,7 @@ async function createMembershipMutation(
   if (priceOverride) await insertAudit(ctx, actor, { category: "payments", action: "membership.price_override", entityType: "membership", entityId: membership.id, entityLabel: `${memberData.fullName} · ${memberData.memberNumber}`, summary: `Price override: ${actor.organization.currency} ${formatMinorUnits(price, actor.organization.currency)}`, reason: stringValue(input.overrideReason), before: { price: amountOf(planData.basePrice) }, after: { price }, branchId: memberData.homeBranchId });
   if (quotedPrice !== undefined && quotedPrice !== amountOf(planData.basePrice)) await insertAudit(ctx, actor, { category: "payments", action: "membership.price_override", entityType: "membership", entityId: membership.id, entityLabel: `${memberData.fullName} · ${memberData.memberNumber}`, summary: `Day pass at its booked price: ${actor.organization.currency} ${formatMinorUnits(price, actor.organization.currency)}`, reason: "The price quoted when the day pass was booked", before: { price: amountOf(planData.basePrice) }, after: { price }, branchId: memberData.homeBranchId });
   if (dateOverride) await insertAudit(ctx, actor, { category: "memberships", action: "membership.date_override", entityType: "membership", entityId: membership.id, entityLabel: `${memberData.fullName} · ${memberData.memberNumber}`, summary: `Start date overridden to ${startDate}`, reason: stringValue(input.overrideReason), before: { startDate: options.standardStartDate }, after: { startDate }, branchId: memberData.homeBranchId });
-  if (discount > 0) await insertAudit(ctx, actor, { category: "payments", action: "membership.discount", entityType: "membership", entityId: membership.id, entityLabel: `${memberData.fullName} · ${memberData.memberNumber}`, summary: `Discount applied: ${actor.organization.currency} ${formatMinorUnits(discount, actor.organization.currency)}`, reason: stringValue(input.discountReason), before: { price, discount: 0, approvalStatus: "none" }, after: { price, discount, approvalStatus: approvalPending ? "pending" : "approved" }, approvalStatus: approvalPending ? "pending" : "approved", branchId: memberData.homeBranchId });
+  if (discount > 0) await insertAudit(ctx, actor, { category: "payments", action: "membership.discount", entityType: "membership", entityId: membership.id, entityLabel: `${memberData.fullName} · ${memberData.memberNumber}`, summary: `Discount applied: ${actor.organization.currency} ${formatMinorUnits(discount, actor.organization.currency)}`, reason: stringValue(input.discountReason), before: { price, discount: 0, approvalStatus: "none" }, after: { price, discount, approvalStatus: approvalPending ? "pending" : overDiscountLimit ? "none" : "approved" }, approvalStatus: approvalPending ? "pending" : overDiscountLimit ? undefined : "approved", branchId: memberData.homeBranchId });
   await insertAudit(ctx, actor, { category: "memberships", action: operation === "plan_change" ? "membership.plan_change" : renewal ? "membership.renew" : "membership.sale", entityType: "membership", entityId: membership.id, entityLabel: `${memberData.fullName} · ${memberData.memberNumber}`, summary: `${stringValue(planData.name)} — ${actor.organization.currency} ${formatMinorUnits(total, actor.organization.currency)}${operation === "plan_change" ? " · no proration" : ""}`, reason: options.reason, before: operation === "plan_change" ? { planId: options.previousPlanId } : undefined, after: { startDate: membership.startDate, endDate: membership.endDate, total, planId: planData.id }, branchId: memberData.homeBranchId });
   let payment: Data | undefined;
   let receipt: Data | undefined;
@@ -11212,6 +11232,33 @@ async function mutationData(ctx: MutationCtx, operation: string, input: Data, re
       after: { gymId, amountMinor, currency, dueAt: invoice.dueAt, periodStart: invoice.periodStart, periodEnd: invoice.periodEnd, status: "draft" },
     });
     return invoice;
+  }
+
+  if (operation === "platform.invoice.reactivation_fee.waive") {
+    // Owner decision, 19 December 2026: the operator may waive the reactivation fee of an unpaid invoice.
+    const admin = await requirePlatformAdmin(ctx, request.correlationId);
+    const invoiceId = recordId(input.invoiceId);
+    const record = await ctx.db.query("domainRecords").withIndex("by_entity_type_public_id", (q) => q.eq("entityType", "platformInvoice").eq("publicId", invoiceId)).unique();
+    if (!record) domainError("NOT_FOUND", "Invoice not found.", { correlationId: admin.correlationId });
+    const current = data(record.data);
+    if (!["open", "past_due", "failed"].includes(stringValue(current.status))) domainError("VALIDATION_ERROR", "Only an unpaid invoice can have its reactivation fee waived.", { correlationId: admin.correlationId });
+    requireReason(input.reason, admin.correlationId);
+    if (numberValue(current.reactivationFeeMinor) <= 0) domainError("CONFLICT", "This invoice has no reactivation fee.", { correlationId: admin.correlationId });
+    if (submittedPayment(current)) domainError("CONFLICT", "Confirm or return the submitted payment before waiving the reactivation fee.", { correlationId: admin.correlationId });
+    const updated = withoutReactivationFee(current, isoNow());
+    if (!updated) domainError("CONFLICT", "This invoice has no reactivation fee.", { correlationId: admin.correlationId });
+    await ctx.db.patch(record._id, { data: updated, updatedAt: Date.now() });
+    await insertPlatformAudit(ctx, admin, {
+      action: "invoice.reactivation_fee.waived",
+      entityType: "platform_invoice",
+      entityPublicId: invoiceId,
+      entityLabel: invoiceId,
+      summary: "Waived the reactivation fee on a platform invoice",
+      reason: input.reason.trim(),
+      before: { amountMinor: current.amountMinor, reactivationFeeMinor: current.reactivationFeeMinor, status: current.status },
+      after: { amountMinor: updated.amountMinor, reactivationFeeMinor: 0, status: updated.status },
+    });
+    return { id: record.publicId, ...updated };
   }
 
   if (["platform.invoice.issue", "platform.invoice.past_due", "platform.invoice.payment", "platform.invoice.void"].includes(operation)) {
@@ -13606,11 +13653,13 @@ async function mutationData(ctx: MutationCtx, operation: string, input: Data, re
         });
       }
       const reviewThreshold = numberValue(data(data((await settingsData(ctx, actor)).operationalPolicies).membership).refundReviewThresholdMinor, DEFAULT_GYM_RULES.refundReviewThresholdMinor);
-      await insertAudit(ctx, actor, { category: "payments", action: "payment.refund", entityType: "payment", entityId: original.id, entityLabel: await paymentAuditEntityLabel(ctx, actor, original), summary: `Refunded ${actor.organization.currency} ${formatMinorUnits(amount, actor.organization.currency)}`, reason: stringValue(input.reason), before: { paymentStatus: original.status }, after: { paymentStatus: updatedStatus, refunded: alreadyRefunded + amount }, approvalStatus: amount > reviewThreshold ? "pending" : "approved", branchId: optionalString(original.branchId) });
+      const refundReview = await approvalReviewOf(ctx, actor);
+      await insertAudit(ctx, actor, { category: "payments", action: "payment.refund", entityType: "payment", entityId: original.id, entityLabel: await paymentAuditEntityLabel(ctx, actor, original), summary: `Refunded ${actor.organization.currency} ${formatMinorUnits(amount, actor.organization.currency)}`, reason: stringValue(input.reason), before: { paymentStatus: original.status }, after: { paymentStatus: updatedStatus, refunded: alreadyRefunded + amount }, approvalStatus: amount > reviewThreshold ? (refundReview.required ? "pending" : undefined) : "approved", branchId: optionalString(original.branchId) });
       await insertTimeline(ctx, actor, { memberId: original.memberId, branchId: original.branchId, type: "payment_refunded", title: `Payment refunded — ${actor.organization.currency} ${formatMinorUnits(amount, actor.organization.currency)}`, titleMessage: systemMessage("communicationCompletion.timeline.paymentRefunded", { amount: { amountMinor: amount, currency: actor.organization.currency } }), body: stringValue(input.reason), actorId: publicUserId(actor.user), actorName: actor.user.fullName });
       await ctx.db.insert("idempotencyRecords", { organizationId: actor.organization._id, operation: "payment.refund", key: idempotencyKey, requestHash, result: { receiptId: receipt.id, paymentId: refund.id }, createdAt: Date.now(), expiresAt: Date.now() + 86_400_000 * 365 });
       const refundBranch = optionalString(original.branchId) ? await branchByPublicId(ctx, actor.organization._id, stringValue(original.branchId)) : null;
-      await notifyOrganizationRoles(ctx, { organizationId: actor.organization._id, branchId: refundBranch?._id, roles: ["owner", "manager"], kind: "refund_review", title: "Payment refund recorded", body: `${actor.organization.currency} ${formatMinorUnits(amount, actor.organization.currency)} · ${actor.user.fullName}`, titleMessage: systemMessage("communicationCompletion.notifications.refundRecorded"), bodyMessage: systemMessage("communicationCompletion.notifications.facts2", { a: { amountMinor: amount, currency: actor.organization.currency }, b: actor.user.fullName }), href: `/payments/receipts/${receipt.id}`, dedupeKey: `refund:${refund.id}` });
+      // Nobody is notified unless the gym switched reviews on; the refund is audited and on the member timeline either way.
+      if (refundReview.required) await notifyOrganizationRoles(ctx, { organizationId: actor.organization._id, branchId: refundBranch?._id, roles: [refundReview.reviewerRole], kind: "refund_review", title: "Payment refund recorded", body: `${actor.organization.currency} ${formatMinorUnits(amount, actor.organization.currency)} · ${actor.user.fullName}`, titleMessage: systemMessage("communicationCompletion.notifications.refundRecorded"), bodyMessage: systemMessage("communicationCompletion.notifications.facts2", { a: { amountMinor: amount, currency: actor.organization.currency }, b: actor.user.fullName }), href: `/payments/receipts/${receipt.id}`, dedupeKey: `refund:${refund.id}` });
       return await receiptDetail(ctx, actor, receipt.id);
     }
     case "payments.void": {
@@ -13912,6 +13961,23 @@ async function mutationData(ctx: MutationCtx, operation: string, input: Data, re
       await insertAudit(ctx, actor, { category: "settings", action: "settings.operational_email.update", entityType: "organization", entityId: publicOrganizationId(actor.organization), entityLabel: actor.organization.name, summary: `Enabled ${enabledKinds.length} gym-controlled service email type${enabledKinds.length === 1 ? "" : "s"}`, reason: reason || undefined, before: { enabledKinds: existing?.enabledKinds ?? [] }, after: { enabledKinds } });
       const providerConfigured = Boolean(process.env.RESEND_API_KEY?.trim() && process.env.RESEND_FROM_EMAIL?.trim());
       return { enabledKinds, availableKinds: [...GYM_CONTROLLED_OPERATIONAL_EMAIL_KINDS], configurableKinds: [...GYM_CONTROLLED_OPERATIONAL_EMAIL_KINDS], mandatoryPlatformKinds: [...MANDATORY_PLATFORM_EMAIL_KINDS], liveWorkerEnabled: resolveEmailMode().mode !== "off" && providerConfigured, deliveryMode: resolveEmailMode().mode, deliveryModeSource: resolveEmailMode().source, deliveryModeWarning: resolveEmailMode().warning, providerConfigured, webhookConfigured: Boolean(process.env.RESEND_WEBHOOK_SECRET?.trim()), ownerConfirmed: true, ownerConfirmedAt: utcIso(now), ownerConfirmedBy: actor.user.fullName, updatedAt: utcIso(now), updatedBy: actor.user.fullName, reason: reason || undefined };
+    }
+    case "settings.approvalReview": {
+      requirePermission(actor, "settings.manage");
+      if (typeof input.required !== "boolean") domainError("VALIDATION_ERROR", "Choose whether discounts and refunds need a review.", { correlationId: actor.correlationId });
+      const reviewerRole = roleFromFrontend(input.reviewerRole);
+      const definition = await ctx.db.query("roleDefinitions").withIndex("by_organization_role", (q) => q.eq("organizationId", actor.organization._id).eq("role", reviewerRole)).unique();
+      const effective = rolePermissions(reviewerRole, definition?.permissions, definition?.catalogVersion);
+      if (!canReviewApprovals(effective)) domainError("VALIDATION_ERROR", "Choose a role that can review discounts and refunds.", { message: { key: "apiErrors.reviewerRoleInvalid" }, fieldErrors: { reviewerRole: ["Choose a role that can review discounts and refunds."] }, correlationId: actor.correlationId });
+      const settings = await settingsRecord(ctx, actor);
+      const current = await approvalReviewOf(ctx, actor);
+      const before = { required: current.required, reviewerRole: frontendRole(current.reviewerRole) };
+      const after = { required: input.required, reviewerRole: frontendRole(reviewerRole) };
+      const value = { ...(settings ? data(settings.data) : {}), approvalReview: after };
+      if (settings) await patchRecord(ctx, actor, settings, value);
+      else await insertRecord(ctx, actor, "settings", { id: "settings", ...value });
+      await insertAudit(ctx, actor, { category: "settings", action: "settings.approval_review", entityType: "organization", entityId: publicOrganizationId(actor.organization), entityLabel: actor.organization.name, summary: input.required ? "Discounts and refunds now need a review" : "Discounts and refunds no longer need a review", before, after });
+      return await settingsView(ctx, actor);
     }
     case "settings.operationalPolicies": {
       requirePermission(actor, "settings.manage");
@@ -14222,7 +14288,7 @@ async function settingsView(ctx: ReadContext, actor: ActorContext): Promise<Data
   const settings = await settingsData(ctx, actor);
   const branches = await accessibleBranches(ctx, actor);
   const brand = await brandKitView(ctx, actor.organization);
-  return { organization: { ...organizationView(actor.organization), brand }, brand, branches: branches.map((branch) => branchView(branch, publicOrganizationId(actor.organization))), paymentMethods: settings.paymentMethods, roles: await roleViews(ctx, actor), notifications: settings.notifications, operationalPolicies: settings.operationalPolicies, workspace: await workspaceAccessData(ctx, actor) };
+  return { organization: { ...organizationView(actor.organization), brand }, brand, branches: branches.map((branch) => branchView(branch, publicOrganizationId(actor.organization))), paymentMethods: settings.paymentMethods, roles: await roleViews(ctx, actor), notifications: settings.notifications, operationalPolicies: settings.operationalPolicies, approvalReview: settings.approvalReview, workspace: await workspaceAccessData(ctx, actor) };
 }
 
 function briefErrorCode(error: unknown): string | undefined {
@@ -14740,9 +14806,12 @@ async function dashboardData(ctx: QueryCtx, actor: ActorContext, input: Data, op
   }
 
   if (hasPermission(actor, "audit.read")) {
+    // With reviews on, a request goes to the chosen role (and the owner). Requests already pending stay visible to everyone who can read the log.
+    const reviewSetting = await approvalReviewOf(ctx, actor);
+    const reviewsRequestsHere = !reviewSetting.required || actor.role === "owner" || actor.role === reviewSetting.reviewerRole;
     for (const event of audits) {
       const eventBranchId = event.branchId ? await publicBranchIdFromId(ctx, actor.organization._id, event.branchId) : undefined;
-      if (event.approvalStatus !== "pending" || reviewedApprovalIds.has(event.publicId) || !queueBranchVisible(eventBranchId) || event.action === "shift.close_variance") continue;
+      if (!reviewsRequestsHere || event.approvalStatus !== "pending" || reviewedApprovalIds.has(event.publicId) || !queueBranchVisible(eventBranchId) || event.action === "shift.close_variance") continue;
       queueItems.push({
         id: `approval:${event.publicId}`,
         kind: "approval",

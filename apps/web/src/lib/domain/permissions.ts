@@ -176,6 +176,11 @@ export function canAny(userPermissions: string[], permissions: Permission[]): bo
   return permissions.some((p) => userPermissions.includes(p));
 }
 
+/** A role can review discounts and refunds only if it can read the activity log and decide both kinds. Same rule on the server. */
+export function canReviewApprovals(permissions: readonly string[]): boolean {
+  return permissions.includes("audit.read") && permissions.includes("payments.discount") && permissions.includes("payments.refund");
+}
+
 /** True when the actor must request approval for this discount amount. */
 export function discountNeedsApproval(
   roles: RoleDefinition[],

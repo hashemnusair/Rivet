@@ -38,4 +38,14 @@ describe("CommandPalette remote search", () => {
     await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
     expect((await screen.findAllByText(/Lina/i)).length).toBeGreaterThan(0);
   });
+
+  it("has no Automations entry, listed or found by search, while Automations is off", async () => {
+    const user = userEvent.setup();
+    await renderWithApp(<CommandPalette open onOpenChange={() => undefined} />);
+    await screen.findByRole("combobox", { name: "Global search" });
+    expect(screen.queryByText(/automation/i)).not.toBeInTheDocument();
+    await user.type(screen.getByRole("combobox", { name: "Global search" }), "automation");
+    await waitFor(() => expect(screen.queryByText(/Searching/i)).not.toBeInTheDocument());
+    expect(screen.queryByRole("option", { name: /automation/i })).not.toBeInTheDocument();
+  });
 });

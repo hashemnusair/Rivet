@@ -25,6 +25,7 @@ import {
 } from "@/lib/public/pricing";
 import { localizedPublicPlanFeatures, formatPublicJod } from "@/components/public/public-plan-copy";
 import { FirstPaymentOptions } from "./first-payment-options";
+import { TurnstileChallenge, turnstileSiteKey } from "@/components/public/turnstile-challenge";
 import { latinDigits } from "@/lib/utils/text";
 import { cn } from "@/lib/utils/cn";
 
@@ -32,6 +33,9 @@ import { cn } from "@/lib/utils/cn";
 const APPLICATIONS_BUSY_REASON = "applications_busy";
 /** `submit` answers with this field error on `promoCode` when the code could not be checked. */
 const PROMO_CHECK_UNAVAILABLE = "check_unavailable";
+/** `submit` answers with these `details.reason` values when the bot check is refused or cannot run. */
+const CHALLENGE_FAILED_REASON = "challenge_failed";
+const CHALLENGE_UNAVAILABLE_REASON = "challenge_unavailable";
 
 // Keep the edit capability out of URLs and persistent storage. A visitor
 // who disables session storage can still apply and contact us for changes.
@@ -93,6 +97,8 @@ export default function GymApplicationPage() {
   const [hydrated, setHydrated] = useState(false);
   const querySelectionApplied = useRef(false);
   const applicationRequestKeyRef = useRef<string | undefined>(undefined);
+  const challengeToken = useRef<string | undefined>(undefined);
+  const [challengeReset, setChallengeReset] = useState(0);
 
   useEffect(() => {
     if (querySelectionApplied.current) return;
@@ -124,6 +130,14 @@ export default function GymApplicationPage() {
       return;
     }
 
+    // Only when the site key is set. A token works once, so each attempt asks for a new one.
+    if (turnstileSiteKey() && !challengeToken.current) {
+      setBusy(false);
+      setFormError(t("publicCompletion.signup.challengeMissing"));
+      return;
+    }
+    const token = challengeToken.current;
+
     setErrors({});
     setFormError(undefined);
     setBusy(false);
@@ -142,6 +156,7 @@ export default function GymApplicationPage() {
         idempotencyKey: applicationRequestKeyRef.current ?? (applicationRequestKeyRef.current = crypto.randomUUID()),
         ...(typeof website === "string" && website.trim() ? { website: website.trim() } : {}),
         ...(websiteRequested ? { websiteRequested: true } : {}),
+        ...(token ? { challengeToken: token } : {}),
         ...(promo ? { promoCode: promo.code } : {}),
       });
       applicationRequestKeyRef.current = undefined;
@@ -149,7 +164,11 @@ export default function GymApplicationPage() {
     } catch (error) {
       // A code can stop working between checking it and sending the form.
       const promoReason = isApiError(error) ? error.sourceFieldErrors?.promoCode?.[0] : undefined;
-      if (isApiError(error) && error.details?.reason === APPLICATIONS_BUSY_REASON) {
+      const reason = isApiError(error) ? error.details?.reason : undefined;
+      if (reason === CHALLENGE_FAILED_REASON || reason === CHALLENGE_UNAVAILABLE_REASON) {
+        setBusy(reason === CHALLENGE_UNAVAILABLE_REASON);
+        setFormError(t(reason === CHALLENGE_UNAVAILABLE_REASON ? "publicCompletion.signup.challengeUnavailable" : "publicCompletion.signup.challengeFailed"));
+      } else if (isApiError(error) && error.details?.reason === APPLICATIONS_BUSY_REASON) {
         // Both platform caps: the visitor is asked to email RIVET instead.
         setBusy(true);
         setFormError(t("publicCompletion.signup.applicationsBusy"));
@@ -162,11 +181,12 @@ export default function GymApplicationPage() {
         setPromoError(promoReason as PromoUnavailableReason);
         document.getElementById("application-promo")?.focus();
       }
-      if (!(isApiError(error) && error.details?.reason === APPLICATIONS_BUSY_REASON) && promoReason !== PROMO_CHECK_UNAVAILABLE) {
+      if (reason !== CHALLENGE_FAILED_REASON && reason !== CHALLENGE_UNAVAILABLE_REASON && !(isApiError(error) && error.details?.reason === APPLICATIONS_BUSY_REASON) && promoReason !== PROMO_CHECK_UNAVAILABLE) {
         setFormError(isApiError(error) ? localizeApiError(error, locale).message : t("publicCompletion.signup.validation.submitFailed"));
       }
     } finally {
       setSubmitting(false);
+      setChallengeReset((n) => n + 1);
     }
   };
 
@@ -305,6 +325,7 @@ export default function GymApplicationPage() {
                   <div aria-hidden className="hidden lg:block" />
                   <div>
                     {formError ? <p className="mb-5 animate-settle border border-danger/30 bg-danger-bg px-3 py-2.5 text-[12.5px] text-danger" role="alert">{formError}{busy ? <>{" "}<a className="font-medium underline underline-offset-4" href={RIVET_CONTACT.emailHref}>{t("publicCompletion.signup.contactLink")}</a></> : null}</p> : null}
+                    <div className="mb-5"><TurnstileChallenge active locale={locale} resetKey={challengeReset} onToken={(token) => { challengeToken.current = token; }} /></div>
                     <div className="flex flex-wrap items-center gap-x-8 gap-y-5">
                       <Button type="submit" size="lg" loading={submitting || !hydrated} disabled={!hydrated || plans.length === 0} className="w-full sm:w-auto sm:min-w-64">{t("marketing.actions.applyShort")}{" "}<ArrowRight /></Button>
                       <p className="text-[12.5px] text-ink-3">{t("publicCompletion.signup.existingAccess")} <Link href="/login/gym" className="font-medium text-ink-2 underline underline-offset-4 hover:text-ink">{t("common.action.signIn")}</Link></p>

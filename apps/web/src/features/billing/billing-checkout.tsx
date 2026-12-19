@@ -9,7 +9,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { RestrictedAccessNav } from "./restricted-access-nav";
 import { useEffect, useState } from "react";
-import { InvoiceLines } from "@/features/billing/invoice-lines";
+import { InvoiceLines, useReactivationFeeText } from "@/features/billing/invoice-lines";
 import { PaymentProgress, type PaymentOutcome } from "@/features/billing/payment-progress";
 import { CardAutoPayStatus, CardPayOption, CardReturnNote, cardReturnFrom, type CardReturn } from "@/features/billing/card-payment";
 import { Button } from "@/components/ui/button";
@@ -181,6 +181,7 @@ function Checkout({ checkout, fullAccess, cardReturn }: { checkout: BillingCheck
   // The stop date is the first day access may stop; never promise a day already past.
   const [openedAt] = useState(() => Date.now());
   const stopPassed = checkout.accessEndsAt !== undefined && Date.parse(checkout.accessEndsAt) <= openedAt;
+  const reactivationFee = useReactivationFeeText();
 
   if (!invoice) {
     return (
@@ -245,7 +246,8 @@ function Checkout({ checkout, fullAccess, cardReturn }: { checkout: BillingCheck
           {invoice.firstPayment ? <p className="mt-4 text-[12.5px] leading-relaxed text-ink-3">{t("commerce.checkout.firstTerm", { cadence })}</p> : null}
           {upgradeTo ? <p className="mt-4 text-[12.5px] leading-relaxed text-ink-3">{t("commerce.checkout.upgradeTerm", { plan: isolate(upgradeTo) })}</p> : null}
           {upgradeTo && (invoice.creditMinor ?? 0) > 0 ? <p className="mt-4 text-[12.5px] leading-relaxed text-ink-3">{t("commerce.checkout.creditTiming")}</p> : null}
-          {checkout.accessEndsAt ? <p className="mt-4 text-[12.5px] leading-relaxed text-warning-deep">{stopPassed ? t("commerce.checkout.accessEndsPassed") : t("commerce.checkout.accessEnds", { date: f.date(checkout.accessEndsAt) })}</p> : null}
+          {checkout.accessEndsAt ? <p className="mt-4 text-[12.5px] leading-relaxed text-warning-deep">{stopPassed ? t("commerce.checkout.accessEndsPassed", { fee: reactivationFee }) : t("commerce.checkout.accessEnds", { date: f.date(checkout.accessEndsAt), fee: reactivationFee })}</p> : null}
+          {(invoice.reactivationFeeMinor ?? 0) > 0 ? <p className="mt-4 text-[12.5px] leading-relaxed text-ink-2" data-testid="reactivation-note">{t("commerce.checkout.reactivationNote", { fee: reactivationFee })}</p> : null}
         </aside>
       </div>
     </div>

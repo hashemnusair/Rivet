@@ -15,6 +15,7 @@ import { isolate, isolateLtr } from "../src/lib/i18n/bidi";
 import { communicationCompletion as enCommunication } from "../src/lib/i18n/messages/en/communicationCompletion";
 import { domain as enDomain } from "../src/lib/i18n/messages/en/domain";
 import { resolveBrandColor } from "./brand";
+import { REACTIVATION_FEE_MINOR } from "./subscriptionTerm";
 import { BRAND_CONTACT } from "./brandTokens";
 import { findPlan, isCurrentPlan, COMMERCIAL_TERMS_VERSION } from "./planCatalogue";
 
@@ -221,6 +222,10 @@ export type OperationalEmailFacts =
       type: "invoice"; invoiceNumber: string; amountMinor: number; currency: string; periodStart?: string; periodEnd?: string; dueAt?: string;
       /** A renewal's current paid term end, so the gym sees the pay-by date and the term end side by side. */
       termEndsAt?: string;
+      /** The first day access may stop if this unpaid renewal stays unpaid: the warning emails say a reactivation fee follows. */
+      accessEndsAt?: string;
+      /** The reactivation fee already added to this invoice (JOD 50 in fils). */
+      reactivationFeeMinor?: number;
       /** Set when a verified card charge paid the invoice; manual payments leave it unset. */
       paidBy?: "card";
       /** The card renewal failed and stayed unpaid 3 days after the renewal date: the suspension email says so. */
@@ -274,9 +279,29 @@ function factRows(facts: OperationalEmailFacts | undefined, language: Language, 
   ];
   if (facts.periodStart && facts.periodEnd) rows.push({ label: t("communicationCompletion.email.rows.period"), value: t("communicationCompletion.email.period", { start: format.date(facts.periodStart), end: format.date(facts.periodEnd) }) });
   if (facts.dueAt) rows.push({ label: t("communicationCompletion.email.rows.dueDate"), value: format.date(facts.dueAt) });
+  if (facts.reactivationFeeMinor) rows.push({ label: t("communicationCompletion.email.rows.reactivationFee"), value: money(facts.reactivationFeeMinor) });
   if (facts.termEndsAt) rows.push({ label: t("communicationCompletion.email.rows.termEnds"), value: format.date(facts.termEndsAt) });
   if (facts.paidBy === "card") rows.push({ label: t("communicationCompletion.email.rows.method"), value: t("domain.paymentMethod.card") });
   return rows;
+}
+
+/**
+ * The reactivation fee (owner decision 19 December 2026), said plainly before
+ * it happens and again once it was added. Warning emails give the day access
+ * stops (or that it can stop at any time once that day has passed); the
+ * suspension email says the fee is now on the invoice.
+ */
+function reactivationParagraph(kind: string, language: Language, timeZone: string, facts: OperationalEmailFacts | undefined, now = Date.now()): string[] {
+  if (facts?.type !== "invoice") return [];
+  const t = createTranslator(language);
+  const format = makeFormatters(language, "", timeZone);
+  const bidi = (value: string) => language === "ar" ? isolate(value) : value;
+  const fee = bidi(format.money({ amount: REACTIVATION_FEE_MINOR, currency: facts.currency }));
+  if (kind === "platform_subscription_suspended") return facts.reactivationFeeMinor ? [t("communicationCompletion.email.reactivationAdded", { fee })] : [];
+  if ((kind !== "platform_invoice_past_due" && kind !== "platform_card_payment_failed") || !facts.accessEndsAt || facts.reactivationFeeMinor) return [];
+  const stopAt = Date.parse(facts.accessEndsAt);
+  if (!Number.isFinite(stopAt)) return [];
+  return [stopAt <= now ? t("communicationCompletion.email.reactivationWarningNow", { fee }) : t("communicationCompletion.email.reactivationWarning", { fee, date: bidi(format.date(facts.accessEndsAt)) })];
 }
 
 /**
@@ -311,7 +336,7 @@ export function operationalEmailContent(kind: string, language: Language, contex
     language,
     audience: meta.audience,
     headline: copy.subject,
-    paragraphs: [copy.body, ...(facts?.type === "invoice" && facts.message ? [t("communicationCompletion.email.rivetMessage", { message: facts.message })] : [])],
+    paragraphs: [copy.body, ...reactivationParagraph(kind, language, context.timeZone || "UTC", facts), ...(facts?.type === "invoice" && facts.message ? [t("communicationCompletion.email.rivetMessage", { message: facts.message })] : [])],
     rows: factRows(facts, language, context.timeZone || "UTC"),
     gymName: meta.audience === "member" ? context.gymName : undefined,
     accent: context.accent,

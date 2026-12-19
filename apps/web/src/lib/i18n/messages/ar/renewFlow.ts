@@ -55,7 +55,7 @@ export const renewFlow: typeof En = {
     discountHint: "لا تملكون صلاحية منح الخصومات",
     discountReason: "سبب الخصم",
     discountReasonPlaceholder: "مثال: سعر الشركات",
-    needsApproval: "هذا الخصم يتجاوز الحد المسموح لكم. يلزم أن يوافق عليه المدير.",
+    needsApproval: "هذا الخصم يتجاوز الحد المسموح لكم. سيُحال إلى المراجعة.",
     collectNow: "تحصيل دفعة الآن",
     payAmountHint: "اتركوا الحقل فارغًا لتحصيل الإجمالي كاملًا.",
     paymentLaterFuture: "يمكنكم تحصيل هذه الدفعة عند بدء الاشتراك الجديد.",

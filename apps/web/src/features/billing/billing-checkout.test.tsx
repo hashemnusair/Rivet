@@ -76,7 +76,7 @@ describe("the gym's payment page", () => {
     await renderPage("owner", withInvoice);
     const invoice = await screen.findByRole("complementary", { name: /Invoice INV-first/ });
     expect(within(invoice).getByText("Onboarding fee (one time)")).toBeInTheDocument();
-    expect(within(invoice).getByText("Custom website")).toBeInTheDocument();
+    expect(within(invoice).getByText("Public landing page")).toBeInTheDocument();
     expect(within(invoice).getByText("Free (launch offer)")).toBeInTheDocument();
     expect(within(invoice).getByText("Promo code LAUNCH50")).toBeInTheDocument();
     expect(within(invoice).getByText(/94\.500/)).toBeInTheDocument();
@@ -323,7 +323,7 @@ describe("paying a renewal", () => {
         await api.simulateCardOutcome({ outcome: "failed" });
       });
       const status = await screen.findByTestId("card-auto-pay");
-      expect(status).toHaveTextContent("Your card payment did not go through. We may try your card once more before 4 Mar 2027. To pay now, update your card with Manage card and it is charged straight away. You can also pay this invoice by CliQ or bank transfer. If it is not paid by 4 Mar 2027, your gym's access stops until it is paid.");
+      expect(status).toHaveTextContent("Your card payment did not go through. We may try your card once more before 4 Mar 2027. To pay now, update your card with Manage card and it is charged straight away. You can also pay this invoice by CliQ or bank transfer. If it is not paid by 4 Mar 2027, your gym's access stops until it is paid and a JOD 50.000 reactivation fee is added.");
       expect(within(status).getByRole("button", { name: "Manage card" })).toBeInTheDocument();
       expect(screen.getByTestId("card-pay-option")).toHaveAttribute("data-mode", "one_time");
       expect(screen.getByRole("button", { name: "Send payment details" })).toBeInTheDocument();
@@ -392,7 +392,7 @@ describe("the failed card renewal message", () => {
     document.body.innerHTML = "";
 
     status = await show({ ...FAILED, lockoutAt: LOCKOUT, canManage: false });
-    expect(status).toHaveTextContent("Your card payment did not go through. We may try your card once more before 4 Mar 2027. You can pay this invoice now by card, CliQ or bank transfer. If it is not paid by 4 Mar 2027, your gym's access stops until it is paid.");
+    expect(status).toHaveTextContent("Your card payment did not go through. We may try your card once more before 4 Mar 2027. You can pay this invoice now by card, CliQ or bank transfer. If it is not paid by 4 Mar 2027, your gym's access stops until it is paid and a JOD 50.000 reactivation fee is added.");
     expect(status).not.toHaveTextContent("Manage card");
     expect(within(status).queryByRole("button", { name: "Manage card" })).not.toBeInTheDocument();
   });

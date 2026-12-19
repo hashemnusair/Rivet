@@ -1,10 +1,12 @@
 import { BetaBadge } from "@/components/shared/beta-badge";
 import { useRef, useState, type FormEvent } from "react";
 import { getApi } from "@/lib/api/client";
+import { isApiError } from "@/lib/api/errors";
 import type { DemoRequest } from "@/lib/api/GymOSApi";
 import { useLocale } from "@/lib/i18n/provider";
 import { RIVET_CONTACT } from "@/lib/rivet-contact";
 import { Icon, useCopy } from "./story";
+import { TurnstileChallenge, turnstileSiteKey } from "@/components/public/turnstile-challenge";
 
 const fields = ["name", "gym", "email"] as const;
 type Field = (typeof fields)[number];
@@ -18,6 +20,10 @@ export function Enquiry() {
   const [status, setStatus] = useState<"idle" | "sending" | "error" | "received" | "preview">("idle");
   const panel = useRef<HTMLDivElement>(null);
   const lock = useRef(false);
+  const [armed, setArmed] = useState(false);
+  const [challengeReset, setChallengeReset] = useState(0);
+  const [note, setNote] = useState<string>();
+  const token = useRef<string | undefined>(undefined);
   const busy = status === "sending";
   const done = status === "received";
   async function submit(e: FormEvent<HTMLFormElement>) {
@@ -40,6 +46,13 @@ export function Enquiry() {
       form.querySelector<HTMLInputElement>("#field-" + first)?.focus();
       return;
     }
+    // Only when the site key is set; the widget loads when the form is first used.
+    if (turnstileSiteKey() && !token.current) {
+      setNote(t("publicCompletion.signup.challengeMissing"));
+      return;
+    }
+    setNote(undefined);
+    const challengeToken = token.current;
     lock.current = true;
     setStatus("sending");
     try {
@@ -50,6 +63,7 @@ export function Enquiry() {
         interest: read("interest") as DemoRequest["interest"],
         website: read("website"),
         language: locale,
+        ...(challengeToken ? { challengeToken } : {}),
       });
       setStatus(result);
       if (result === "received") {
@@ -61,9 +75,13 @@ export function Enquiry() {
           }
         });
       }
-    } catch {
+    } catch (error) {
+      const reason = isApiError(error) ? error.details?.reason : undefined;
+      if (reason === "challenge_failed") setNote(t("publicCompletion.signup.challengeFailed"));
+      if (reason === "challenge_unavailable") setNote(t("publicCompletion.signup.challengeUnavailable"));
       setStatus("error");
     } finally {
+      setChallengeReset((n) => n + 1);
       lock.current = false;
     }
   }
@@ -94,7 +112,7 @@ export function Enquiry() {
             {done ? c.received : c.demo}
           </h2>
           <p id="demo-notice">{done ? c.outcome : c.demoIntro}</p>
-          <form hidden={done} noValidate onSubmit={submit} aria-busy={busy}>
+          <form hidden={done} noValidate onSubmit={submit} aria-busy={busy} onFocusCapture={() => setArmed(true)} onPointerDownCapture={() => setArmed(true)}>
             <input hidden name="website" tabIndex={-1} autoComplete="off" aria-hidden="true" />
             {fields.map((key) => (
               <div className="field" key={key}>
@@ -144,6 +162,8 @@ export function Enquiry() {
                 </svg>
               </div>
             </div>
+            <TurnstileChallenge active={armed && !done} locale={locale} resetKey={challengeReset} onToken={(value) => { token.current = value; }} />
+            {note && <p role="alert" className="error">{note}</p>}
             <a className="text-link" href="/privacy" target="_blank" rel="noreferrer">
               {t("auth.chrome.privacy")}
             </a>

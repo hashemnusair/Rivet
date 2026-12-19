@@ -388,8 +388,80 @@ export interface TermChangeInput {
   outgoing?: OutgoingTerm;
 }
 
+/**
+ * Owner decision, 19 December 2026 (Elias): "If a gym doesn't pay, they are
+ * suspended and they have to pay a JOD 50 reactivation fee instead of other
+ * months stacking up." JOD 50.000 in fils. The hourly job adds it once, as its
+ * own line, to the unpaid renewal invoice of a gym it suspends for
+ * non-payment (and to nothing else). An operator may waive it.
+ *
+ * The signed agreement (up to 1.4) does not mention it: counsel must add it
+ * to a new agreement and Terms version before it can be relied on (docs/19).
+ */
+export const REACTIVATION_FEE_MINOR = 50_000;
+
+const REACTIVATION_UNPAID_STATUSES: readonly string[] = ["draft", "open", "past_due", "failed"];
+
+/** The reactivation fee stored on an invoice, in fils; 0 when it has none. */
+export function reactivationFeeOf(invoice: { reactivationFeeMinor?: unknown }): number {
+  const fee = invoice.reactivationFeeMinor;
+  return typeof fee === "number" && Number.isSafeInteger(fee) && fee > 0 ? fee : 0;
+}
+
+function jodLabel(amountMinor: number): string {
+  return `JOD ${(amountMinor / 1_000).toFixed(3)}`;
+}
+
+/**
+ * The stored invoice with the reactivation fee added, or `undefined` when it
+ * must not get one: not an unpaid renewal (a first invoice, an upgrade, a
+ * paid or void invoice), a transfer awaiting review, or a fee already added
+ * or waived on this invoice (so it is never added twice).
+ */
+export function withReactivationFee(invoice: Record<string, unknown>, nowIso: string): Record<string, unknown> | undefined {
+  const amountMinor = invoice.amountMinor;
+  if (typeof amountMinor !== "number" || !Number.isSafeInteger(amountMinor)) return undefined;
+  if (!REACTIVATION_UNPAID_STATUSES.includes(String(invoice.status))) return undefined;
+  if (typeof invoice.cycleKey !== "string" || !invoice.cycleKey.startsWith("subscription:")) return undefined;
+  if (invoice.firstPayment === true || invoice.planChange) return undefined;
+  if (invoice.currency !== undefined && invoice.currency !== "JOD") return undefined;
+  const claim = invoice.paymentClaim;
+  if (claim && typeof claim === "object" && (claim as Record<string, unknown>).status === "submitted") return undefined;
+  if (reactivationFeeOf(invoice) > 0 || invoice.reactivationFeeWaivedAt !== undefined) return undefined;
+  const credit = typeof invoice.creditMinor === "number" && invoice.creditMinor > 0 ? invoice.creditMinor : 0;
+  const discount = typeof invoice.discountMinor === "number" && invoice.discountMinor > 0 ? invoice.discountMinor : 0;
+  const subtotal = typeof invoice.subtotalMinor === "number" && invoice.subtotalMinor > 0 ? invoice.subtotalMinor : amountMinor + credit + discount;
+  const total = amountMinor + REACTIVATION_FEE_MINOR;
+  return {
+    ...invoice,
+    amountMinor: total,
+    amount: jodLabel(total),
+    subtotalMinor: subtotal + REACTIVATION_FEE_MINOR,
+    reactivationFeeMinor: REACTIVATION_FEE_MINOR,
+    reactivationFeeAddedAt: nowIso,
+    updatedAt: nowIso,
+  };
+}
+
+/** The stored invoice with its reactivation fee taken off, or `undefined` when it has none. */
+export function withoutReactivationFee(invoice: Record<string, unknown>, nowIso: string): Record<string, unknown> | undefined {
+  const fee = reactivationFeeOf(invoice);
+  const amountMinor = invoice.amountMinor;
+  if (fee === 0 || typeof amountMinor !== "number" || !Number.isSafeInteger(amountMinor) || amountMinor < fee) return undefined;
+  const { reactivationFeeMinor: _fee, ...rest } = invoice;
+  const total = amountMinor - fee;
+  return {
+    ...rest,
+    amountMinor: total,
+    amount: jodLabel(total),
+    ...(typeof invoice.subtotalMinor === "number" ? { subtotalMinor: Math.max(0, invoice.subtotalMinor - fee) } : {}),
+    reactivationFeeWaivedAt: nowIso,
+    updatedAt: nowIso,
+  };
+}
+
 /** Only collected money or a carried paid credit can fund the next term. */
-export function fundedSubscriptionValue(invoice: { status?: unknown; subtotalMinor?: unknown; amountMinor?: unknown; onboardingFeeMinor?: unknown; creditMinor?: unknown; websiteMinor?: unknown; subscriptionDiscountMinor?: unknown; upgradeActivation?: unknown }): number | undefined {
+export function fundedSubscriptionValue(invoice: { status?: unknown; subtotalMinor?: unknown; amountMinor?: unknown; onboardingFeeMinor?: unknown; reactivationFeeMinor?: unknown; creditMinor?: unknown; websiteMinor?: unknown; subscriptionDiscountMinor?: unknown; upgradeActivation?: unknown }): number | undefined {
   if (invoice.status === "void") return undefined;
   if (invoice.status === "paid" && invoice.upgradeActivation && typeof invoice.upgradeActivation === "object" && "fundedSubscriptionMinor" in invoice.upgradeActivation) {
     const funded = invoice.upgradeActivation.fundedSubscriptionMinor;
@@ -398,6 +470,7 @@ export function fundedSubscriptionValue(invoice: { status?: unknown; subtotalMin
   // A first invoice can also carry a website and a promo discount; neither is
   // subscription value a later term change should credit back.
   const nonSubscription = (typeof invoice.onboardingFeeMinor === "number" ? invoice.onboardingFeeMinor : 0)
+    + reactivationFeeOf(invoice)
     + (typeof invoice.websiteMinor === "number" ? invoice.websiteMinor : 0)
     + (typeof invoice.subscriptionDiscountMinor === "number" ? invoice.subscriptionDiscountMinor : 0);
   const gross = invoice.status === "paid"

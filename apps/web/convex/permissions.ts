@@ -136,6 +136,11 @@ export function rolePermissions(role: StoredOrganizationRole, configured?: strin
   return effectiveRolePermissions(role, configured, catalogVersion);
 }
 
+/** A role can review discounts and refunds only if it can read the activity log and decide both kinds. Same rule in the app. */
+export function canReviewApprovals(permissions: readonly string[]): boolean {
+  return permissions.includes("audit.read") && permissions.includes("payments.discount") && permissions.includes("payments.refund");
+}
+
 export function roleDiscountLimit(role: StoredOrganizationRole, configured?: number): number {
   if (role === "auditor") return 0;
   return configured ?? DEFAULT_ROLE_DEFINITIONS[role].discountLimitMinor;

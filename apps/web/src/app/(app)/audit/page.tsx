@@ -239,7 +239,7 @@ function AuditPageInner() {
       <Dialog open={Boolean(review)} onOpenChange={(open) => { if (!open) closeReview(); }}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>{review?.decision === "rejected" ? t("salesWorkspace.reject") : t("salesWorkspace.approve")}</DialogTitle>
+            <DialogTitle>{review?.decision === "rejected" ? t("staffTools.audit.flag") : t("staffTools.audit.markReviewed")}</DialogTitle>
             <DialogDescription>{t("salesWorkspace.reviewReasonHint")}</DialogDescription>
           </DialogHeader>
           <DialogBody>
@@ -255,7 +255,7 @@ function AuditPageInner() {
               disabled={!reviewNote.trim() || !review}
               onClick={() => review && reviewApproval.mutate({ auditEventId: review.event.id, decision: review.decision, note: reviewNote.trim() })}
             >
-              {review?.decision === "rejected" ? t("salesWorkspace.reject") : t("salesWorkspace.approve")}
+              {review?.decision === "rejected" ? t("staffTools.audit.flag") : t("staffTools.audit.markReviewed")}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -313,8 +313,8 @@ function AuditRow({ event, expanded, onToggle, canReview, canReviewCash, onRevie
         // Outside the row button: a decision is its own control, reachable without opening the detail.
         <div className="flex flex-wrap gap-2 px-4 pb-3 sm:px-5">
           {canReview ? <>
-            <Button size="sm" onClick={() => onReview("approved")}>{t("salesWorkspace.approve")}</Button>
-            <Button size="sm" variant="secondary" onClick={() => onReview("rejected")}>{t("salesWorkspace.reject")}</Button>
+            <Button size="sm" onClick={() => onReview("approved")}>{t("staffTools.audit.markReviewed")}</Button>
+            <Button size="sm" variant="secondary" onClick={() => onReview("rejected")}>{t("staffTools.audit.flag")}</Button>
           </> : <Button asChild size="sm" variant="secondary"><Link href="/payments/shifts">{t("salesWorkspace.shiftsCash")}</Link></Button>}
         </div>
       ) : null}

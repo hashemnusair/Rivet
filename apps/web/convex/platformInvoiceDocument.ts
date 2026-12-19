@@ -1,4 +1,5 @@
 import { invoiceLineItems } from "./subscriptionAddOns";
+import { invoiceAccessEndsAt, reactivationFeeOf } from "./subscriptionTerm";
 import type { OperationalEmailFacts } from "./operationalEmail";
 import { createTranslator } from "../src/lib/i18n/core";
 import { makeFormatters } from "../src/lib/i18n/formatters";
@@ -19,6 +20,8 @@ export interface StoredInvoice {
   /** The term at list price, before any credit. Defaults to the amount. */
   subtotalMinor?: unknown;
   onboardingFeeMinor?: unknown;
+  /** The reactivation fee added when the gym was suspended for non-payment. */
+  reactivationFeeMinor?: unknown;
   /** A first invoice's website add-on, and whether a free place covered it. */
   websiteMinor?: unknown;
   websiteFree?: unknown;
@@ -162,6 +165,7 @@ export function invoicePdfInput(number: string, invoice: StoredInvoice, customer
     lines: invoiceLineItems(invoice).flatMap(item => item.key === "credit" || item.key === "promo" ? [] : [{ ...item, key: item.key }]).map(item => {
       if (item.key === "subscription") return { description: t("documents.subscriptionLine", { plan, interval: t(interval === "annual" ? "documents.annualAdjective" : "documents.monthlyAdjective") }), period: `${periodStart} – ${periodEnd}`, amount: amountText(item.amountMinor, currency) };
       if (item.key === "onboarding") return { description: t("documents.onboardingFee"), period: "—", amount: amountText(item.amountMinor, currency) };
+      if (item.key === "reactivation") return { description: t("documents.reactivationFee"), period: "—", amount: amountText(item.amountMinor, currency) };
       if (item.key === "website") return { description: item.free ? t("documents.websiteFreeLine") : t("documents.websiteLine"), period: "—", amount: amountText(item.amountMinor, currency) };
       return { description: t("platformFinance.addOns.line", { name: t(`platformFinance.addOns.${item.key}`), quantity: item.quantity ?? 1 }), period: `${periodStart} – ${periodEnd}`, amount: amountText(item.amountMinor, currency) };
     }),
@@ -204,11 +208,16 @@ export function invoicePdfInput(number: string, invoice: StoredInvoice, customer
  * on the gym's calendar day. An unpaid renewal also carries the day its new
  * term starts, so the gym sees its pay-by date and that day side by side.
  */
-export function platformInvoiceEmailFacts(invoiceId: string, invoice: { amountMinor?: unknown; currency?: unknown; periodStart?: unknown; periodEnd?: unknown; dueAt?: unknown; cycleKey?: unknown; status?: unknown; paymentMethod?: unknown }): OperationalEmailFacts | undefined {
+export function platformInvoiceEmailFacts(invoiceId: string, invoice: { amountMinor?: unknown; currency?: unknown; periodStart?: unknown; periodEnd?: unknown; dueAt?: unknown; cycleKey?: unknown; status?: unknown; paymentMethod?: unknown; reactivationFeeMinor?: unknown; issuedBy?: unknown; cardReview?: unknown }): OperationalEmailFacts | undefined {
   const amountMinor = invoice.amountMinor;
   if (typeof amountMinor !== "number" || !Number.isSafeInteger(amountMinor)) return undefined;
   const when = (value: unknown) => typeof value === "string" && Number.isFinite(Date.parse(value)) ? value : undefined;
   const renewalTermStart = invoice.status !== "paid" && typeof invoice.cycleKey === "string" && invoice.cycleKey.startsWith("subscription:") ? when(invoice.periodStart) : undefined;
+  // An unpaid renewal also says the day access may stop, so a warning email
+  // can say what happens then (the reactivation fee).
+  const unpaid = ["open", "past_due", "failed"].includes(String(invoice.status));
+  const stopAt = unpaid && typeof invoice.cycleKey === "string" && invoice.cycleKey.startsWith("subscription:") ? invoiceAccessEndsAt(invoice) : undefined;
+  const fee = reactivationFeeOf(invoice);
   return {
     type: "invoice",
     invoiceNumber: invoiceId,
@@ -218,6 +227,8 @@ export function platformInvoiceEmailFacts(invoiceId: string, invoice: { amountMi
     periodEnd: when(invoice.periodEnd),
     dueAt: when(invoice.dueAt),
     ...(renewalTermStart ? { termEndsAt: renewalTermStart } : {}),
+    ...(stopAt !== undefined && Number.isFinite(stopAt) ? { accessEndsAt: new Date(stopAt).toISOString() } : {}),
+    ...(fee > 0 ? { reactivationFeeMinor: fee } : {}),
     ...(invoice.paymentMethod === "card" ? { paidBy: "card" as const } : {}),
   };
 }

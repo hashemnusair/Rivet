@@ -58,7 +58,7 @@ describe("the workspace billing warning", () => {
     state.notice = { ...LAST_DAY, state: "overdue", cardFailed: true, accessEndsAt: "2099-11-04T21:00:00.000Z" };
     const { unmount } = render(<LocaleProvider initialLocale="en"><BillingNoticeBanner /></LocaleProvider>);
     expect(screen.getByRole("alert")).toHaveTextContent("Your card payment did not go through");
-    expect(screen.getByRole("alert")).toHaveTextContent(/Pay invoice INV-77 \(JOD 39\.000\) by 5 Nov 2099, or your gym's access stops until it is paid\. We may try your card once more before then\./);
+    expect(screen.getByRole("alert")).toHaveTextContent(/Pay invoice INV-77 \(JOD 39\.000\) by 5 Nov 2099, or your gym's access stops until it is paid and a JOD 50\.000 reactivation fee is added\. We may try your card once more before then\./);
     expect(screen.getByRole("link", { name: "Pay now" })).toHaveAttribute("href", "/billing");
     unmount();
     render(<LocaleProvider initialLocale="ar"><BillingNoticeBanner /></LocaleProvider>);
@@ -70,7 +70,7 @@ describe("the workspace billing warning", () => {
     state.notice = { ...LAST_DAY, state: "overdue", accessEndsAt: "2020-11-16T21:00:00.000Z" };
     render(<LocaleProvider initialLocale="en"><BillingNoticeBanner /></LocaleProvider>);
     const alert = screen.getByRole("alert");
-    expect(alert).toHaveTextContent("Pay invoice INV-77 (JOD 39.000) now. Your access can stop at any time.");
+    expect(alert).toHaveTextContent("Pay invoice INV-77 (JOD 39.000) now. Your access can stop at any time, and then a JOD 50.000 reactivation fee is added.");
     expect(alert).not.toHaveTextContent(/access stops on/);
     expect(screen.getByRole("link", { name: "Pay now" })).toHaveAttribute("href", "/billing");
   });

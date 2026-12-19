@@ -1,3 +1,4 @@
+/** DORMANT (19 Dec 2026): retired WhatsApp/SMS messaging scaffolding (compatibility only, nothing sends). Not reachable by gyms. Kept on purpose by the owners; do not delete or wire in without their decision. See docs/12 "Dormant code". */
 import type { Doc } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 

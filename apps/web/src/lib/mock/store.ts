@@ -20,6 +20,7 @@ import type {
   NotificationSettings,
   OrganizationEntitlements,
   OperationalPolicies,
+  ApprovalReviewSetting,
   Offer,
   Organization,
   Payment,
@@ -151,6 +152,8 @@ export interface MockDb {
   paymentMethods: PaymentMethod[];
   notificationSettings: NotificationSettings;
   operationalPolicies: OperationalPolicies;
+  /** Missing means off, like a gym that never set it. */
+  approvalReview?: ApprovalReviewSetting;
   /** Mock persistence mirrors the separate server entitlement/preference records. */
   organizationEntitlements: OrganizationEntitlements;
   workspaceModulePreferences: WorkspaceModulePreferences;

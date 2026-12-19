@@ -2,8 +2,9 @@ import type { documents as EnDocuments } from "../en/documents";
 
 export const documents: typeof EnDocuments = {
   onboardingFee: "رسوم الإعداد لمرة واحدة",
-  websiteLine: "موقع إلكتروني مخصص",
-  websiteFreeLine: "موقع إلكتروني مخصص، مجاني (عرض الإطلاق)",
+  websiteLine: "صفحة تعريفية عامة",
+  websiteFreeLine: "صفحة تعريفية عامة، مجانية (عرض الإطلاق)",
+  reactivationFee: "رسوم إعادة التفعيل",
   promoDiscount: "رمز الخصم {code}",
   csvTitle: "تصدير RIVET",
   csvRowCount: "عدد صفوف البيانات",

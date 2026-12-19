@@ -12,6 +12,7 @@ export const apiErrors: typeof EnApiErrors = {
   refundFreezeFeeFirst: "ردّ رسوم التجميد قبل إلغاء هذا التجميد المجدول.",
   refundRenewalFirst: "ردّ الدفعة المقدمة قبل إلغاء هذا التجديد المجدول.",
   gymRulesInvalid: "يرجى التحقق من إعدادات الاشتراكات والاسترداد.",
+  reviewerRoleInvalid: "يرجى اختيار دور يمكنه مراجعة الخصومات واسترداد المبالغ.",
   clearBalanceFirst: "يرجى تسجيل دفعة بالمبلغ المتبقي قبل إلغاء الاشتراك.",
   planCapacity: "تم الوصول إلى الحد المتاح في باقة {plan} ({limit}). اختر باقة أعلى أو اطلب من دعم RIVET زيادة السعة أو وفّر سعة متاحة للمتابعة.",
   paymentSettingsPartial: "تعذّر حفظ بعض إعدادات الدفعات.",
@@ -1124,6 +1125,10 @@ export const apiErrors: typeof EnApiErrors = {
   "fixedBasicLimits": "حدود خطة Basic ثابتة. لزيادة السعة، استخدم الإضافات المتاحة لكل نادٍ ضمن الحدّ المسموح.",
   "proIncludesAll": "تشمل خطة Pro جميع مزايا مساحة العمل.",
   "reviewPaymentBeforeVoid": "أكّد الدفعة المرسلة أو أعدها للمراجعة قبل إلغاء فاتورتها.",
+  "reactivationFeeWaiveUnpaid": "لا يمكن إلغاء رسوم إعادة التفعيل إلا عن فاتورة غير مدفوعة.",
+  "noReactivationFee": "ليست على هذه الفاتورة رسوم إعادة تفعيل.",
+  "reviewPaymentBeforeWaive": "أكّد الدفعة المرسلة أو أعدها للمراجعة قبل إلغاء رسوم إعادة التفعيل.",
+  "paymentBeforeReactivationFee": "أُرسلت بيانات الدفع هذه قبل إضافة رسوم إعادة التفعيل. أعدها ليدفع النادي المبلغ الجديد.",
   "birthDate": "أدخل تاريخ ميلاد صحيحًا.",
   "freezeEndStatus": "يمكن إنهاء التجميد المجدول أو الساري فقط.",
   "dayPassWithoutPrice": "لا يوجد سعر محدد لهذا الدخول اليومي لتحصيله.",
@@ -1235,5 +1240,9 @@ export const apiErrors: typeof EnApiErrors = {
   "paymentMethodNeedsName": "تحتاج كل طريقة دفع إلى اسم لا يزيد على 40 حرفًا.",
   "paymentMethodNeedsSettings": "تحتاج كل طريقة دفع إلى إعداد التفعيل وإعداد الصندوق.",
   "paymentMethodListedTwice": "اذكر كل طريقة دفع مرة واحدة فقط.",
-  "paymentMethodCashRequired": "يجب أن يبقى كاش ضمن قائمة طرق الدفع."
+  "paymentMethodCashRequired": "يجب أن يبقى كاش ضمن قائمة طرق الدفع.",
+  "challengeFailed": "تعذّر التأكد من أنك شخص حقيقي. يرجى الانتظار قليلًا ثم المحاولة مجددًا.",
+  "challengeUnavailable": "تعذّر إجراء التحقق الأمني. يرجى المحاولة بعد دقيقة أو مراسلة RIVET عبر البريد الإلكتروني.",
+  "noPaymentsAccess": "ليس لديك صلاحية لعرض المدفوعات.",
+  "approvalReviewChoice": "اختر ما إذا كانت الخصومات واسترداد المبالغ تحتاج إلى مراجعة."
 };

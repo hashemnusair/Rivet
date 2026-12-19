@@ -1,3 +1,4 @@
+/** DORMANT (19 Dec 2026): Automations feature (rule screens and the rule evaluator), hidden for launch. Not reachable by gyms. Kept on purpose by the owners; do not delete or wire in without their decision. See docs/12 "Dormant code". */
 import { RETIRED_CHANNEL_REASON } from "./messagingMode";
 import { nextRenewalQuietHoursEnd } from "./renewalPolicy";
 import { systemMessage, type SystemMessage } from "../src/lib/i18n/system-messages";

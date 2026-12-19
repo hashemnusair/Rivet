@@ -45,6 +45,7 @@ export const communicationCompletion = {
       period: "Billing period",
       dueDate: "Due date",
       termEnds: "Current paid term ends",
+      reactivationFee: "Reactivation fee",
       membership: "Membership",
       endsOn: "Ends on",
       visitDate: "Visit date",
@@ -55,6 +56,9 @@ export const communicationCompletion = {
     period: "{start} – {end}",
     /** RIVET's own words to the gym, as written by a RIVET administrator. */
     rivetMessage: "Our message: {message}",
+    reactivationWarning: "If this invoice is not paid by {date}, your gym's access stops and a {fee} reactivation fee is added.",
+    reactivationWarningNow: "If this invoice is not paid, your gym's access can stop at any time and a {fee} reactivation fee is added.",
+    reactivationAdded: "A {fee} reactivation fee was added to the invoice. Pay the new total to turn your gym's access back on.",
     /** The note to someone who asked for a demo on the public site, in the language they asked in. */
     demo: {
       receivedSubject: "RIVET demo request received",
@@ -85,7 +89,7 @@ export const communicationCompletion = {
         contactNumber: "Contact number",
         plan: "Chosen plan",
         planValue: "{plan} ({interval} billing)",
-        website: "Custom website",
+        website: "Public landing page",
         websiteRequested: "Requested",
         promoCode: "Promo code",
       },

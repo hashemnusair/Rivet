@@ -33,3 +33,17 @@ it.each(["initial", "renewal", "suspended", "upgrade"])("mock %s correction foll
   await api.recordPlatformInvoicePayment({ invoiceId, reference: "CORRECT-2", reason: "Matched transfer" });
   expect((await api.getPlatformSnapshot()).invoices.find(row => row.id === invoiceId)).toMatchObject({ status: "paid", paymentClaim: { status: "confirmed", reference: "CORRECT-2" } });
 });
+
+it("mock refuses to confirm submitted details whose amount no longer matches an invoice that gained a reactivation fee", async () => {
+  const api = new MockGymOSApi(); api.setBehavior({ latencyMs: 0 }); await api.switchDemoRole("owner");
+  const internal = api as unknown as { db: MockDb; platformInvoices: PlatformBillingInvoice[] };
+  internal.db.organization.status = "active";
+  internal.platformInvoices = [{ id: "fee-1", gymId: "forge-fitness", gym: "Forge", status: "past_due", amount: "JOD 49.000", amountMinor: 49000, date: "2026-10-10", dueAt: "2026-10-01T00:00:00Z" }];
+  await api.submitPlatformPayment({ invoiceId: "fee-1", method: "cliq", reference: "OLD-1", payerName: "Owner", paidOn: "2026-10-10" });
+  const invoice = internal.platformInvoices[0]!;
+  invoice.reactivationFeeMinor = 50000; invoice.amountMinor = 99000; invoice.amount = "JOD 99.000";
+  await expect(api.recordPlatformInvoicePayment({ invoiceId: "fee-1", reference: "OLD-1", reason: "Matched transfer" })).rejects.toMatchObject({
+    code: "CONFLICT", message: "These payment details were sent before the reactivation fee was added. Send them back so the gym can pay the new total.",
+  });
+  expect(internal.platformInvoices[0]!.status).toBe("past_due");
+});

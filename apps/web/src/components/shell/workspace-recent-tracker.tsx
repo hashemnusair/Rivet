@@ -7,8 +7,9 @@ import type { RecentWorkspaceItem } from "@/lib/domain/qol";
 import { useApiMutation, useApiQuery } from "@/lib/hooks/use-api";
 import { useLocale, type TFunction, type TKey } from "@/lib/i18n/provider";
 import { leadStageName } from "@/lib/i18n/labels";
+import { AUTOMATIONS_AVAILABLE } from "@/features/automations/availability";
 
-const PAGE_LABELS: Array<{ prefix: string; id: string }> = [
+export const PAGE_LABELS: Array<{ prefix: string; id: string }> = [
   { prefix: "/dashboard", id: "dashboard" },
   { prefix: "/reception", id: "reception" },
   { prefix: "/members", id: "members" },
@@ -23,7 +24,7 @@ const PAGE_LABELS: Array<{ prefix: string; id: string }> = [
   { prefix: "/pt", id: "pt" },
   { prefix: "/exports", id: "exports" },
   { prefix: "/audit", id: "audit" },
-  { prefix: "/automations", id: "automations" },
+  ...(AUTOMATIONS_AVAILABLE ? [{ prefix: "/automations", id: "automations" }] : []),
   { prefix: "/settings", id: "settings" },
   { prefix: "/support", id: "support" },
 ];
@@ -51,6 +52,7 @@ const PAGE_TITLE_KEYS: Record<string, TKey> = {
 
 /** The translated title of a known page id, or undefined for an id this list does not know. */
 export function workspacePageTitle(t: TFunction, id: string): string | undefined {
+  if (id === "automations" && !AUTOMATIONS_AVAILABLE) return undefined;
   const key = PAGE_TITLE_KEYS[id];
   return key ? t(key) : undefined;
 }

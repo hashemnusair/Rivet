@@ -203,7 +203,7 @@ export function MembershipSaleDialog({
   const payingNow = watchPayNow ? (rawPayAmount ? (parseMoneyInput(rawPayAmount, currency) ?? money(0, currency)) : total) : money(0, currency);
   const remaining = money(Math.max(0, total.amount - payingNow.amount), currency);
   const needsApproval =
-    discount.amount > 0 && role ? discountNeedsApproval(settingsQuery.data?.roles ?? [], role, discount.amount) : false;
+    discount.amount > 0 && role && settingsQuery.data?.approvalReview?.required === true ? discountNeedsApproval(settingsQuery.data?.roles ?? [], role, discount.amount) : false;
   const canOverridePrice = can("memberships.override_dates");
   const canDiscount = can("payments.discount");
   const standardStartDate = isRenewal && renewalOf

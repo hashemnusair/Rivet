@@ -1036,6 +1036,22 @@ WhatsApp as the Terms say, and RIVET agrees the end date with the gym. No
 agreement, Terms or screen wording changes; the screens must not say the
 request starts the notice period.
 
+### Reactivation fee and landing page wording — decided 19 December 2026 (Elias)
+
+- **Reactivation fee.** A gym the job suspends for non-payment must pay a
+  JOD 50 reactivation fee, added once to its unpaid renewal invoice, instead
+  of missed months stacking up. Details in docs/14. The operator may waive it.
+  **For counsel:** the signed subscription agreement (versions up to 1.4) does
+  not mention a reactivation fee and says "Suspension does not reduce the Fees
+  for the period", so the agreement and the Terms need a new version before the
+  fee can be relied on. Gyms that signed 1.4 or earlier are not bound to it
+  until they accept the new text. The legal texts were not changed in this pass.
+- **Landing page wording.** The launch offer is a public landing page built by
+  RIVET's founders, not a permanent product. Invoice lines, the invoice PDF,
+  invoice emails and operator screens now say "Public landing page" instead
+  of "Custom website" (wording only: prices, line keys and who gets it free are
+  unchanged; labels are drawn at display time, so old invoices show the new name).
+
 ### Open [decide] items
 
 - **Partly decided 19 December 2026 (Elias):** the "free website" offer means
@@ -1044,9 +1060,8 @@ request starts the notice period.
   custom domain, no online shop, no number of pages, no duration, no later
   redesigns). The "first 3 gyms" and the price after them are unchanged. Still
   open: how long RIVET hosts the page, who maintains it later, and whether the
-  offer and add-on need Terms or agreement wording. Invoice and PDF lines still
-  read "Custom website" and need the same change when the Terms wording is
-  settled.
+  offer and add-on need Terms or agreement wording. Invoice and PDF lines now
+  read "Public landing page" (19 December 2026); the Terms wording is still open.
 - Whether the owner should sign the subscription agreement before paying.
   Today they apply under the Terms, pay, and sign the agreement on first
   entry to the workspace, as before.

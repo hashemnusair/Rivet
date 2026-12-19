@@ -378,6 +378,8 @@ describe("TODO-006 persisted money and staff handler matrix", () => {
     const foreign = t.withIdentity({ subject: "clerk-owner-b" });
     const today = new Date().toISOString().slice(0, 10);
     const sale = (actor: typeof salesA1, input: Record<string, unknown>) => actor.mutation(api.domain.mutate, operation("memberships.sale", { planId: "plan-a", startDate: today, ...input }));
+    // Reviews are off by default. This test is about the review flow, so the gym switches them on first.
+    await t.withIdentity({ subject: "clerk-owner-a" }).mutation(api.domain.mutate, operation("settings.approvalReview", { required: true, reviewerRole: "manager" }));
 
     const routine = await sale(salesA1, { memberId: "member-a-zero" }) as { membership: { id: string; discountApprovalStatus: string } };
     expect(routine.membership.discountApprovalStatus).toBe("none");

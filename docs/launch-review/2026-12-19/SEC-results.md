@@ -6,7 +6,7 @@ Several agents edit this checkout at the same time. Edits in shared files (`conv
 
 | Finding | Outcome |
 |---|---|
-| SEC-01 | Partly implemented. Platform-wide caps are in. CAPTCHA is an owner decision and has a written spec. |
+| SEC-01 | Implemented. Platform-wide caps are in. Turnstile bot check added on 19 December 2026 (owner said yes); off until the keys are set (see the runbook). |
 | SEC-02 | Implemented. |
 | SEC-03 | Implemented (includes FIN-12). |
 | SEC-04 | Implemented for the main console snapshot. Some whole-table reads remain, listed below. |
@@ -25,16 +25,15 @@ Several agents edit this checkout at the same time. Edits in shared files (`conv
 - The existing per-inbox cap (5 per hour) and the hidden `website` field are unchanged.
 - The demo form keeps its global `demo_total` cap of 60 per hour. Only a CAPTCHA fixes the "someone fills the bucket" problem there (see below).
 
-**Not done: CAPTCHA (owner decision)**
-Adding a CAPTCHA adds a step for every real applicant, and `requestDemo` and the enquiry form are being changed by REL-03, so a change there would collide. Spec if approved:
-1. Cloudflare Turnstile widget on the signup form and the demo form (the CSP already allows Cloudflare).
-2. Verify the token on the server inside `gymApplications.submit`, and put `requestDemo` behind an action wrapper that verifies before it calls the mutation.
-3. Environment values: `NEXT_PUBLIC_TURNSTILE_SITE_KEY` (Vercel) and `TURNSTILE_SECRET_KEY` (Convex). Set the site key first, then the secret, so the widget is never missing while the check is on. Never put the secret in a command or chat.
-4. Until the secret is set, verification stays off so Preview and tests keep working.
+**CAPTCHA (owner said yes, 19 December 2026)**
+Cloudflare Turnstile on the signup form and the demo form. Inert until `NEXT_PUBLIC_TURNSTILE_SITE_KEY` (Vercel) and `TURNSTILE_SECRET_KEY` (Convex) are set; the steps are in `docs/12_SYSTEM_MAPS_AND_RELEASE_RUNBOOK.md`.
+- `convex/publicChallenge.ts` (new): verifies the token with Cloudflare's siteverify (token and secret only, 5 second timeout, fails closed). `gymApplications.submit` is already an action and verifies inline. `requestDemo` stays a mutation: the browser first calls the `publicChallenge.verify` action, which leaves a 5 minute one-use marker (hash of the token), and the mutation spends it. When the secret is set the mutation refuses any call without a marker.
+- Client: `src/components/public/turnstile-challenge.tsx` loads the script only when the signup page mounts or when the demo form is first touched. Submitting without a token shows a short message.
+- Tests: `convex/publicChallenge.test.ts`, `src/app/signup/page.challenge.test.tsx`.
 
-**Tests**: `convex/publicForms.security.test.ts` (new), `convex/gymApplications.email-queue.test.ts` (updated: three guard scopes now), `convex/notificationDelivery.test.ts` (narrows the new result).
+**Tests**: `convex/publicChallenge.test.ts` (new), `convex/publicForms.security.test.ts` (new), `convex/gymApplications.email-queue.test.ts` (updated: three guard scopes now), `convex/notificationDelivery.test.ts` (narrows the new result).
 
-**Open decision**: accept a CAPTCHA step on signup and demo?
+**Open decision**: none. The owners still need to create the Turnstile keys.
 
 ## SEC-02 Promo codes can be guessed
 
