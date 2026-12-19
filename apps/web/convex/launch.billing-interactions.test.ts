@@ -164,13 +164,14 @@ describe("a scheduled hourly check that runs after the payment it was scheduled 
     expect(await emailsOfKind(gym, "platform_subscription_suspended")).toHaveLength(1);
     expect(invoicesOf(state)).toHaveLength(1);
 
-    // The suspended gym sends corrected details; RIVET confirms them. It is back, on its paid term, and the next hours keep it.
+    // The suspended gym sends corrected details; RIVET confirms them. It is back, on a new term from the payment day, and the next hours keep it.
     at(suspendHour + 2 * HOUR);
     await gym.owner.mutation(api.domain.mutate, claim(invoiceId, "CLIQ-CORRECTED"));
     await gym.admin.mutation(api.domain.mutate, confirm(invoiceId));
     for (const hours of [3, 4]) await hour(gym, suspendHour + hours * HOUR, 2);
     state = await gym.state();
-    expect(state.organizations[0]).toMatchObject({ status: "active", currentPeriodEndsAt: termEnd(B, "monthly") });
+    // A suspended gym that pays starts a new term on the day the payment is confirmed (owner decision, 19 Dec 2026).
+    expect(state.organizations[0]).toMatchObject({ status: "active", currentPeriodEndsAt: termEnd(suspendHour + 2 * HOUR, "monthly") });
     expect(auditCount(state, "subscription.suspended")).toBe(1);
     expect(await emailsOfKind(gym, "platform_subscription_suspended")).toHaveLength(1);
     expect(invoicesOf(state).filter((row) => row.data.cycleKey === invoicesOf(state)[0]!.data.cycleKey)).toHaveLength(1);
@@ -195,7 +196,7 @@ describe("a scheduled hourly check that runs after the payment it was scheduled 
     for (const hours of [2, 3]) await hour(gym, SUSPEND_AT + hours * HOUR, 2);
 
     state = await gym.state();
-    expect(state.organizations[0]).toMatchObject({ status: "active", currentPeriodEndsAt: termEnd(B, "monthly") });
+    expect(state.organizations[0]).toMatchObject({ status: "active", currentPeriodEndsAt: termEnd(SUSPEND_AT + HOUR + 5_000, "monthly") });
     expect(listingOf(state).data).toMatchObject({ subscriptionStatus: "active", isPublic: wasPublic });
     expect(auditCount(state, "subscription.suspended")).toBe(1);
     expect(await emailsOfKind(gym, "platform_subscription_suspended")).toHaveLength(1);
