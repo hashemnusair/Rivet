@@ -73,7 +73,7 @@ describe("gym application pricing selection", () => {
     const summary = await screen.findByRole("region", { name: "Your first payment" });
     expect(within(summary).getByText("JD 124.000")).toBeInTheDocument();
 
-    const website = screen.getByRole("checkbox", { name: /Do you want a custom website for your gym/ });
+    const website = screen.getByRole("checkbox", { name: /Do you want a public landing page for your gym/ });
     expect(screen.getByText(/Free for the first 3 gyms · 2 free places left/)).toBeInTheDocument();
     await user.click(website);
     expect(within(summary).getByText("Custom website")).toBeInTheDocument();

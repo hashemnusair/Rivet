@@ -332,7 +332,7 @@ describe("CRM lead identity and assignment integrity", () => {
     expect(ownerExperience.tasks).toEqual(expect.arrayContaining([
       expect.objectContaining({ key: "owner_plan", href: "/plans", completionMode: "state" }),
       expect.objectContaining({ key: "owner_staff", href: "/settings?section=users" }),
-      expect.objectContaining({ key: "owner_public_profile", href: "/settings?section=profile" }),
+      expect.objectContaining({ key: "owner_public_profile", href: "/onboarding/public-page" }),
     ]));
     await expectCode(owner.mutation(api.domain.mutate, operation("onboarding.update", { audience: "owner", completedStepKey: "owner_plan" })), "CONFLICT");
     await expectCode(sales.query(api.domain.query, operation("onboarding.get", { audience: "owner" })), "FORBIDDEN");

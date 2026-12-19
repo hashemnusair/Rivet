@@ -110,11 +110,14 @@ async function activeAgreement(ctx: ReadContext, organizationId: Id<"organizatio
   return rows.filter((row) => row.status !== "void").sort((left, right) => right.signedAt - left.signedAt)[0];
 }
 
-/** Session projection: does this actor still owe a signature? */
+/** Session projection: has this gym signed? Unsigned means the gym is held at the signing step. */
 export async function agreementSessionState(ctx: ReadContext, actor: ActorContext): Promise<{ agreementStatus: "required" | "signed" | "countersigned" | "not_applicable"; agreementReference?: string }> {
   const current = await activeAgreement(ctx, actor.organization._id);
   if (current) return { agreementStatus: current.status === "countersigned" ? "countersigned" : "signed", agreementReference: current.reference };
-  return { agreementStatus: actor.role === "owner" ? "required" : "not_applicable" };
+  // The gate is the gym's, not the owner's: until the owner signs, staff are
+  // held on the same step (they see that the owner has to sign). The server
+  // refuses their other requests too (security.ts requireSignedAgreement).
+  return { agreementStatus: "required" };
 }
 
 function agreementView(row: AgreementRow, organizationName: string, options: { revealId?: boolean } = {}): Data {
@@ -215,7 +218,7 @@ async function signingContext(ctx: ReadContext, actor: ActorContext, language: "
     sections: (sections ?? []).map((section) => ({ ...section, paragraphs: [...section.paragraphs] })),
     text: textBody,
     sha256,
-    status: current ? current.status : actor.role === "owner" ? "required" : "not_applicable",
+    status: current ? current.status : "required",
     canSign: actor.role === "owner" && !current,
     organizationName: organization.name,
     timezone: timeZone,
@@ -602,7 +605,7 @@ async function insertPlatformAudit(ctx: MutationCtx, admin: PlatformAdmin, event
 export async function legalAgreementQuery(ctx: QueryCtx, operation: string, input: Data, request: RequestArgs): Promise<unknown> {
   switch (operation) {
     case "legal.agreement.current": {
-      const actor = await requireActor(ctx, request);
+      const actor = await requireActor(ctx, request, { allowUnsignedAgreement: true });
       return await signingContext(ctx, actor, input.language === "ar" ? "ar" : "en");
     }
     case "platform.agreements.list": {
@@ -625,7 +628,7 @@ export async function legalAgreementQuery(ctx: QueryCtx, operation: string, inpu
 export async function legalAgreementMutation(ctx: MutationCtx, operation: string, input: Data, request: RequestArgs): Promise<unknown> {
   switch (operation) {
     case "legal.agreement.sign": {
-      const actor = await requireActor(ctx, request);
+      const actor = await requireActor(ctx, request, { allowUnsignedAgreement: true });
       return await signAgreement(ctx, actor, input);
     }
     case "platform.agreement.reveal_id": {

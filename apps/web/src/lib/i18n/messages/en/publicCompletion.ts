@@ -72,8 +72,8 @@ export const publicCompletion = {
       oneTimeOnboarding: "One-time onboarding fee: {amount}",
       firstPayment: "First payment subtotal before applicable tax, including onboarding: {amount}",
       websiteOffer: {
-        title: "Free website for the first {formatted} gyms",
-        body: "Ask for a custom website when you apply. The first {formatted} gyms we approve get it free. After that it costs {price}.",
+        title: "Free public landing page for the first {formatted} gyms",
+        body: "RIVET builds a public landing page for your gym. Ask for it when you apply. The first {formatted} gyms we approve get it free. After that it costs {price}.",
         placesLeft: plural({ one: "{formatted} of {total} places left", other: "{formatted} of {total} places left" }),
         allTaken: "All {formatted} places are taken.",
       },

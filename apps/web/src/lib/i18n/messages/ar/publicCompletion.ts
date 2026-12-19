@@ -73,8 +73,8 @@ export const publicCompletion: typeof EnPublicCompletion = {
       oneTimeOnboarding: "رسوم التهيئة لمرة واحدة: {amount}",
       firstPayment: "المبلغ الفرعي للدفعة الأولى قبل أي ضريبة مستحقة، شاملًا التهيئة: {amount}",
       websiteOffer: {
-        title: "موقع إلكتروني مجاني لأول {formatted} من الأندية",
-        body: "اطلب موقعًا إلكترونيًا مخصصًا عند تقديم طلب ناديك. نقدّمه مجانًا لأول {formatted} من الأندية التي نقبل طلباتها. بعد ذلك يكون سعره {price}.",
+        title: "صفحة تعريفية عامة مجانية لأول {formatted} من الأندية",
+        body: "تبني RIVET صفحة تعريفية عامة لناديك. اطلبها عند تقديم طلب ناديك. نقدّمها مجانًا لأول {formatted} من الأندية التي نقبل طلباتها. بعد ذلك يكون سعره {price}.",
         placesLeft: plural({ zero: "المقاعد المتاحة: {formatted} من {total}", one: "المقاعد المتاحة: {formatted} من {total}", two: "المقاعد المتاحة: {formatted} من {total}", few: "المقاعد المتاحة: {formatted} من {total}", many: "المقاعد المتاحة: {formatted} من {total}", other: "المقاعد المتاحة: {formatted} من {total}" }),
         allTaken: "حُجزت جميع المقاعد وعددها {formatted}.",
       },

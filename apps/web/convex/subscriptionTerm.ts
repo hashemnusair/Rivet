@@ -344,6 +344,38 @@ export interface OutgoingTerm {
   amountMinor?: number;
   /** The cadence that term was billed at. */
   interval: BillingInterval;
+  /**
+   * The term the gym is using today, when this (outgoing) term was paid early
+   * and has not started yet (launch review SUB-07). Its unused days are
+   * credited as well as the whole prepaid term, so nothing paid is forfeited.
+   */
+  previous?: PaidTermSlice;
+}
+
+/** One paid term, valued at what the gym paid for it. */
+export interface PaidTermSlice {
+  periodStartsAt: number;
+  periodEndsAt: number;
+  amountMinor: number;
+}
+
+/** The term in use today, only when the outgoing term was paid early and starts after `now`. */
+export function unexpiredPrevious(outgoing: OutgoingTerm, now: number): PaidTermSlice | undefined {
+  const previous = outgoing.previous;
+  if (!previous || previous.periodEndsAt <= now || previous.periodEndsAt <= previous.periodStartsAt) return undefined;
+  const outgoingStart = outgoing.periodStartsAt ?? termStart(outgoing.periodEndsAt, outgoing.interval);
+  return outgoingStart > now ? previous : undefined;
+}
+
+/** The last moment the quoted credit days stay true: when the unused days of the term in use count down, else of the outgoing term. */
+export function quoteCreditStableUntil(basis: OutgoingTerm, creditDays: number, now: number): number {
+  const previous = unexpiredPrevious(basis, now);
+  if (previous) return previous.periodEndsAt - (Math.min(daysBetween(now, previous.periodEndsAt), daysBetween(previous.periodStartsAt, previous.periodEndsAt)) - 1) * DAY_MS;
+  return basis.periodEndsAt - (creditDays - 1) * DAY_MS;
+}
+
+export function samePaidTerm(left: OutgoingTerm["previous"], right: OutgoingTerm["previous"]): boolean {
+  return left === undefined || right === undefined ? left === right : left.periodStartsAt === right.periodStartsAt && left.periodEndsAt === right.periodEndsAt && left.amountMinor === right.amountMinor;
 }
 
 export interface TermChangeInput {
@@ -414,9 +446,15 @@ export function termChange(input: TermChangeInput): TermChange {
   const termDays = daysBetween(outgoingStart, outgoing.periodEndsAt);
   const creditDays = Math.min(daysBetween(input.now, outgoing.periodEndsAt), termDays);
   const outgoingPrice = outgoing.amountMinor ?? termPriceMinor(outgoing.monthlyPriceMinor, outgoing.interval);
-  const worth = termDays === 0 ? 0 : Math.round((outgoingPrice * creditDays) / termDays);
+  const prepaidWorth = termDays === 0 ? 0 : Math.round((outgoingPrice * creditDays) / termDays);
+  // Paid early: the unused days of the term in use come back too (SUB-07).
+  const previous = unexpiredPrevious(outgoing, input.now);
+  const previousTermDays = previous ? daysBetween(previous.periodStartsAt, previous.periodEndsAt) : 0;
+  const previousDays = previous ? Math.min(daysBetween(input.now, previous.periodEndsAt), previousTermDays) : 0;
+  const previousWorth = previous && previousTermDays > 0 ? Math.round((previous.amountMinor * previousDays) / previousTermDays) : 0;
+  const worth = prepaidWorth + previousWorth;
   const creditMinor = Math.max(0, Math.min(subtotalMinor, worth));
-  return { periodEndsAt, subtotalMinor, creditMinor, creditDays: creditMinor > 0 ? creditDays : 0, amountMinor: subtotalMinor - creditMinor, forfeitedMinor: Math.max(0, worth - creditMinor) };
+  return { periodEndsAt, subtotalMinor, creditMinor, creditDays: creditMinor > 0 ? creditDays + previousDays : 0, amountMinor: subtotalMinor - creditMinor, forfeitedMinor: Math.max(0, worth - creditMinor) };
 }
 
 
@@ -445,7 +483,10 @@ export function upgradeActivation(input: { now: number; interval: BillingInterva
   const sourceStart = outgoing ? outgoing.periodStartsAt ?? termStart(outgoing.periodEndsAt, outgoing.interval) : input.now;
   const sourceDuration = outgoing ? outgoing.periodEndsAt - sourceStart : 0;
   const unusedDuration = outgoing ? Math.max(0, Math.min(sourceDuration, outgoing.periodEndsAt - input.now)) : 0;
-  const remaining = outgoing && sourceDuration > 0 ? Math.round((outgoing.amountMinor ?? termPriceMinor(outgoing.monthlyPriceMinor, outgoing.interval)) * unusedDuration / sourceDuration) : 0;
+  const prepaidRemaining = outgoing && sourceDuration > 0 ? Math.round((outgoing.amountMinor ?? termPriceMinor(outgoing.monthlyPriceMinor, outgoing.interval)) * unusedDuration / sourceDuration) : 0;
+  const previous = outgoing ? unexpiredPrevious(outgoing, input.now) : undefined;
+  const previousRemaining = previous ? Math.round(previous.amountMinor * (previous.periodEndsAt - input.now) / (previous.periodEndsAt - previous.periodStartsAt)) : 0;
+  const remaining = prepaidRemaining + previousRemaining;
   const credit = Math.min(input.creditMinor, remaining);
   const funded = cash + credit;
   const fullEnd = termEnd(input.now, input.interval);

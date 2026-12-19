@@ -569,6 +569,17 @@ describe("settling card payments", () => {
     expect(restored.listing.data).toMatchObject({ isPublic: true });
   });
 
+  it("paying never publishes a gym's public page: a gym that has not published stays unpublished (ONB-01)", async () => {
+    const t = convexTest(schema, modules);
+    const { cycleKey } = await seed(t);
+    await t.run(async (ctx) => {
+      const listing = (await ctx.db.query("domainRecords").withIndex("by_entity_type", (q) => q.eq("entityType", "marketplaceGym")).collect())[0]!;
+      await ctx.db.patch(listing._id, { data: { ...(listing.data as Record<string, unknown>), profilePublished: false } });
+    });
+    await deliver(t, orderPayload({}, { rivet_cycle_key: cycleKey }));
+    expect((await state(t)).listing.data).toMatchObject({ profilePublished: false });
+  });
+
   it("settles each card renewal under the job's cycle key, so the hourly job never raises the cycle again", async () => {
     vi.stubEnv("RIVET_SUBSCRIPTION_RECONCILIATION_ENABLED", "1");
     const t = convexTest(schema, modules);

@@ -315,7 +315,35 @@ export type ActorOptions = {
   billing?: boolean;
   /** Narrowly admit cancelled owners only to export operations. */
   exports?: boolean;
+  /**
+   * Skip the signed-agreement gate. Only for reading and signing the agreement,
+   * the session the app shell needs, and support contact. Payment pages use
+   * `billing`, which is also exempt.
+   */
+  allowUnsignedAgreement?: boolean;
 };
+
+/**
+ * Production and deployed environments always enforce the agreement gate. The
+ * unit-test runner skips it unless a test opts in, because most fixtures build
+ * a gym straight in the database without a signing step.
+ */
+export function agreementGateEnforced(env: Record<string, string | undefined> = process.env): boolean {
+  if (env.RIVET_ENFORCE_AGREEMENT_IN_TESTS === "1") return true;
+  const production = env.NODE_ENV === "production" || env.VERCEL_ENV === "production";
+  return production || !(env.NODE_ENV === "test" || env.VITEST === "true");
+}
+
+/**
+ * The same condition the app shell uses to block a gym: the gym has no
+ * agreement that is not void. A gym that has not signed can read and sign the
+ * agreement, open billing and contact support, and nothing else.
+ */
+async function requireSignedAgreement(ctx: ReadCtx, organizationId: Id<"organizations">, correlationId?: string): Promise<void> {
+  const rows = await ctx.db.query("subscriptionAgreements").withIndex("by_organization", (q) => q.eq("organizationId", organizationId)).collect();
+  if (rows.some((row) => row.status !== "void")) return;
+  domainError("AGREEMENT_REQUIRED", "The owner must sign the agreement before your gym can use RIVET.", { correlationId, message: { key: "apiErrors.agreementRequired" } });
+}
 
 /** The actor for the payment page: any gym that may still pay RIVET. */
 export async function requireBillingActor(ctx: ReadCtx, args: RequestArgs = {}): Promise<ActorContext> {
@@ -356,6 +384,10 @@ export async function requireActor(ctx: ReadCtx, args: RequestArgs = {}, options
   }
   if (!organization || !(WORKSPACE_STATUSES.includes(organization.status) || (options.billing && billingOnlyOrganization(organization)) || (options.exports && membership.role === "owner" && terminationExportDeadline(organization) !== undefined))) {
     domainError("FORBIDDEN", "This gym is not available.");
+  }
+
+  if (!options.billing && !options.allowUnsignedAgreement && agreementGateEnforced()) {
+    await requireSignedAgreement(ctx, organization._id, args.correlationId);
   }
 
   const roleDefinition = await ctx.db

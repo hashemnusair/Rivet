@@ -1038,9 +1038,15 @@ request starts the notice period.
 
 ### Open [decide] items
 
-- What the website includes (pages, domain, hosting, how long RIVET runs it,
-  who edits it later), and whether the offer and add-on need Terms or
-  agreement wording. The public copy promises no specifics.
+- **Partly decided 19 December 2026 (Elias):** the "free website" offer means
+  that RIVET's founders, who are developers, build a public landing page for
+  the gym. The public copy now says exactly that and promises nothing more (no
+  custom domain, no online shop, no number of pages, no duration, no later
+  redesigns). The "first 3 gyms" and the price after them are unchanged. Still
+  open: how long RIVET hosts the page, who maintains it later, and whether the
+  offer and add-on need Terms or agreement wording. Invoice and PDF lines still
+  read "Custom website" and need the same change when the Terms wording is
+  settled.
 - Whether the owner should sign the subscription agreement before paying.
   Today they apply under the Terms, pay, and sign the agreement on first
   entry to the workspace, as before.

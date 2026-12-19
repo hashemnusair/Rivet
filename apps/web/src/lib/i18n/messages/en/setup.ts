@@ -136,6 +136,16 @@ export const setup = {
     remindersStopped: "OK. We won't remind you again on this browser.",
     installed: "RIVET is on your home screen.",
   },
+  publicPage: {
+    title: "Set up your public page",
+    intro: "Your gym is not visible to the public until you publish this page. Add a cover picture or logo, your gym's public name and a short description. Check the preview, then press Publish. You can change it later in Settings.",
+    later: "Do this later",
+    laterNote: "If you skip this step, your gym stays hidden from the public. Your setup list keeps this step open.",
+    publishedTitle: "Your public page is published",
+    publishedBody: "People can now find your gym. RIVET checks later changes before they go live.",
+    continue: "Back to your setup list",
+    needPicture: "Add a cover picture or a logo first.",
+  },
   tasks: {
   "member_profile": {
     "title": "Complete your profile",
@@ -190,8 +200,8 @@ export const setup = {
     "description": "Open a first shift and verify the front-desk workflow."
   },
   "owner_public_profile": {
-    "title": "Publish the gym profile",
-    "description": "Review what prospective members see in discovery."
+    "title": "Set up your public page",
+    "description": "Your gym is not shown to the public until you publish this page."
   },
   "owner_provider": {
     "title": "Choose which member emails to send",

@@ -45,7 +45,7 @@ describe("mock subscription agreement parity", () => {
     expect((await api.getSession()).legal).toEqual({ agreementStatus: "required" });
     expect((await api.getSubscriptionAgreementContext()).canSign).toBe(true);
     await api.switchDemoRole("manager");
-    expect((await api.getSession()).legal).toEqual({ agreementStatus: "not_applicable" });
+    expect((await api.getSession()).legal).toEqual({ agreementStatus: "required" });
   });
 
   it("signs once, masks the ID, replays by key, and lets the platform countersign and reveal with a reason", async () => {

@@ -14,11 +14,11 @@ Nothing was committed, pushed, deployed, or run against production. `pnpm convex
 | SUB-04 | Stale notice fixed, unpaid change invoices alerted | Pay first, or access first, for an operator-granted term |
 | SUB-05 | (a), (b), (d) implemented | (c) reminder wording and timing |
 | SUB-06 | Implemented (preflight, no throw, card block, operator alert) | None |
-| SUB-07 | Deferred | Yes (review proposes: credit the paid days) |
+| SUB-07 | Implemented, owner decided 19 December 2026: credit the paid days | None |
 | SUB-08 | Warning implemented | Whether forfeiture should be refused or credited back |
 | SUB-09 | Implemented | None |
 | SUB-10 | Implemented | None |
-| SUB-11 | Deferred | Yes |
+| SUB-11 | Implemented, owner decided 19 December 2026: a new term from the payment day | None |
 | SUB-12 | Implemented | None |
 | SUB-13 | Implemented | None |
 | SUB-14 | Deferred, USD pricing preserved | Yes |
@@ -62,7 +62,9 @@ Nothing was committed, pushed, deployed, or run against production. `pnpm convex
 - **Not verified.** Polar's retry and disable-after-failures policy (the review's lead); not checked.
 
 ### SUB-07 · upgrade after renewal forfeits paid days
-Deferred. No code. The review proposes crediting the paid days; that changes what the gym is charged, so it is the owner's call.
+Owner decision, 19 December 2026: yes, credit the paid days.
+- **Changes.** When the renewal was paid early (its term starts after today), the upgrade credit is the whole prepaid term plus the unused days of the term in use. `OutgoingTerm` carries an optional `previous` term; `outgoingTerm` (`platformCommerce.ts`) finds the paid invoice that ends where the prepaid one starts. `termChange` (quote and invoice lines, `creditDays` is the total) and `upgradeActivation` (settlement) both add it, from the same stored `creditBasis`, so the screen, invoice, PDF, email and activation agree. `prepareUpgradeActivation` refuses a quote whose term in use changed. The credit is still capped at the new price, with the excess forfeited as before (SUB-08 stays open). `quoteCreditStableUntil` keeps the quote valid until the term-in-use day count changes. The mock mirrors it.
+- **Tests.** `subscriptionBilling.launch-review.test.ts`: early-paid upgrade credits both terms, ordinary mid-term upgrade unchanged, upgrade on the renewal day, capped credit never negative, quote equals applied credit, full path (quote, invoice, confirmation) and a changed term refused.
 
 ### SUB-08 · downgrade or switch to monthly discards credit
 - **Changes.** `termChange` returns `forfeitedMinor` (worth minus credit applied). The operator change-plan dialog shows a "Credit lost" alert when it is above zero (`credit-forfeited`). Policy unchanged.
@@ -77,7 +79,9 @@ Deferred. No code. The review proposes crediting the paid days; that changes wha
 - **Tests.** `subscriptionReconciliation.test.ts` "attaches the invoice PDF to the issued email…".
 
 ### SUB-11 · several suspended terms, one payment
-Deferred, owner decision. No code.
+Owner decision, 19 December 2026: a gym suspended through a whole term starts a new term on the day its payment is confirmed. It does not owe the missed months.
+- **Changes.** `settlePlatformInvoicePayment` (`domain.ts`): for a renewal (not an upgrade) paid by a gym whose status is `suspended` and whose term has already ended, the paid term runs from the settlement moment for one interval and the billing anchor day becomes that UTC day. Other unpaid renewal invoices of skipped terms are voided with an `invoice.void` audit event saying why; invoices with submitted payment details are left alone. The gym returns to active and the existing card sync path is scheduled. Works for the operator and card payers. A gym paying late but not suspended keeps the original renewal date. The payment page text for a suspended gym now says the new term starts the day the payment is confirmed (en and ar); the paid-invoice email shows the new term dates. The mock mirrors it.
+- **Tests.** `subscriptionBilling.launch-review.test.ts`: suspended two terms then paid (new term, old invoice voided with audit, active, nothing invoiced for weeks, invoiced 24 days before the new renewal), paid late but not suspended unchanged, suspended with an unexpired term unchanged, card-paid reactivation.
 
 ### SUB-12 · settlement forces the gym public
 - **Changes.** `settlePlatformInvoicePayment` restores listing visibility only if the gym was suspended, using the stored `publicBeforeSuspension` (suspension now writes it); a gym that was not suspended keeps its own `isPublic`. Legacy suspended listings with no stored value restore to public, as before. One indexed listing read replaces the scan.

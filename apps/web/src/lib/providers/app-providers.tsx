@@ -38,6 +38,7 @@ const TERMINAL_ERROR_CODES: string[] = [
   ERR.INVITATION_NOT_ACCEPTED,
   ERR.INVITATION_REVOKED,
   ERR.IDENTITY_EMAIL_CONFLICT,
+  ERR.AGREEMENT_REQUIRED,
 ];
 
 export interface AppContextValue {
@@ -377,6 +378,24 @@ function SessionProvider({ children }: { children: ReactNode }) {
     setSession(nextSession);
     queryClient.setQueryData(qk.session, nextSession);
   }, [queryClient, signedIn]);
+
+  // The server refuses a gym that has not signed the RIVET agreement. Reading
+  // the session again shows the signing step (the app shell opens it).
+  const refreshingForAgreement = useRef(false);
+  useEffect(() => {
+    const onRefused = (error: unknown) => {
+      if (!isApiError(error) || error.code !== ERR.AGREEMENT_REQUIRED || refreshingForAgreement.current) return;
+      refreshingForAgreement.current = true;
+      void refreshSession().catch(() => undefined).finally(() => { refreshingForAgreement.current = false; });
+    };
+    const stopQueries = queryClient.getQueryCache().subscribe((event) => {
+      if (event.type === "updated" && event.action.type === "error") onRefused(event.action.error);
+    });
+    const stopMutations = queryClient.getMutationCache().subscribe((event) => {
+      if (event.type === "updated" && event.action.type === "error") onRefused(event.action.error);
+    });
+    return () => { stopQueries(); stopMutations(); };
+  }, [queryClient, refreshSession]);
 
   const resetDemo = useCallback(async () => {
     if (convexMode) throw new Error("Demo reset is available only in explicit mock mode.");

@@ -37,7 +37,7 @@ export function parseErrorDescriptor(input: unknown): ErrorMessageDescriptor | u
 
 const CODE_KEYS: Readonly<Record<string, keyof typeof apiErrors>> = {
   VALIDATION_ERROR: "validation", FORBIDDEN: "forbidden", UNAUTHENTICATED: "sessionEnded", NOT_FOUND: "notFound", CONFLICT: "conflict", RATE_LIMITED: "rateLimited",
-  ORGANIZATION_SELECTION_REQUIRED: "selectOrganization", INVITATION_NOT_ACCEPTED: "invitationNotAccepted", INVITATION_REVOKED: "invitationRevoked", IDENTITY_EMAIL_CONFLICT: "identityConflict",
+  ORGANIZATION_SELECTION_REQUIRED: "selectOrganization", INVITATION_NOT_ACCEPTED: "invitationNotAccepted", INVITATION_REVOKED: "invitationRevoked", IDENTITY_EMAIL_CONFLICT: "identityConflict", AGREEMENT_REQUIRED: "agreementRequired",
   DUPLICATE_MEMBER: "duplicateMember", MEMBERSHIP_NOT_ACTIVE: "membershipInactive", NO_OUTSTANDING_BALANCE: "noBalance", PAYMENT_ALREADY_REFUNDED: "alreadyRefunded", PAYMENT_ALREADY_VOIDED: "alreadyVoided", VOID_WINDOW_EXPIRED: "voidWindow", REFUND_EXCEEDS_AMOUNT: "refundAmount",
   SHIFT_ALREADY_OPEN: "shiftOpen", NO_OPEN_SHIFT: "noShift", FREEZE_ALLOWANCE_EXCEEDED: "freezeAllowance", APPROVAL_REQUIRED: "approval", CONFIGURATION_ERROR: "configuration", FEATURE_NOT_AVAILABLE: "featureUnavailable", EXTERNAL_SERVICE_ERROR: "externalService", ACCOUNT_CHANGED: "accountChanged",
   PAYMENT_OUTCOME_UNKNOWN: "unknownPayment", UNKNOWN_PAYMENT_OUTCOME: "unknownPayment",

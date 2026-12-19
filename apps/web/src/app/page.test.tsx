@@ -151,7 +151,7 @@ describe("public landing", () => {
     expect(screen.getByText("JD 49.000")).toBeInTheDocument();
     expect(screen.getByText("JD 199.000")).toBeInTheDocument();
     expect(screen.queryByText("Custom quote")).not.toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Free website for the first 3 gyms" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Free public landing page for the first 3 gyms" })).toBeInTheDocument();
     expect(screen.getByText("Unlimited branches")).toBeInTheDocument();
     expect(screen.queryByText("JD 500.000")).not.toBeInTheDocument();
     const starterCard = screen.getByText("Basic").closest("article");
@@ -195,7 +195,7 @@ describe("public landing", () => {
     render(<LandingPage />);
 
     const offer = screen.getByTestId("website-offer");
-    expect(within(offer).getByRole("heading", { name: "Free website for the first 3 gyms" })).toBeInTheDocument();
+    expect(within(offer).getByRole("heading", { name: "Free public landing page for the first 3 gyms" })).toBeInTheDocument();
     expect(await within(offer).findByText("1 of 3 places left")).toBeInTheDocument();
     expect(offer).toHaveTextContent("After that it costs JD 150.000.");
     expect(offer.querySelectorAll("[data-taken]")).toHaveLength(2);

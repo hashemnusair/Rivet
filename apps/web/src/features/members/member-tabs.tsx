@@ -38,8 +38,14 @@ import { ptBookingAwaitsOutcome, ptNextBooking } from "@/lib/domain/personal-tra
 // ---------------------------------------------------------------------------
 // Overview
 // ---------------------------------------------------------------------------
+/** The server shows what a member paid or owes only to roles with one of these. */
+const MEMBER_MONEY_PERMISSIONS = ["payments.collect", "reports.financial.read"];
+
 export function OverviewTab({ member }: { member: MemberDetail }) {
   const { t } = useLocale();
+  const { can } = usePermissions();
+  // The server sends no amounts to a role that cannot collect or read finance, so the tile is left out, not shown as zero.
+  const showMoney = MEMBER_MONEY_PERMISSIONS.some((permission) => can(permission));
   const timelineQuery = useApiQuery(qk.memberTimeline(member.id, { pageSize: 6 }), (api) =>
     api.listMemberTimeline(member.id, { pageSize: 6 }),
   );
@@ -47,10 +53,10 @@ export function OverviewTab({ member }: { member: MemberDetail }) {
   return (
     <div className="grid gap-4 [&>*]:min-w-0">
       {/* One ruled strip: four across where there is room, two by two on a phone. */}
-      <section className="panel grid grid-cols-2 sm:grid-cols-4 [&>*]:border-line max-sm:[&>*:nth-child(2n)]:border-s max-sm:[&>*:nth-child(n+3)]:border-t sm:[&>*+*]:border-s" aria-label={t("memberProfile.overview.figuresLabel")}>
+      <section className={`panel grid grid-cols-2 ${showMoney ? "sm:grid-cols-4" : "sm:grid-cols-3"} [&>*]:border-line max-sm:[&>*:nth-child(2n)]:border-s max-sm:[&>*:nth-child(n+3)]:border-t sm:[&>*+*]:border-s`} aria-label={t("memberProfile.overview.figuresLabel")}>
         <StatCell label={t("memberProfile.overview.checkIns30")} value={member.stats.checkInsLast30Days} />
         <StatCell label={t("memberProfile.overview.checkInsAll")} value={member.stats.totalCheckIns} />
-        <StatCell label={t("memberProfile.overview.totalPaid")} value={<MoneyText money={member.stats.lifetimeValue} />} />
+        {showMoney ? <StatCell label={t("memberProfile.overview.totalPaid")} value={<MoneyText money={member.stats.lifetimeValue} />} /> : null}
         <StatCell
           label={t("memberProfile.overview.lastCheckIn")}
           value={
@@ -156,6 +162,8 @@ export function TimelineTab({ memberId }: { memberId: UUID }) {
 export function MembershipsTab({ memberId }: { memberId: UUID }) {
   const { t, isolate } = useLocale();
   const format = useFormat();
+  const { can } = usePermissions();
+  const showMoney = MEMBER_MONEY_PERMISSIONS.some((permission) => can(permission));
   const query = useApiQuery(qk.memberships({ memberId }), (api) =>
     api.listMemberships({ memberId, pageSize: 20, sort: "-startDate" }),
   );
@@ -170,7 +178,7 @@ export function MembershipsTab({ memberId }: { memberId: UUID }) {
   return (
     <div className="panel animate-settle overflow-hidden">
       <ul className="divide-y divide-line lg:hidden" aria-label={t("memberProfile.memberships.historyLabel")}>
-        {items.map((membership) => <MembershipRecordRow key={membership.id} membership={membership} />)}
+        {items.map((membership) => <MembershipRecordRow key={membership.id} membership={membership} showMoney={showMoney} />)}
       </ul>
       <Table className="hidden lg:table">
         <TableHeader>
@@ -178,9 +186,9 @@ export function MembershipsTab({ memberId }: { memberId: UUID }) {
             <TableHead>{t("memberProfile.memberships.plan")}</TableHead>
             <TableHead>{t("memberProfile.memberships.dates")}</TableHead>
             <TableHead>{t("common.label.status")}</TableHead>
-            <TableHead className="text-end">{t("memberProfile.memberships.price")}</TableHead>
-            <TableHead className="text-end">{t("memberProfile.memberships.discount")}</TableHead>
-            <TableHead>{t("memberProfile.memberships.payment")}</TableHead>
+            {showMoney ? <TableHead className="text-end">{t("memberProfile.memberships.price")}</TableHead> : null}
+            {showMoney ? <TableHead className="text-end">{t("memberProfile.memberships.discount")}</TableHead> : null}
+            {showMoney ? <TableHead>{t("memberProfile.memberships.payment")}</TableHead> : null}
             <TableHead>{t("common.label.type")}</TableHead>
           </TableRow>
         </TableHeader>
@@ -209,10 +217,10 @@ export function MembershipsTab({ memberId }: { memberId: UUID }) {
                   <span className="block text-[12px] text-ink-3">{t("memberProfile.memberships.frozenUntil", { date: isolate(format.date(m.activeFreeze.endDate)) })}</span>
                 ) : null}
               </TableCell>
-              <TableCell className="text-end">
+              {showMoney ? <TableCell className="text-end">
                 <MoneyText money={m.salePrice} />
-              </TableCell>
-              <TableCell className="text-end">
+              </TableCell> : null}
+              {showMoney ? <TableCell className="text-end">
                 {m.discount.amount > 0 ? (
                   <span>
                     <MoneyText money={m.discount} />
@@ -223,8 +231,8 @@ export function MembershipsTab({ memberId }: { memberId: UUID }) {
                 ) : (
                   <span className="text-ink-4">—</span>
                 )}
-              </TableCell>
-              <TableCell>
+              </TableCell> : null}
+              {showMoney ? <TableCell>
                 <PaymentStatusChip status={m.paymentStatus} />
                 {m.outstanding.amount > 0 ? (
                   <span className="block text-[12px] text-warning-deep tabular">
@@ -236,7 +244,7 @@ export function MembershipsTab({ memberId }: { memberId: UUID }) {
                     <MoneyText money={m.upcomingAmount!} /> {t("memberProfile.memberships.dueOn", { date: isolate(format.date(m.startDate)) })}
                   </span>
                 ) : null}
-              </TableCell>
+              </TableCell> : null}
               <TableCell className="text-[12px] text-ink-3">
                 {m.previousMembershipId ? t("memberProfile.memberships.renewal") : t("memberProfile.memberships.firstMembership")}
               </TableCell>
@@ -248,7 +256,7 @@ export function MembershipsTab({ memberId }: { memberId: UUID }) {
   );
 }
 
-function MembershipRecordRow({ membership }: { membership: MembershipSummary }) {
+function MembershipRecordRow({ membership, showMoney }: { membership: MembershipSummary; showMoney: boolean }) {
   const { t, isolate } = useLocale();
   const format = useFormat();
   return (
@@ -261,8 +269,8 @@ function MembershipRecordRow({ membership }: { membership: MembershipSummary }) 
         <MembershipStatusChip status={membership.status} />
       </div>
       <dl className="grid grid-cols-2 gap-x-4 gap-y-2 border-t border-line pt-3 text-[12.5px]">
-        <div><dt className="text-ink-3">{t("memberProfile.memberships.price")}</dt><dd className="mt-0.5 font-medium"><MoneyText money={membership.salePrice} /></dd></div>
-        <div><dt className="text-ink-3">{t("memberProfile.memberships.payment")}</dt><dd className="mt-0.5"><PaymentStatusChip status={membership.paymentStatus} /></dd></div>
+        {showMoney ? <div><dt className="text-ink-3">{t("memberProfile.memberships.price")}</dt><dd className="mt-0.5 font-medium"><MoneyText money={membership.salePrice} /></dd></div> : null}
+        {showMoney ? <div><dt className="text-ink-3">{t("memberProfile.memberships.payment")}</dt><dd className="mt-0.5"><PaymentStatusChip status={membership.paymentStatus} /></dd></div> : null}
         {membership.remainingVisits != null ? <div><dt className="text-ink-3">{t("memberProfile.memberships.visitsLeftLabel")}</dt><dd className="mt-0.5 tabular">{t("memberProfile.memberships.ofTotal", { remaining: membership.remainingVisits, total: membership.totalVisits ?? "" })}</dd></div> : null}
         <div><dt className="text-ink-3">{t("common.label.type")}</dt><dd className="mt-0.5">{membership.previousMembershipId ? t("memberProfile.memberships.renewal") : t("memberProfile.memberships.firstMembership")}</dd></div>
       </dl>

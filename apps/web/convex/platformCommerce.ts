@@ -5,7 +5,7 @@ import type { MutationCtx, QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { domainError, publicOrganizationId, publicUserId, requireBillingActor, requirePlatformAdmin, requireReason, type ActorContext, type RequestArgs } from "./security";
 import { gymMonthlyPriceMinor, termPriceMinor } from "./planCatalogue";
-import { CARD_PAYMENT_LOCKOUT_DAYS, DAY_MS, MANUAL_PAYMENT_ADVANCE_DAYS, PAYMENT_TERM_DAYS, accessEndsAt, cardRenewalFor, cardTermsAgreed, fundedSubscriptionValue, renewalBoundaryOf, upgradeActivation, termChange, termEnd, type BillingInterval, type OutgoingTerm } from "./subscriptionTerm";
+import { CARD_PAYMENT_LOCKOUT_DAYS, DAY_MS, MANUAL_PAYMENT_ADVANCE_DAYS, PAYMENT_TERM_DAYS, accessEndsAt, cardRenewalFor, quoteCreditStableUntil, samePaidTerm, cardTermsAgreed, fundedSubscriptionValue, renewalBoundaryOf, upgradeActivation, termChange, termEnd, type BillingInterval, type OutgoingTerm } from "./subscriptionTerm";
 import { CARD_CHARGE_CURRENCY_CODE, CARD_FOREIGN_CURRENCY_FEE_BASIS_POINTS, cardCheckoutAvailability, cardPaymentsOpenTo, isLiveCardState, polarConfig, type CardUnavailableReason } from "./polarModel";
 import { invoiceCardCharge, loadPlanPrices, recurringCardCharge } from "./renewalInvoice";
 import { pendingOnboardingFee } from "./onboardingBilling";
@@ -724,15 +724,24 @@ function planRank(plan: PlanName | undefined): number {
 }
 
 /** The paid term an upgrade interrupts, valued at what the gym paid for it. */
-function outgoingTerm(organization: Doc<"organizations">, rows: Doc<"domainRecords">[], monthlyPriceMinor: number, interval: BillingInterval): OutgoingTerm | undefined {
+function outgoingTerm(organization: Doc<"organizations">, rows: Doc<"domainRecords">[], monthlyPriceMinor: number, interval: BillingInterval, now: number): OutgoingTerm | undefined {
   const periodEndsAt = organization.currentPeriodEndsAt;
   if (organization.status !== "active" || periodEndsAt === undefined) return undefined;
-  const funded = rows
-    .map((row) => record(row.data))
-    .filter((invoice) => invoice.status !== "void" && (!isPlanChange(invoice) || invoice.status === "paid") && timestamp(invoice.periodEnd) === periodEndsAt)
+  const invoices = rows.map((row) => record(row.data));
+  const newestEndingAt = (end: number) => invoices
+    .filter((invoice) => invoice.status !== "void" && (!isPlanChange(invoice) || invoice.status === "paid") && timestamp(invoice.periodEnd) === end)
     .sort((left, right) => text(right.createdAt).localeCompare(text(left.createdAt)))[0];
+  const funded = newestEndingAt(periodEndsAt);
   const amountMinor = funded ? fundedSubscriptionValue(funded) : undefined;
-  return amountMinor === undefined ? undefined : { periodEndsAt, periodStartsAt: timestamp(funded?.periodStart), monthlyPriceMinor, amountMinor, interval };
+  if (amountMinor === undefined) return undefined;
+  const periodStartsAt = timestamp(funded?.periodStart);
+  // The renewal was paid early: the term in use today is the paid invoice that
+  // ends where this one starts, and its unused days are credited too (SUB-07).
+  const used = periodStartsAt !== undefined && periodStartsAt > now ? newestEndingAt(periodStartsAt) : undefined;
+  const usedStart = timestamp(used?.periodStart);
+  const usedAmount = used && used.status === "paid" ? fundedSubscriptionValue(used) : undefined;
+  const previous = usedStart !== undefined && usedAmount !== undefined && usedStart < (periodStartsAt ?? 0) ? { periodStartsAt: usedStart, periodEndsAt: periodStartsAt ?? 0, amountMinor: usedAmount } : undefined;
+  return { periodEndsAt, periodStartsAt, monthlyPriceMinor, amountMinor, interval, ...(previous ? { previous } : {}) };
 }
 
 /** Read-only preflight, including legacy open quotes issued before credit snapshots. */
@@ -744,11 +753,13 @@ export async function prepareUpgradeActivation(ctx: ReadContext, organization: D
   const rows = await organizationInvoices(ctx, organization._id);
   const outgoing = typeof basis.periodEndsAt === "number"
     ? basis as unknown as OutgoingTerm
-    : outgoingTerm(organization, rows, 0, organization.billingInterval === "annual" ? "annual" : "monthly");
+    : outgoingTerm(organization, rows, 0, organization.billingInterval === "annual" ? "annual" : "monthly", now);
   if (typeof basis.periodEndsAt === "number" && basis.periodEndsAt !== organization.currentPeriodEndsAt) domainError("CONFLICT", "The paid term changed after this quote. Return the payment and review the upgrade first.");
   if (typeof basis.periodEndsAt === "number") {
-    const currentFunding = outgoingTerm({ ...organization, status: "active" }, rows, 0, organization.billingInterval === "annual" ? "annual" : "monthly");
-    if (currentFunding?.amountMinor !== basis.amountMinor || currentFunding?.periodStartsAt !== basis.periodStartsAt) domainError("CONFLICT", "The paid funding changed after this quote. Return the payment and review the upgrade first.");
+    // A quote with the early-paid term in use stays comparable once that term has ended.
+    const basisNow = basis.previous && typeof basis.periodStartsAt === "number" ? Math.min(now, basis.periodStartsAt - 1) : now;
+    const currentFunding = outgoingTerm({ ...organization, status: "active" }, rows, 0, organization.billingInterval === "annual" ? "annual" : "monthly", basisNow);
+    if (currentFunding?.amountMinor !== basis.amountMinor || currentFunding?.periodStartsAt !== basis.periodStartsAt || !samePaidTerm(currentFunding?.previous, basis.previous as OutgoingTerm["previous"])) domainError("CONFLICT", "The paid funding changed after this quote. Return the payment and review the upgrade first.");
   }
   try {
     return { quotedPeriodStart: text(invoice.periodStart), quotedPeriodEnd: text(invoice.periodEnd), ...upgradeActivation({ now, interval, amountMinor: Number(invoice.amountMinor), subtotalMinor: Number(invoice.subtotalMinor ?? Number(invoice.amountMinor) + Number(invoice.creditMinor ?? 0)), onboardingFeeMinor: Number(invoice.onboardingFeeMinor ?? 0), creditMinor: Number(invoice.creditMinor ?? 0), outgoing }) };
@@ -762,7 +773,7 @@ async function planChangeOptions(ctx: ReadContext, organization: Doc<"organizati
   const current = planName(organization.subscriptionPlan);
   const interval: BillingInterval = organization.billingInterval === "annual" ? "annual" : "monthly";
   const rows = await organizationInvoices(ctx, organization._id);
-  const outgoing = outgoingTerm(organization, rows, current ? await gymPlanPriceMinor(ctx, organization, current) : 0, interval);
+  const outgoing = outgoingTerm(organization, rows, current ? await gymPlanPriceMinor(ctx, organization, current) : 0, interval, now);
   // Carry setup from invoices this upgrade supersedes, including its own
   // pending quote. A paid or retained manual invoice must not bill it twice.
   const invoices = rows.map(row => record(row.data));
@@ -833,7 +844,7 @@ async function requestPlanChange(ctx: MutationCtx, input: Data, request: Request
   const listing = await ctx.db.query("domainRecords").withIndex("by_organization_type", (q) => q.eq("organizationId", organization._id).eq("entityType", "marketplaceGym")).first();
   const interval: BillingInterval = organization.billingInterval === "annual" ? "annual" : "monthly";
   const from = planName(organization.subscriptionPlan);
-  const creditBasis = outgoingTerm(organization, rows, from ? await gymPlanPriceMinor(ctx, organization, from) : 0, interval);
+  const creditBasis = outgoingTerm(organization, rows, from ? await gymPlanPriceMinor(ctx, organization, from) : 0, interval, now);
   const invoiceId = `INV-${crypto.randomUUID()}`;
   const invoice: Data = {
     id: invoiceId,
@@ -846,7 +857,7 @@ async function requestPlanChange(ctx: MutationCtx, input: Data, request: Request
     ...(option.creditMinor > 0 ? { creditMinor: option.creditMinor, creditDays: option.creditDays } : {}),
     planChange: { from, to: target },
     ...(creditBasis ? { creditBasis } : {}),
-    quoteValidUntil: iso(creditBasis && option.creditDays > 0 ? Math.min(now + PAYMENT_TERM_DAYS * DAY_MS, creditBasis.periodEndsAt - (option.creditDays - 1) * DAY_MS) : now + PAYMENT_TERM_DAYS * DAY_MS),
+    quoteValidUntil: iso(creditBasis && option.creditDays > 0 ? Math.min(now + PAYMENT_TERM_DAYS * DAY_MS, quoteCreditStableUntil(creditBasis, option.creditDays, now)) : now + PAYMENT_TERM_DAYS * DAY_MS),
     addOns: EMPTY_ADD_ONS,
     lines: subscriptionInvoiceLines(option.monthlyPriceMinor, EMPTY_ADD_ONS, interval),
     currency: "JOD",

@@ -106,7 +106,8 @@ function splitAmenities(value: string): string[] {
 }
 
 
-export function GymPublicProfileSection() {
+/** `onPublished` lets the onboarding step move on once the first publish succeeds; Settings does not pass it. */
+export function GymPublicProfileSection({ onPublished }: { onPublished?: () => void } = {}) {
   const { t, locale } = useLocale();
   const f = useFormat();
   const PROFILE_STATUS: Record<string, { label: string; variant: "success" | "warning" | "neutral" }> = {
@@ -180,7 +181,7 @@ export function GymPublicProfileSection() {
     toast.success(t("settingsPublic.text004"));
     await invalidate([qk.gymProfile]);
   } });
-  const publish = useApiMutation((api) => api.publishGymPublicProfile(), { onSuccess: async () => { toast.success(t("settingsPublic.text005")); await invalidate([qk.gymProfile]); } });
+  const publish = useApiMutation((api) => api.publishGymPublicProfile(), { onSuccess: async () => { toast.success(t("settingsPublic.text005")); await invalidate([qk.gymProfile]); onPublished?.(); } });
   const requestReview = useApiMutation((api) => api.createSupportCase({
     email: session?.user.email ?? "",
     subject: t("settingsPublic.reviewSubject", { version: profile.data?.version ?? "" }),
@@ -254,7 +255,8 @@ export function GymPublicProfileSection() {
   const selectedAmenities = splitAmenities(amenities);
   const missingRequired = !form.shortName.trim() ? t("settingsPublic.text009") : !form.taglineEn.trim() ? t("settingsPublic.text010") : !form.descriptionEn.trim() ? t("settingsPublic.text011") : undefined;
   const saveDisabledReason = !pendingMediaReady ? t("settingsPublic.text012") : missingRequired;
-  const publishBlocked = dirty ? t("settingsPublic.text013") : value.status !== "draft" ? t("settingsPublic.text014") : undefined;
+  // The server also requires a picture before the first publish.
+  const publishBlocked = dirty ? t("settingsPublic.text013") : value.status !== "draft" ? t("settingsPublic.text014") : !value.publishLocked && !currentLogo && !currentCover ? t("setup.publicPage.needPicture") : undefined;
   const publishAction = value.publishLocked
     ? <Button disabled={Boolean(publishBlocked) || save.isPending} title={publishBlocked} onClick={() => setReviewOpen(true)}><Send /> {" "}{t("settingsPublic.text015")}</Button>
     : <Button loading={publish.isPending} disabled={Boolean(publishBlocked) || save.isPending} title={publishBlocked} onClick={() => publish.mutate()}><Send /> {" "}{t("settingsPublic.text016")}</Button>;

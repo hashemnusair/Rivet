@@ -137,9 +137,11 @@ describe("subscription agreement modal", () => {
     expect((await api.getSession()).legal?.agreementStatus).toBe("signed");
   });
 
-  it("never blocks staff", async () => {
+  it("holds staff of an unsigned gym on a plain state: the owner has to sign first", async () => {
     await renderWithApp(<SessionGate />, { role: "manager", prepare: async (api) => { api.setBehavior({ agreementUnsigned: true }); } });
-    await waitFor(() => expect(screen.queryByTestId("agreement-modal")).not.toBeInTheDocument());
+    const modal = await screen.findByTestId("agreement-modal");
+    expect(within(modal).getByText("Your gym's owner needs to sign the RIVET agreement first. You can use RIVET after that.")).toBeInTheDocument();
+    expect(within(modal).queryByRole("button", { name: /sign/i })).not.toBeInTheDocument();
   });
 });
 

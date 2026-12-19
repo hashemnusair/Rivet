@@ -13,7 +13,7 @@ Boundaries kept: OPS owns OPS-15 (renewal policy) and desk writes. FIN owns shif
 | OPS-03 | Done. |
 | OPS-04 | Done. |
 | OPS-05 | Done. |
-| OPS-06 | Deferred (owner decision). |
+| OPS-06 | Implemented (owner decision, 19 December 2026: no, a trainer does not see what a member paid or owes). |
 | OPS-07 | Deferred (documented pilot decision). |
 | OPS-08 | Done (roster removed). |
 | OPS-09 | Done. |
@@ -58,7 +58,11 @@ Boundaries kept: OPS owns OPS-15 (renewal policy) and desk writes. FIN owns shif
 - **Tests:** `freezeRequests.test.ts` (cancel, end-date restore, new freeze allowed after). `MockGymOSApi.test.ts`. `adjustment-dialogs.test.tsx` (scheduled and running).
 
 ### OPS-06 — Trainer sees money
-- **Not changed. Owner decision.** Proposed default: trainers do not see money. A real fix is a server gate across `toMemberDetail`, `memberships.*`, `receipts.get`, and the timeline, which is a wide change that waits for the answer.
+- **Owner decision, 19 December 2026: no.** A trainer must not see what a member has paid or owes, and the server enforces it.
+- **Rule:** money is visible only to a caller with `payments.collect` or `reports.financial.read` (the pattern the dashboard already uses). The default Trainer role has neither, so it loses money visibility. Owner, Manager, Sales and Reception keep what they have today. A gym with a saved custom role matrix follows whatever it granted; there is no migration.
+- **Changed (`convex/domain.ts`):** for a caller without that permission, `members.get`, `members.list` and the member summaries return zero balance, no charges and zero lifetime spend. `memberships.list` and `memberships.get` return zero sale price and discount, no discount reason, approval or payment status, no charge, and adjustments without price-like fields. `members.timeline` leaves out payment, refund, void, PT refund, offer and imported-balance events. `receipts.get` is refused with FORBIDDEN. Identity, membership status and dates, check-ins, freezes, classes and PT stay as before.
+- **Client:** the member overview drops the "Total paid" tile, the memberships tab drops the price, discount and payment columns, the members list drops the balance column (and its entry in the columns dialog), and the payment chip draws nothing when there is no payment state. `MockGymOSApi` behaves the same.
+- **Tests:** `convex/domain.member-money-visibility.test.ts` (3: trainer gets nothing from each read and is refused receipts; owner, manager and reception unchanged; a custom trainer role granted `payments.collect` sees money). `src/lib/mock/member-money-visibility.test.ts` (1). `src/features/members/member-money-visibility.test.tsx` (3, trainer view).
 
 ### OPS-07 — A 30-day plan gives 31 days
 - **Not changed.** This is the documented pilot decision (CURRENT_STATE.md, 641–646). Needs an owner decision to change.

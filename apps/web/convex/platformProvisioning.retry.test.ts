@@ -60,6 +60,8 @@ describe("gym provisioning retry convergence", () => {
     expect(state.organizations).toHaveLength(1);
     expect(state.branches).toHaveLength(1);
     expect(state.listings).toHaveLength(1);
+    // A new gym is not shown to the public until its owner publishes the public page (ONB-01).
+    expect(state.listings[0]?.data).toMatchObject({ profilePublished: false });
     expect(state.settings).toHaveLength(1);
     expect(state.roles).toHaveLength(5);
     expect(state.ownerMemberships).toHaveLength(1);
@@ -150,6 +152,8 @@ describe("gym provisioning retry convergence", () => {
     expect(state.organization).toMatchObject({ status: "active", subscriptionPlan: "Enterprise", billingInterval: "annual", currentPeriodEndsAt: expect.any(Number), subscriptionStatusReason: "Paid plan managed by platform operations." });
     expect(state.branch).toMatchObject({ status: "inactive", active: false, address: "Existing address" });
     expect(state.membership).toMatchObject({ role: "owner", active: true, invitationStatus: "accepted", clerkInvitationId: "orginv_already_accepted" });
+    // A listing that already existed keeps its state: no flag written, so a legacy row still counts as published.
+    expect(state.listing?.data).not.toHaveProperty("profilePublished");
     expect(state.listing?.data).toMatchObject({ name: "Renamed by platform admin", isPublic: false, subscriptionStatus: "active", rivetPlan: "Enterprise", billingInterval: "annual", branches: [{ name: "Public branch label" }] });
     expect(state.application).toMatchObject({ provisioningStatus: "completed", provisioningOutcome: "complete", provisioningCheckpoint: "completed" });
     expect(state.application?.provisionedOrganizationId).toBe(ids.organizationPublicId);

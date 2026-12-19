@@ -7,7 +7,7 @@ export const agreementFlow = {
   "loadFailed": "The agreement could not load.",
   "ownerOnly": "Only the owner can sign.",
   "ownerSigns": "The gym owner signs this agreement",
-  "ownerOnlyBody": "Only the owner can sign the agreement with RIVET.",
+  "ownerOnlyBody": "Your gym's owner needs to sign the RIVET agreement first. You can use RIVET after that.",
   "beforeStart": "Before you start",
   "title": "RIVET subscription agreement",
   "intro": "Read it, confirm the gym's details, and sign. It takes a few minutes and is required once.",

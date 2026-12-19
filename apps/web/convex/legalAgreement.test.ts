@@ -75,7 +75,7 @@ describe("subscription agreement e-signature", () => {
     const session = await owner.query(api.domain.query, operation("session")) as { legal: { agreementStatus: string } };
     expect(session.legal).toEqual({ agreementStatus: "required" });
     const managerSession = await manager.query(api.domain.query, operation("session")) as { legal: { agreementStatus: string } };
-    expect(managerSession.legal).toEqual({ agreementStatus: "not_applicable" });
+    expect(managerSession.legal).toEqual({ agreementStatus: "required" });
     expect((await manager.query(api.domain.query, operation("legal.agreement.current")) as Context).canSign).toBe(false);
   });
 

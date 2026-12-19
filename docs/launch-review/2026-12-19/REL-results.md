@@ -12,7 +12,7 @@ The [launch checklist](../../12_SYSTEM_MAPS_AND_RELEASE_RUNBOOK.md#launch-checkl
 | REL-06 | Partial | Web and backend versions are checked through health and the live-document script. Decide whether to require successful CI before Vercel promotes production. |
 | REL-07 | Implemented | One current checklist links dated evidence. Older checkboxes are marked historical. |
 | REL-08 | Open | Finance owner must verify the approved payment details against a signed-in production billing page and invoice PDF. No account data belongs in the report. |
-| REL-09 | Owner decision | Define the website offer, duration and responsibilities, or switch it off pending agreement. |
+| REL-09 | Implemented wording; hosting and upkeep still open | Elias decided on 19 December 2026 that the founders build a public landing page for the gym. Public pricing and signup wording now says that and promises no domain, shop, page count, duration or redesigns. "First 3 gyms" and the price are unchanged. Recorded in docs/19 (open items). Still to decide: how long it is hosted, who maintains it, Terms wording. Invoice and PDF lines still say "Custom website". |
 | REL-10 | Implemented | Localized error and missing-page states with recovery and support. |
 | REL-11 | Implemented | Simplified staff-facing error and dashboard messages. New Arabic copy still needs the founder read. |
 | REL-12 | Partial | Removed the public implementation prompt and obsolete deployment override. Preserved the repository prompt, review room, votes and exports. Confirm AI and automation scope and pending legacy jobs before removal. |

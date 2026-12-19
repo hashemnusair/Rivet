@@ -66,6 +66,8 @@ const PAYMENT_TONE: Record<PaymentStatus, Tone> = {
 
 export function PaymentStatusChip({ status, className }: { status: PaymentStatus; className?: string }) {
   const t = useT();
+  // A role that may not see money gets no payment state from the server.
+  if (!status) return null;
   return <StatusChip tone={PAYMENT_TONE[status]} className={className}>{t(`domain.paymentStatus.${status}`)}</StatusChip>;
 }
 

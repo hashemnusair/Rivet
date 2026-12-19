@@ -27,11 +27,20 @@ async function seeded() {
   return t;
 }
 
+/** Stores a pending gym logo so a draft can name a picture. */
+async function addLogo(t: Awaited<ReturnType<typeof seeded>>, correlationId: string): Promise<string> {
+  const owner = t.withIdentity({ subject: "clerk-profile-owner" });
+  const storageId = await t.run(async (ctx) => ctx.storage.store(new NodeBlob(["logo"]) as unknown as Blob));
+  const asset = await owner.mutation(internal.media.commit, { organizationId: "org-profile", correlationId, ownerType: "gym_logo" as const, ownerPublicId: "org-profile", altText: "Profile Gym logo", contentType: "image/png" as const, sizeBytes: 4, storageId });
+  return asset.id;
+}
+
 describe("gym-controlled public profile", () => {
   it("keeps drafts private, versions publication, and preserves the platform listing gate", async () => {
     const t = await seeded();
     const owner = t.withIdentity({ subject: "clerk-profile-owner" });
-    const input = { shortName: "PROFILE", taglineEn: "Train with a plan", taglineAr: "تدرب بخطة", descriptionEn: "A real operating gym in Amman.", descriptionAr: "نادٍ رياضي عامل في عمّان.", category: "Strength", audience: "All members", amenities: ["Free weights", "Parking"], contactEmail: "hello@profile.example", contactPhone: "+962790000000", websiteUrl: "https://profile.example", instagramUrl: "https://instagram.com/profile", accentColor: "#123456", galleryAssetIds: [] };
+    const logoAssetId = await addLogo(t, "cor-profile-first-logo");
+    const input = { logoAssetId, shortName: "PROFILE", taglineEn: "Train with a plan", taglineAr: "تدرب بخطة", descriptionEn: "A real operating gym in Amman.", descriptionAr: "نادٍ رياضي عامل في عمّان.", category: "Strength", audience: "All members", amenities: ["Free weights", "Parking"], contactEmail: "hello@profile.example", contactPhone: "+962790000000", websiteUrl: "https://profile.example", instagramUrl: "https://instagram.com/profile", accentColor: "#123456", galleryAssetIds: [] };
 
     const draft = await owner.mutation(api.domain.mutate, operation("profiles.gym.save", input)) as { status: string; version: number };
     expect(draft).toMatchObject({ status: "draft", version: 1 });
@@ -64,6 +73,36 @@ describe("gym-controlled public profile", () => {
     expect(publicRows[0]).toMatchObject({ tagline: "Reviewed tagline", profileVersion: 2 });
     const audit = await t.run(async (ctx) => (await ctx.db.query("platformAuditEvents").collect()).find((event) => event.action === "gym.profile.publish"));
     expect(audit).toMatchObject({ entityPublicId: "profile-gym", reason: "Reviewed the requested public page update." });
+  });
+
+  it("requires a picture and a public name before the owner can publish", async () => {
+    const t = await seeded();
+    const owner = t.withIdentity({ subject: "clerk-profile-owner" });
+    const base = { shortName: "PROFILE", taglineEn: "Train with a plan", descriptionEn: "A real operating gym in Amman.", category: "Gym", audience: "All members", amenities: [], accentColor: "#123456", galleryAssetIds: [] };
+    await owner.mutation(api.domain.mutate, operation("profiles.gym.save", base));
+    await expect(owner.mutation(api.domain.mutate, operation("profiles.gym.publish"))).rejects.toMatchObject({ data: expect.objectContaining({ code: "VALIDATION_ERROR", message: "Add a cover picture or a logo before publishing." }) });
+    const logoAssetId = await addLogo(t, "cor-profile-required-logo");
+    await owner.mutation(api.domain.mutate, operation("profiles.gym.save", { ...base, logoAssetId }));
+    await expect(owner.mutation(api.domain.mutate, operation("profiles.gym.publish"))).resolves.toMatchObject({ status: "published" });
+  });
+
+  it("keeps a new gym out of discovery until its owner publishes, and still lists a legacy gym with no flag", async () => {
+    const t = await seeded();
+    const owner = t.withIdentity({ subject: "clerk-profile-owner" });
+    const listed = async () => (await owner.query(api.domain.query, operation("public.marketplace")) as Array<{ id: string }>).map((row) => row.id);
+    // The seeded listing predates the flag: no profilePublished at all, still public.
+    expect(await listed()).toEqual(["profile-gym"]);
+    // A newly provisioned gym is written with profilePublished false, even though it is paid and public.
+    await t.run(async (ctx) => {
+      const row = await ctx.db.query("domainRecords").withIndex("by_entity_type_public_id", (q) => q.eq("entityType", "marketplaceGym").eq("publicId", "profile-gym")).unique();
+      await ctx.db.patch(row!._id, { data: { ...(row!.data as Record<string, unknown>), profilePublished: false } });
+    });
+    expect(await listed()).toEqual([]);
+    const logoAssetId = await addLogo(t, "cor-profile-discovery-logo");
+    await owner.mutation(api.domain.mutate, operation("profiles.gym.save", { shortName: "PROFILE", taglineEn: "Train with a plan", descriptionEn: "A real operating gym in Amman.", category: "Gym", audience: "All members", amenities: [], accentColor: "#123456", galleryAssetIds: [], logoAssetId }));
+    expect(await listed()).toEqual([]);
+    await owner.mutation(api.domain.mutate, operation("profiles.gym.publish"));
+    expect(await listed()).toEqual(["profile-gym"]);
   });
 
   it("denies profile management to reception", async () => {

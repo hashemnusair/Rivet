@@ -1106,7 +1106,11 @@ export async function settlePlatformInvoicePayment(ctx: MutationCtx, input: {
     if (upgradeTo) await assertOrganizationFitsPlan(ctx, organization._id, applyAddOns(await effectivePlan(ctx, upgradeTo)), todayIn(organization.timezone || TZ_FALLBACK), correlationId);
     // A gym's first payment opens its workspace, so its first paid term
     // starts now rather than on the day the invoice was raised.
-    const firstTermStart = organization.status === "pending_payment" || upgradeTo ? Date.now() : undefined;
+    // A gym suspended through a whole term (its term already ended) was without
+    // access and owes nothing for it: its payment starts a new term today. A
+    // gym that pays late but was not suspended keeps the original renewal date.
+    const restartsAfterSuspension = !upgradeTo && organization.status === "suspended" && Math.max(periodEndTimestamp, organization.currentPeriodEndsAt ?? 0) <= Date.now();
+    const firstTermStart = organization.status === "pending_payment" || upgradeTo || restartsAfterSuspension ? Date.now() : undefined;
     const firstTermEnd = activation ? Date.parse(activation.periodEnd) : firstTermStart === undefined ? undefined : termEnd(firstTermStart, billing);
     if (firstTermStart !== undefined && firstTermEnd !== undefined) {
       updated = { ...updated, periodStart: utcIso(firstTermStart), periodEnd: utcIso(firstTermEnd), ...(activation ? { upgradeActivation: activation } : {}) };
@@ -1133,6 +1137,18 @@ export async function settlePlatformInvoicePayment(ctx: MutationCtx, input: {
       subscriptionStatusReason: reason,
       updatedAt: Date.now(),
     });
+    if (restartsAfterSuspension) {
+      // Renewal invoices for the terms the gym was suspended through are not
+      // chased: the new term replaces them.
+      const skipped = await ctx.db.query("domainRecords").withIndex("by_organization_type", (q) => q.eq("organizationId", organization._id).eq("entityType", "platformInvoice")).collect();
+      for (const row of skipped) {
+        const invoice = data(row.data);
+        if (row.publicId === invoiceId || !["draft", "open", "past_due", "failed"].includes(stringValue(invoice.status)) || !stringValue(invoice.cycleKey).startsWith("subscription:") || submittedPayment(invoice)) continue;
+        if ((validTimestamp(stringValue(invoice.periodEnd)) ?? Infinity) > Date.now()) continue;
+        await ctx.db.patch(row._id, { data: { ...invoice, status: "void", voidedAt: now, updatedAt: now }, updatedAt: Date.now() });
+        await audit({ action: "invoice.void", entityType: "platform_invoice", entityPublicId: row.publicId, entityLabel: row.publicId, summary: "Voided a renewal invoice for a term the gym was suspended through; its payment starts a new term today", reason, before: { status: invoice.status }, after: { status: "void" } });
+      }
+    }
     // Paying lifts a suspension (billing or an operator's), so the listing
     // comes back as it was before it. A gym that was not suspended keeps its
     // visibility, so an operator who hid it stays hidden. A first payment
@@ -2923,12 +2939,54 @@ async function outstandingForMember(ctx: ReadContext, actor: ActorContext, membe
   return money(total, actor.organization.currency);
 }
 
+/**
+ * What a member has paid or owes (balances, charges, lifetime spend, prices,
+ * discounts, receipts, payment events) is shown only to a caller who may
+ * collect payments or read financial reports: the same permissions the
+ * dashboard uses. A caller with only members.read, such as the default
+ * trainer, gets zero amounts and no charges, never the real figures.
+ */
+function canReadMemberMoney(actor: ActorContext): boolean {
+  return hasPermission(actor, "payments.collect") || hasPermission(actor, "reports.financial.read");
+}
+
+function requireMemberMoneyRead(actor: ActorContext): void {
+  if (!canReadMemberMoney(actor)) domainError("FORBIDDEN", "You do not have permission to see payments.", { correlationId: actor.correlationId });
+}
+
+const MONEY_TIMELINE_TYPES: readonly string[] = ["payment_collected", "payment_refunded", "payment_voided", "pt_credit_refunded", "offer_drafted", "offer_sent", "offer_accepted", "offer_declined"];
+const MONEY_TIMELINE_MESSAGES = /openingBalanceImported|historicalPaymentEvidenceImported/;
+const MONEY_META_KEYS: readonly string[] = ["chargeId", "paymentId", "receiptId", "refundMinor", "amountMinor", "amount"];
+
+/** A timeline event that states an amount, a payment, a refund or a discount. */
+function isMoneyTimelineEvent(event: Data): boolean {
+  if (MONEY_TIMELINE_TYPES.includes(stringValue(event.type))) return true;
+  const meta = data(event.meta);
+  if (MONEY_META_KEYS.some((key) => meta[key] !== undefined)) return true;
+  return MONEY_TIMELINE_MESSAGES.test(stringValue(data(event.titleMessage).key)) || /discount/i.test(stringValue(event.type));
+}
+
+const MONEY_FIELD_NAME = /price|amount|discount|fee|refund|paid|owed|balance|total/i;
+
+/** A membership with its prices, discount and payment state removed for a caller who may not see money. */
+function withoutMembershipMoney(actor: ActorContext, membership: Data): Data {
+  const zero = money(0, actor.organization.currency);
+  const rest: Data = { ...membership };
+  for (const key of ["discountReason", "discountApprovalStatus", "paymentStatus"]) delete rest[key];
+  const adjustments = arrayValue(rest.adjustments).map((item) => {
+    const adjustment = data(item);
+    const clean = (side: unknown) => Object.fromEntries(Object.entries(data(side)).filter(([key]) => !MONEY_FIELD_NAME.test(key)));
+    return { ...adjustment, before: clean(adjustment.before), after: clean(adjustment.after) };
+  });
+  return { ...rest, salePrice: zero, discount: zero, ...(rest.adjustments !== undefined ? { adjustments } : {}) };
+}
+
 async function toMemberSummary(ctx: ReadContext, actor: ActorContext, value: Data): Promise<Data> {
   const identityIds = await memberIdentityIds(ctx, actor, stringValue(value.id));
   const membership = await currentMembership(ctx, actor, stringValue(value.id));
   const plan = membership ? await recordOfOptional(ctx, actor, "plan", stringValue(membership.planId)) : null;
   const today = todayIn(actor.organization.timezone || TZ_FALLBACK);
-  const outstandingCharges = (await recordsOfMemberIdentity(ctx, actor, stringValue(value.id), "charge"))
+  const outstandingCharges = !canReadMemberMoney(actor) ? [] : (await recordsOfMemberIdentity(ctx, actor, stringValue(value.id), "charge"))
     .map((record) => data(record.data))
     .filter((charge) => identityIds.includes(stringValue(charge.memberId)) && collectibleOutstandingValue(charge, today) > 0)
     .map((charge) => chargeProjection(charge, today));
@@ -2968,7 +3026,7 @@ async function toMemberSummaries(ctx: ReadContext, actor: ActorContext, values: 
   const [memberships, plans, charges, visits] = await Promise.all([
     membershipRecords(ctx, actor),
     recordsOf(ctx, actor, "plan"),
-    chargeRecords(ctx, actor),
+    canReadMemberMoney(actor) ? chargeRecords(ctx, actor) : Promise.resolve([]),
     lastVisitByMember(ctx, actor, identityIds, true),
   ]);
   const today = todayIn(actor.organization.timezone || TZ_FALLBACK);
@@ -3057,7 +3115,7 @@ async function toMemberDetail(ctx: ReadContext, actor: ActorContext, value: Data
   const checkins = (await recordsOfMemberIdentity(ctx, actor, stringValue(value.id), "checkIn"))
     .map((record) => data(record.data))
     .filter((checkin) => identityIds.includes(stringValue(checkin.memberId)) && checkin.decision !== "blocked");
-  const payments = (await recordsOfMemberIdentity(ctx, actor, stringValue(value.id), "payment"))
+  const payments = !canReadMemberMoney(actor) ? 0 : (await recordsOfMemberIdentity(ctx, actor, stringValue(value.id), "payment"))
     .map((record) => data(record.data))
     .filter((payment) => identityIds.includes(stringValue(payment.memberId)) && payment.status !== "voided")
     .reduce((sum, payment) => sum + amountOf(payment.amount), 0);
@@ -3132,13 +3190,14 @@ async function toMembership(ctx: ReadContext, actor: ActorContext, value: Data):
   const status = statusOfMembership(value, todayIn(actor.organization.timezone || TZ_FALLBACK));
   const paid = amountOf(charge?.paidAmount);
   const total = amountOf(charge?.total);
-  return {
+  const membership = {
     ...value,
     status,
     paymentStatus: charge?.status ?? (total === paid && total > 0 ? "paid" : "unpaid"),
     salePrice: { ...data(value.salePrice), currency: currencyOf(value.salePrice, actor.organization.currency) },
     discount: { ...data(value.discount), currency: currencyOf(value.discount, actor.organization.currency) },
   };
+  return canReadMemberMoney(actor) ? membership : withoutMembershipMoney(actor, membership);
 }
 
 async function toMembershipSummary(ctx: ReadContext, actor: ActorContext, value: Data): Promise<Data> {
@@ -3149,7 +3208,7 @@ async function toMembershipSummary(ctx: ReadContext, actor: ActorContext, value:
   const charge = chargeRow ? data(chargeRow.data) : undefined;
   const membership = await toMembership(ctx, actor, value);
   const today = todayIn(actor.organization.timezone || TZ_FALLBACK);
-  const projectedCharge = charge ? chargeProjection(charge, today) : undefined;
+  const projectedCharge = charge && canReadMemberMoney(actor) ? chargeProjection(charge, today) : undefined;
   return {
     ...membership,
     memberName: memberRecord ? stringValue(data(memberRecord.data).fullName) : "Unknown member",
@@ -3172,9 +3231,10 @@ async function toMembershipSummaries(ctx: ReadContext, actor: ActorContext, valu
   const [members, plans, charges, branches] = await Promise.all([
     memberRecords(ctx, actor),
     recordsOf(ctx, actor, "plan"),
-    chargeRecords(ctx, actor),
+    canReadMemberMoney(actor) ? chargeRecords(ctx, actor) : Promise.resolve([]),
     ctx.db.query("branches").withIndex("by_organization", (q) => q.eq("organizationId", actor.organization._id)).collect(),
   ]);
+  const moneyVisible = canReadMemberMoney(actor);
   const membersById = new Map(members.map((record) => [record.publicId, data(record.data)]));
   const plansById = new Map(plans.map((record) => [record.publicId, data(record.data)]));
   const chargesByMembership = new Map<string, Data>();
@@ -3193,14 +3253,15 @@ async function toMembershipSummaries(ctx: ReadContext, actor: ActorContext, valu
     const status = statusOfMembership(value, today);
     const paid = amountOf(charge?.paidAmount);
     const total = amountOf(charge?.total);
-    const membership = {
+    const stored = {
       ...value,
       status,
       paymentStatus: charge?.status ?? (total === paid && total > 0 ? "paid" : "unpaid"),
       salePrice: { ...data(value.salePrice), currency: currencyOf(value.salePrice, actor.organization.currency) },
       discount: { ...data(value.discount), currency: currencyOf(value.discount, actor.organization.currency) },
     };
-    const projectedCharge = charge ? chargeProjection(charge, today) : undefined;
+    const membership = moneyVisible ? stored : withoutMembershipMoney(actor, stored);
+    const projectedCharge = charge && moneyVisible ? chargeProjection(charge, today) : undefined;
     return {
       ...membership,
       memberName: member ? stringValue(member.fullName) : "Unknown member",
@@ -3217,11 +3278,12 @@ async function toMembershipSummaries(ctx: ReadContext, actor: ActorContext, valu
 async function toMembershipDetail(ctx: MutationCtx | QueryCtx, actor: ActorContext, value: Data): Promise<Data> {
   const memberRecord = await recordOf(ctx, actor, "member", stringValue(value.memberId));
   const planRecord = await recordOf(ctx, actor, "plan", stringValue(value.planId));
-  const chargeRecord = await chargeRecordOfMembership(ctx, actor, value);
-  const adjustments = arrayValue(value.adjustments);
+  const chargeRecord = canReadMemberMoney(actor) ? await chargeRecordOfMembership(ctx, actor, value) : undefined;
+  const base = await toMembership(ctx, actor, value);
+  const adjustments = arrayValue(base.adjustments);
   const freezes = arrayValue(value.freezes);
   return {
-    ...(await toMembership(ctx, actor, value)),
+    ...base,
     member: await toMemberSummary(ctx, actor, data(memberRecord.data)),
     plan: await toPlan(ctx, actor, data(planRecord.data)),
     charge: chargeRecord ? chargeProjection(data(chargeRecord.data), todayIn(actor.organization.timezone || TZ_FALLBACK)) : undefined,
@@ -5799,7 +5861,7 @@ export async function onboardingExperience(ctx: ReadContext, input: Data, reques
     { key: "owner_staff", title: "Invite your team", description: "Add managers, sales, reception, or trainers with the right scope.", href: "/settings?section=users", category: "required", complete: teamMemberships.filter((membership) => membership.active).length > 1, completionMode: "state" },
     { key: "owner_members", title: "Add or import members", description: "Start with CSV import or create the first live member.", href: "/members/import", category: "required", complete: members.length > 0, completionMode: "state" },
     { key: "owner_reception", title: "Prepare reception", description: "Open a first shift and verify the front-desk workflow.", href: "/reception", category: "required", complete: shifts.length > 0, completionMode: "state" },
-    { key: "owner_public_profile", title: "Publish the gym profile", description: "Review what prospective members see in discovery.", href: "/settings?section=profile", category: "recommended", complete: Boolean(listing && booleanValue(data(listing.data).profilePublished, booleanValue(data(listing.data).isPublic))), completionMode: "state" },
+    { key: "owner_public_profile", title: "Set up your public page", description: "Your gym is not shown to the public until you publish this page.", href: "/onboarding/public-page", category: "recommended", complete: Boolean(listing && booleanValue(data(listing.data).profilePublished, booleanValue(data(listing.data).isPublic))), completionMode: "state" },
     { key: "owner_provider", title: "Choose which member emails to send", description: "Receipts, renewal reminders and trial mail reach members only after you choose which to send. Nothing is switched on for you.", href: "/settings?section=email", category: "recommended", complete: Boolean(memberEmailSettings?.ownerConfirmedAt), completionMode: "state", unavailableReason: liveProviderReady ? undefined : "Email provider delivery is not configured yet." },
   ];
   const manualTask = (key: string, title: string, description: string, href: string, category: "required" | "recommended" | "optional" = "recommended") => ({ key, title, description, href, category, complete: completed.has(key), completionMode: "manual" });
@@ -6433,15 +6495,18 @@ function pinnedWorkspaceItemView(row: Doc<"pinnedWorkspaceItems">): Data {
   return { id: row.publicId, targetKey: row.targetKey, kind: row.kind, label: row.label, href: row.href, position: row.position, createdAt: utcIso(row.createdAt) };
 }
 
+/** Operations a gym may use before its owner has signed the RIVET agreement: contacting support. */
+const UNSIGNED_AGREEMENT_OPERATIONS: readonly string[] = ["support.list", "support.create", "support.reply"];
+
 async function queryData(ctx: QueryCtx, operation: string, input: Data, request: RequestArgs): Promise<unknown> {
   if ((AI_QUERY_OPERATIONS as readonly string[]).includes(operation)) return await aiQuery(ctx, operation, input, request, aiDomainPort);
   if (operation === "users.profile.get") {
-    const actor = await requireActor(ctx, request);
+    const actor = await requireActor(ctx, request, { allowUnsignedAgreement: true });
     return { id: publicUserId(actor.user), name: actor.user.fullName, email: actor.user.email, phone: actor.user.phone ?? "" };
   }
 
   if (operation === "session") {
-    const actor = await requireActor(ctx, request);
+    const actor = await requireActor(ctx, request, { allowUnsignedAgreement: true });
     return await buildSession(ctx, actor, request.activeBranchId);
   }
 
@@ -7111,7 +7176,7 @@ async function queryData(ctx: QueryCtx, operation: string, input: Data, request:
 
   const actor = operation === "exports.list" || operation === "exports.request"
     ? await requireExportActor(ctx, deriveRequest(request, { organizationId: optionalString(input.organizationId) ?? request.organizationId, ...(input.organizationId ? { branchId: undefined, activeBranchId: undefined } : {}) }))
-    : await requireActor(ctx, request);
+    : await requireActor(ctx, request, { allowUnsignedAgreement: UNSIGNED_AGREEMENT_OPERATIONS.includes(operation) });
   const orgId = publicOrganizationId(actor.organization);
 
   switch (operation) {
@@ -7392,6 +7457,7 @@ async function queryData(ctx: QueryCtx, operation: string, input: Data, request:
         }
       }
       let events = [...combined.values()];
+      if (!canReadMemberMoney(actor)) events = events.filter(event => !isMoneyTimelineEvent(event));
       if (arrayValue(input.types).length) events = events.filter(event => arrayValue(input.types).includes(event.type));
       events.sort((a, b) => stringValue(b.occurredAt).localeCompare(stringValue(a.occurredAt)));
       return page(events, input);
@@ -7727,6 +7793,7 @@ async function queryData(ctx: QueryCtx, operation: string, input: Data, request:
     }
     case "receipts.get": {
       requirePermission(actor, "members.read");
+      requireMemberMoneyRead(actor);
       return await receiptDetail(ctx, actor, recordId(input.receiptId));
     }
     case "shifts.current": {
@@ -11339,7 +11406,7 @@ async function mutationData(ctx: MutationCtx, operation: string, input: Data, re
 
   const actor = operation === "exports.list" || operation === "exports.request"
     ? await requireExportActor(ctx, deriveRequest(request, { organizationId: optionalString(input.organizationId) ?? request.organizationId, ...(input.organizationId ? { branchId: undefined, activeBranchId: undefined } : {}) }))
-    : await requireActor(ctx, request);
+    : await requireActor(ctx, request, { allowUnsignedAgreement: UNSIGNED_AGREEMENT_OPERATIONS.includes(operation) });
   const orgId = publicOrganizationId(actor.organization);
 
   switch (operation) {
@@ -11867,6 +11934,9 @@ async function mutationData(ctx: MutationCtx, operation: string, input: Data, re
       if (!draft) domainError("VALIDATION_ERROR", "Save the public profile draft before publishing.", { correlationId: actor.correlationId });
       const draftValue = data(draft.data);
       if (!stringValue(draftValue.taglineEn).trim() || !stringValue(draftValue.descriptionEn).trim()) domainError("VALIDATION_ERROR", "Complete the English tagline and description before publishing.", { correlationId: actor.correlationId });
+      if (!stringValue(draftValue.shortName).trim()) domainError("VALIDATION_ERROR", "Add a public name for your gym before publishing.", { correlationId: actor.correlationId });
+      // A page with no picture is not shown to the public: a logo or a cover is required.
+      if (!optionalString(draftValue.logoAssetId) && !optionalString(draftValue.coverAssetId)) domainError("VALIDATION_ERROR", "Add a cover picture or a logo before publishing.", { correlationId: actor.correlationId });
       const listing = (await marketplaceRows(ctx)).find((record) => record.organizationId === actor.organization._id);
       if (!listing) domainError("CONFIGURATION_ERROR", "The platform listing must exist before this gym profile can be published.", { correlationId: actor.correlationId });
       const listingValue = data(listing.data);

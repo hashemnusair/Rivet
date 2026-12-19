@@ -467,6 +467,9 @@ async function upsertMarketplace(ctx: MutationCtx, organizationId: Id<"organizat
     currentPeriodEndsAt: organization.currentPeriodEndsAt !== undefined ? new Date(organization.currentPeriodEndsAt).toISOString() : undefined,
     cancelledAt: organization.cancelledAt !== undefined ? new Date(organization.cancelledAt).toISOString() : undefined,
     subscriptionStatusReason: organization.subscriptionStatusReason,
+    // A new gym stays hidden from discovery until its owner publishes the public page.
+    // A listing that already exists keeps whatever it has (a legacy row without the flag counts as published).
+    ...(existing ? {} : { profilePublished: false }),
     isArchived: organization.archivedAt !== undefined || existingData.isArchived === true,
     archivedAt: organization.archivedAt !== undefined ? new Date(organization.archivedAt).toISOString() : existingData.archivedAt,
     archiveReason: organization.archiveReason ?? existingData.archiveReason,
