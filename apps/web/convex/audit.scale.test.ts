@@ -11,7 +11,7 @@ const DAY = 86_400_000;
 const BASE = Date.UTC(2026, 5, 1, 12);
 
 /** SEC-08: the Activity screen and approvals read through indexes, not the whole audit history. */
-async function seed() {
+async function seed(flood = 0) {
   const t = convexTest(schema, modules);
   await t.run(async (ctx) => {
     const now = Date.now();
@@ -25,6 +25,13 @@ async function seed() {
         category: n % 2 ? "payments" : "members", action: "payment.collect", entityType: "payment", entityPublicId: `entity-${n % 5}`, entityLabel: `Record ${n}`, summary: `Event ${n}`,
         ...(n % 20 === 0 ? { approvalStatus: "pending" as const } : n % 20 === 1 ? { approvalStatus: "approved" as const } : {}),
         correlationId: `cor-${n}`, occurredAt: BASE + n * DAY,
+      });
+    }
+    for (let n = 0; n < flood; n++) {
+      await ctx.db.insert("auditEvents", {
+        organizationId, publicId: `flood-event-${n}`, actorUserId: owner, actorPublicId: "scale-owner", actorName: "Scale Owner", actorRole: "owner",
+        category: "payments", action: "payment.collect", entityType: "payment", entityPublicId: "flood-entity", entityLabel: `Flood ${n}`, summary: `Flood ${n}`,
+        correlationId: `cor-flood-${n}`, occurredAt: BASE + 400 * DAY + n * 1000,
       });
     }
     // A second gym's rows must never appear.
@@ -54,6 +61,16 @@ describe("Activity and approvals read through indexes (SEC-08)", () => {
     const range = await owner.query(api.domain.query, operation("audit.list", { from: "2026-06-03", to: "2026-06-05" })) as Page;
     expect(range.items.map((item) => item.summary).sort()).toEqual(["Event 2", "Event 3", "Event 4"]);
     expect((await owner.query(api.domain.query, operation("audit.list", { category: "payments", from: "2026-06-01", to: "2026-06-10" })) as Page).totalItems).toBe(5);
+  });
+
+  it("finds an older month by category even when more than 5,000 newer rows share the category (SEC-R3)", async () => {
+    const owner = await seed(5_001);
+    // June 2026 holds events 0 to 29; the odd ones are payments (15 rows). 5,001 newer payment rows sit in later years.
+    const result = await owner.query(api.domain.query, operation("audit.list", { category: "payments", from: "2026-06-01", to: "2026-06-30", pageSize: 50 })) as Page;
+    expect(result.totalItems).toBe(15);
+    expect(result.items.map((item) => item.summary)).toContain("Event 1");
+    const entity = await owner.query(api.domain.query, operation("audit.list", { entityId: "entity-1", from: "2026-06-01", to: "2026-06-30" })) as Page;
+    expect(entity.totalItems).toBe(6);
   });
 
   it("filters by approval status and never shows another gym's rows", async () => {

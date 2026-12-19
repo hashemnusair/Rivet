@@ -244,6 +244,9 @@ export function ExtendDialog({
   const extendSchema = useMemo(() => makeExtendSchema(t), [t]);
   const invalidate = useInvalidate();
   const [serverError, setServerError] = useState<string | null>(null);
+  // One fresh key per opening of the dialog, kept for retries of that one save and
+  // cleared after a successful save, so a second intended extension is never a replay.
+  const extendAttempt = useRef<{ signature: string; key: string } | null>(null);
   const form = useForm<ExtendValues>({
     resolver: zodResolver(extendSchema),
     defaultValues: { days: 14, reason: "" },
@@ -252,6 +255,7 @@ export function ExtendDialog({
     if (open) {
       form.reset({ days: 14, reason: "" });
       setServerError(null);
+      extendAttempt.current = null;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
@@ -261,15 +265,13 @@ export function ExtendDialog({
   // month (for example, 10 + "14" => "1014"), producing a wildly incorrect
   // preview even though Zod coerces the submitted value later.
   const days = Number(form.watch("days")) || 0;
-  // One key per filled-in extension: pressing the button again after a lost answer
-  // is recognised by the server, while changing the days or the reason is a new request.
-  const extendAttempt = useRef<{ signature: string; key: string } | null>(null);
   const mutation = useApiMutation((api, v: ExtendValues) => {
     const signature = JSON.stringify([membership.id, v.days, v.reason]);
     if (extendAttempt.current?.signature !== signature) extendAttempt.current = { signature, key: crypto.randomUUID() };
     return api.extendMembership(membership.id, { days: v.days, reason: v.reason, idempotencyKey: extendAttempt.current.key });
   }, {
     onSuccess: async () => {
+      extendAttempt.current = null;
       await invalidate();
       onOpenChange(false);
       onDone?.();

@@ -16,7 +16,7 @@ describe("operational notification triggers", () => {
     });
 
     const created = await t.mutation(internal.gymApplications.create, { gymName: "Notification Gym", gymAddress: "12 Airport Road, Amman", ownerName: "Owner", email: "owner@example.com", contactNumber: "+962790000000", plan: "Basic" });
-    if ("promoRejected" in created) throw new Error("The application was refused.");
+    if ("promoRejected" in created || "promoCheckUnavailable" in created || "platformBusy" in created) throw new Error("The application was refused.");
     await t.mutation(internal.gymApplications.create, { gymName: "Notification Gym", gymAddress: "12 Airport Road, Amman", ownerName: "Owner", email: "owner@example.com", contactNumber: "+962790000000", plan: "Basic" });
     const notifications = await t.run(async (ctx) => await ctx.db.query("operationalNotifications").collect());
     expect(notifications).toEqual([expect.objectContaining({ kind: "application_awaiting_review", dedupeKey: `gym-application:${created.applicationId}`, href: expect.stringContaining("/platform/applications") })]);

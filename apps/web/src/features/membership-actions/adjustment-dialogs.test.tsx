@@ -52,6 +52,31 @@ describe("ExtendDialog", () => {
     expect(screen.getByText(formatDate("2026-09-25"))).toBeInTheDocument();
     expect(screen.queryByText(formatDate("2029-06-10"))).not.toBeInTheDocument();
   });
+
+  it("sends a fresh key for each intended extension and the same key when one save is retried", async () => {
+    const { api } = await renderWithApp(<ExtendDialog open onOpenChange={() => undefined} membership={membership} />);
+    const spy = vi.spyOn(api, "extendMembership");
+    spy.mockRejectedValueOnce(new Error("network"));
+    spy.mockResolvedValue({} as Awaited<ReturnType<typeof api.extendMembership>>);
+    const user = userEvent.setup();
+    const reason = screen.getByRole("textbox");
+    await user.type(reason, "Gym closed for repairs");
+    const submit = () => user.click(screen.getByRole("button", { name: /extend/i, hidden: false }));
+
+    await submit();
+    await waitFor(() => expect(spy).toHaveBeenCalledTimes(1));
+    await submit();
+    await waitFor(() => expect(spy).toHaveBeenCalledTimes(2));
+    // A second, intended extension with the same days and reason.
+    await submit();
+    await waitFor(() => expect(spy).toHaveBeenCalledTimes(3));
+
+    const keys = spy.mock.calls.map((call) => call[1].idempotencyKey);
+    expect(keys[0]).toBeTruthy();
+    expect(keys[1]).toBe(keys[0]);
+    expect(keys[2]).toBeTruthy();
+    expect(keys[2]).not.toBe(keys[0]);
+  });
 });
 
 describe("FreezeDialog", () => {

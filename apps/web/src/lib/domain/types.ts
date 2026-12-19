@@ -32,6 +32,11 @@ export interface Page<T> {
   totalPages: number;
 }
 
+/** The activity log page. `scanLimited` is set when only the newest records were searched. */
+export interface AuditEventPage extends Page<AuditEvent> {
+  scanLimited?: boolean;
+}
+
 export interface ListQuery {
   page?: number;
   pageSize?: number;
@@ -1701,7 +1706,7 @@ export interface CreateMemberMembershipSaleResult {
 }
 
 
-export type FreezeRequestStatus = "pending" | "approved" | "denied";
+export type FreezeRequestStatus = "pending" | "approved" | "denied" | "cancelled";
 
 export interface CustomerFreezePolicy {
   requestsEnabled: boolean;

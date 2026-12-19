@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { convexTest } from "convex-test";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
@@ -11,6 +11,7 @@ const request = (operation: string, input: Record<string, unknown> = {}) => ({ o
 
 const previous = { mode: process.env.RIVET_EMAIL_MODE, key: process.env.RESEND_API_KEY, from: process.env.RESEND_FROM_EMAIL };
 afterEach(() => {
+  vi.unstubAllGlobals();
   for (const [key, value] of Object.entries({ RIVET_EMAIL_MODE: previous.mode, RESEND_API_KEY: previous.key, RESEND_FROM_EMAIL: previous.from })) {
     if (value === undefined) delete process.env[key]; else process.env[key] = value;
   }
@@ -122,6 +123,66 @@ describe("MSG-04: retries last about 20 hours and a failed email can be sent aga
     const { t } = await seedFreshGym();
     const owner = t.withIdentity({ subject: "clerk-msg-owner" });
     await expect(owner.mutation(api.domain.mutate, request("platform.email.resend", { deliveryId: "EMAIL-none" }))).rejects.toMatchObject({ data: expect.objectContaining({ code: "FORBIDDEN" }) });
+  });
+});
+
+describe("MSG-R1 and MSG-R4: sending again after the provider accepted, then reported a failure", () => {
+  const accept = (id: string) => new Response(JSON.stringify({ id }), { status: 200, headers: { "Content-Type": "application/json" } });
+  const keyOf = (fetchMock: ReturnType<typeof vi.fn>, call: number) => ((fetchMock.mock.calls[call]?.[1] as RequestInit).headers as Record<string, string>)["Idempotency-Key"];
+  const rowOf = (t: Awaited<ReturnType<typeof seedFreshGym>>["t"], dedupeKey: string) => t.run((ctx) => ctx.db.query("operationalEmailDeliveries").withIndex("by_dedupe", (q) => q.eq("dedupeKey", dedupeKey)).unique());
+
+  it("uses a fresh provider key, clears the old provider ids, and alerts again on the next final failure", async () => {
+    enableLiveWorker();
+    const fetchMock = vi.fn().mockResolvedValueOnce(accept("prov-1")).mockResolvedValueOnce(accept("prov-2")).mockResolvedValue(accept("prov-3"));
+    vi.stubGlobal("fetch", fetchMock);
+    const { t, organizationId } = await seedFreshGym();
+    const queued = await t.mutation(internal.operationalEmail.enqueue, { organizationId, kind: "platform_invoice_issued", templateVersion: "invoice-v1", recipientReference: "msg-owner", recipientEmail: "owner@fresh.example", dedupeKey: "webhook-failed-invoice" });
+    await t.action(internal.operationalEmail.processDue, {});
+    expect(keyOf(fetchMock, 0)).toBe("webhook-failed-invoice");
+    const occurredAt = Date.now() + 1_000;
+    await t.mutation(internal.operationalEmail.recordWebhook, { webhookId: "wh-fail-1", providerId: "prov-1", eventType: "email.failed", occurredAt });
+    expect(await rowOf(t, "webhook-failed-invoice")).toMatchObject({ status: "failed", providerId: "prov-1" });
+    const alerts = () => t.run(async (ctx) => (await ctx.db.query("operationalNotifications").collect()).filter((notice) => notice.kind === "platform_email_failed"));
+    expect(await alerts()).toHaveLength(1);
+
+    const admin = t.withIdentity({ subject: "clerk-msg-admin" });
+    await admin.mutation(api.domain.mutate, request("platform.email.resend", { deliveryId: queued.publicId }));
+    const resent = await rowOf(t, "webhook-failed-invoice");
+    expect(resent).toMatchObject({ status: "queued", dedupeKey: "webhook-failed-invoice", attemptsBaseline: 1 });
+    expect(resent?.providerId).toBeUndefined();
+    expect(resent?.providerEventAt).toBeUndefined();
+    expect(resent?.providerEventType).toBeUndefined();
+
+    await t.action(internal.operationalEmail.processDue, {});
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(keyOf(fetchMock, 1)).not.toBe(keyOf(fetchMock, 0));
+    expect(keyOf(fetchMock, 1)).toBe("webhook-failed-invoice:resend:1");
+    expect(await rowOf(t, "webhook-failed-invoice")).toMatchObject({ status: "provider_accepted", providerId: "prov-2" });
+
+    // A second failure after the second send is a new final failure and reaches the operators again.
+    await t.mutation(internal.operationalEmail.recordWebhook, { webhookId: "wh-fail-2", providerId: "prov-2", eventType: "email.failed", occurredAt: occurredAt + 1_000 });
+    expect(await alerts()).toHaveLength(2);
+    // The same failure delivered twice does not alert twice.
+    await t.mutation(internal.operationalEmail.recordWebhook, { webhookId: "wh-fail-2b", providerId: "prov-2", eventType: "email.failed", occurredAt: occurredAt + 2_000 });
+    expect(await alerts()).toHaveLength(2);
+  });
+
+  it("keeps the original provider key when the provider never accepted the email", async () => {
+    enableLiveWorker();
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 503 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const { t, organizationId } = await seedFreshGym();
+    const queued = await t.mutation(internal.operationalEmail.enqueue, { organizationId, kind: "platform_invoice_issued", templateVersion: "invoice-v1", recipientReference: "msg-owner", recipientEmail: "owner@fresh.example", dedupeKey: "outage-key-invoice" });
+    for (let round = 0; round < 7; round += 1) {
+      await t.run(async (ctx) => { const row = await ctx.db.query("operationalEmailDeliveries").withIndex("by_dedupe", (q) => q.eq("dedupeKey", "outage-key-invoice")).unique(); if (row) await ctx.db.patch(row._id, { nextAttemptAt: Date.now() - 1 }); });
+      await t.action(internal.operationalEmail.processDue, {});
+    }
+    expect(await rowOf(t, "outage-key-invoice")).toMatchObject({ status: "failed" });
+    const admin = t.withIdentity({ subject: "clerk-msg-admin" });
+    await admin.mutation(api.domain.mutate, request("platform.email.resend", { deliveryId: queued.publicId }));
+    await t.action(internal.operationalEmail.processDue, {});
+    expect(fetchMock).toHaveBeenCalledTimes(8);
+    expect(new Set(fetchMock.mock.calls.map((_, call) => keyOf(fetchMock, call)))).toEqual(new Set(["outage-key-invoice"]));
   });
 });
 

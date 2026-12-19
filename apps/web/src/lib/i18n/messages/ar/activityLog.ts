@@ -15,6 +15,7 @@ export const activityLog: typeof EnglishActivityLog = {
     paymentCollect: "استلام دفعة",
     paymentRefund: "استرداد المبلغ",
     paymentVoid: "إلغاء تسجيل الدفعة",
+    chargeVoid: "إلغاء الرسوم",
     // Memberships
     membershipSale: "بيع اشتراك",
     membershipRenew: "تجديد الاشتراك",

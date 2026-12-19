@@ -142,6 +142,8 @@ const OPERATION_ARGS = {
 
 /** Most gym applications the operator console list reads in one query. */
 const PLATFORM_APPLICATION_LIST_LIMIT = 500;
+/** Most pending, in-review or failed-setup applications the console counts per kind; past it the console says "more than". */
+const PLATFORM_APPLICATION_WORKLOAD_CAP = 2000;
 /** Gym-record openings are kept apart from the changes made to a gym, so they never appear in its "what changed" timeline. */
 const PLATFORM_VIEW_ENTITY_TYPE = "platform_gym_view";
 const PLATFORM_VIEW_DEDUPE_MS = 10 * 60_000;
@@ -1123,9 +1125,9 @@ export async function settlePlatformInvoicePayment(ctx: MutationCtx, input: {
       subscriptionStartedAt: startedAt,
       trialEndsAt: undefined,
       currentPeriodEndsAt: nextBoundary,
-      // A first payment or a fully funded upgrade starts a fresh run of terms on
-      // today's day of the month; a part-funded upgrade ends mid-month, so later
-      // terms chain from its end instead.
+      // A first payment starts a fresh run of terms on today's day of the month.
+      // A self-serve upgrade (`activation` is set) clears the anchor, funded in
+      // full or in part, so later terms chain from the end of this one.
       ...(firstTermStart !== undefined ? { billingAnchorDay: activation ? undefined : billingAnchorDayOf(firstTermStart) } : {}),
       cancelledAt: undefined,
       subscriptionStatusReason: reason,
@@ -3604,22 +3606,30 @@ async function auditPage(ctx: QueryCtx, actor: ActorContext, input: Data) {
   const lowerBound = fromDay && Number.isFinite(Date.parse(`${fromDay}T00:00:00.000Z`)) ? Date.parse(`${fromDay}T00:00:00.000Z`) - AUDIT_RANGE_MARGIN_MS : undefined;
   const upperBound = toDay && Number.isFinite(Date.parse(`${toDay}T00:00:00.000Z`)) ? Date.parse(`${toDay}T00:00:00.000Z`) + 86_400_000 + AUDIT_RANGE_MARGIN_MS : undefined;
   // Read through the narrowest index instead of the whole history, newest first.
-  let scanned = scanEntityId
-    ? await ctx.db.query("auditEvents").withIndex("by_organization_entity", (q) => q.eq("organizationId", organizationId).eq("entityPublicId", scanEntityId)).order("desc").take(AUDIT_SCAN_LIMIT)
-    : scanCategory
-      ? await ctx.db.query("auditEvents").withIndex("by_organization_category", (q) => q.eq("organizationId", organizationId).eq("category", scanCategory)).order("desc").take(AUDIT_SCAN_LIMIT)
-      : await ctx.db.query("auditEvents")
-        .withIndex("by_organization_occurred", (q) => lowerBound !== undefined && upperBound !== undefined
-          ? q.eq("organizationId", organizationId).gte("occurredAt", lowerBound).lte("occurredAt", upperBound)
-          : lowerBound !== undefined
-            ? q.eq("organizationId", organizationId).gte("occurredAt", lowerBound)
-            : upperBound !== undefined
-              ? q.eq("organizationId", organizationId).lte("occurredAt", upperBound)
-              : q.eq("organizationId", organizationId))
-        .order("desc")
-        .take(AUDIT_SCAN_LIMIT);
+  // A date range always reads the time index (category is checked on those rows),
+  // so an older period is never hidden behind newer rows of the same category.
+  const hasDates = lowerBound !== undefined || upperBound !== undefined;
+  const byTime = async () => await ctx.db.query("auditEvents")
+    .withIndex("by_organization_occurred", (q) => lowerBound !== undefined && upperBound !== undefined
+      ? q.eq("organizationId", organizationId).gte("occurredAt", lowerBound).lte("occurredAt", upperBound)
+      : lowerBound !== undefined
+        ? q.eq("organizationId", organizationId).gte("occurredAt", lowerBound)
+        : upperBound !== undefined
+          ? q.eq("organizationId", organizationId).lte("occurredAt", upperBound)
+          : q.eq("organizationId", organizationId))
+    .order("desc")
+    .take(AUDIT_SCAN_LIMIT);
+  let scanned: Doc<"auditEvents">[];
+  if (scanEntityId) {
+    scanned = await ctx.db.query("auditEvents").withIndex("by_organization_entity", (q) => q.eq("organizationId", organizationId).eq("entityPublicId", scanEntityId)).order("desc").take(AUDIT_SCAN_LIMIT);
+    if (hasDates && scanned.length === AUDIT_SCAN_LIMIT) scanned = await byTime();
+  } else if (scanCategory && !hasDates) {
+    scanned = await ctx.db.query("auditEvents").withIndex("by_organization_category", (q) => q.eq("organizationId", organizationId).eq("category", scanCategory)).order("desc").take(AUDIT_SCAN_LIMIT);
+  } else {
+    scanned = await byTime();
+  }
   const scanLimited = scanned.length === AUDIT_SCAN_LIMIT;
-  if (scanEntityId || scanCategory) scanned = scanned.sort((left, right) => right.occurredAt - left.occurredAt);
+  if (scanEntityId || (scanCategory && !hasDates)) scanned = scanned.sort((left, right) => right.occurredAt - left.occurredAt);
   let rows = scanned;
   if (actor.branchScope === "selected") rows = rows.filter((row) => (!row.branchId && !row.destinationBranchId) || actor.branchIds.includes(row.branchId!) || actor.branchIds.includes(row.destinationBranchId!));
   const category = optionalString(input.category);
@@ -3797,6 +3807,30 @@ function acceptsPublicTrialRequests(value: Data, authoritativeStatus = stringVal
   if (authoritativeStatus !== "trial") return true;
   const trialEndsAt = useAuthoritativeTrialDate ? authoritativeTrialEndsAt : validSubscriptionTimestamp(value.trialEndsAt);
   return trialEndsAt !== undefined && trialEndsAt > Date.now();
+}
+
+/**
+ * Applications that need an operator, read by status instead of by age so a
+ * flood of newer rows cannot hide them: pending, in review, and approved ones
+ * whose setup failed. Each kind is capped; `capped` says when the cap was hit.
+ */
+async function platformApplicationWorkload(ctx: ReadContext) {
+  const cap = PLATFORM_APPLICATION_WORKLOAD_CAP;
+  const [pending, underReview, failedSetup] = await Promise.all([
+    ctx.db.query("gymApplications").withIndex("by_status", (q) => q.eq("status", "pending")).order("desc").take(cap + 1),
+    ctx.db.query("gymApplications").withIndex("by_status", (q) => q.eq("status", "under_review")).order("desc").take(cap + 1),
+    ctx.db.query("gymApplications").withIndex("by_setup_alert", (q) => q.eq("status", "approved").eq("provisioningStatus", "failed")).order("desc").take(cap + 1),
+  ]);
+  const capped = pending.length > cap || underReview.length > cap || failedSetup.length > cap;
+  const open = [...pending.slice(0, cap), ...underReview.slice(0, cap)];
+  const failed = failedSetup.slice(0, cap);
+  const rows = [...open, ...failed];
+  return { rows, pendingCount: open.length, failedSetupCount: failed.length, capped };
+}
+
+/** Rows that always lead the console list, whatever their age. */
+function needsOperator(row: Doc<"gymApplications">): boolean {
+  return row.status === "pending" || row.status === "under_review" || (row.status === "approved" && row.provisioningStatus === "failed");
 }
 
 function gymApplicationView(application: Doc<"gymApplications">): Data {
@@ -6635,13 +6669,21 @@ async function queryData(ctx: QueryCtx, operation: string, input: Data, request:
     // Newest first and bounded: the console works the recent queue, and an
     // unbounded read would fail once the table passes the per-query read limit.
     const statusFilter = requestedStatus && allowedStatuses.has(requestedStatus) ? requestedStatus as "pending" | "under_review" | "approved" | "rejected" : undefined;
-    const applicationQuery = statusFilter
-      ? ctx.db.query("gymApplications").withIndex("by_status", (q) => q.eq("status", statusFilter))
-      : ctx.db.query("gymApplications");
-    const rows = (await applicationQuery.order("desc").take(PLATFORM_APPLICATION_LIST_LIMIT))
-      .filter((row) => !requestedStatus || (allowedStatuses.has(requestedStatus) && row.status === requestedStatus))
+    const wantsQueue = !statusFilter || statusFilter === "pending" || statusFilter === "under_review";
+    const newest = statusFilter && !wantsQueue
+      ? await ctx.db.query("gymApplications").withIndex("by_status", (q) => q.eq("status", statusFilter)).order("desc").take(PLATFORM_APPLICATION_LIST_LIMIT)
+      : statusFilter ? [] : await ctx.db.query("gymApplications").order("desc").take(PLATFORM_APPLICATION_LIST_LIMIT);
+    // Pending, in-review and failed-setup applications come first whatever their age.
+    const queue = wantsQueue ? (await platformApplicationWorkload(ctx)).rows : [];
+    // An email search also reaches older applications through the email index.
+    const emailSearch = search && search.includes("@") ? search.trim().toLowerCase() : undefined;
+    const byEmail = emailSearch ? await ctx.db.query("gymApplications").withIndex("by_email", (q) => q.eq("email", emailSearch)).order("desc").take(50) : [];
+    const seen = new Set<string>();
+    const rows = [...queue, ...byEmail, ...newest]
+      .filter((row) => (seen.has(row.publicId) ? false : (seen.add(row.publicId), true)))
+      .filter((row) => !statusFilter || row.status === statusFilter)
       .filter((row) => matchesSearch([row.gymName, row.ownerName, row.email, row.contactNumber, row.plan, row.status], search))
-      .sort((a, b) => b.submittedAt - a.submittedAt);
+      .sort((a, b) => Number(needsOperator(b)) - Number(needsOperator(a)) || b.submittedAt - a.submittedAt);
     // Each provisioned application also shows whether its owner's invitation is waiting, accepted or in trouble.
     return await Promise.all(rows.map(async (row) => {
       const ownerInvitation = await ownerInvitationView(ctx, row);
@@ -6731,7 +6773,13 @@ async function queryData(ctx: QueryCtx, operation: string, input: Data, request:
     const supportCaseViews = supportCases.map(({ view }) => view);
     // Newest first and bounded, like the applications page: the console works
     // the recent queue, and an unbounded read fails past the per-query limit.
-    const applications = (await ctx.db.query("gymApplications").order("desc").take(PLATFORM_APPLICATION_LIST_LIMIT)).map(gymApplicationView);
+    const applicationWorkload = await platformApplicationWorkload(ctx);
+    const newestApplications = await ctx.db.query("gymApplications").order("desc").take(PLATFORM_APPLICATION_LIST_LIMIT);
+    const seenApplications = new Set<string>();
+    const applications = [...applicationWorkload.rows, ...newestApplications]
+      .filter((row) => (seenApplications.has(row.publicId) ? false : (seenApplications.add(row.publicId), true)))
+      .sort((a, b) => Number(needsOperator(b)) - Number(needsOperator(a)) || b.submittedAt - a.submittedAt)
+      .map(gymApplicationView);
     const auditEvents = (await ctx.db.query("platformAuditEvents").withIndex("by_occurred").order("desc").filter((q) => q.neq(q.field("entityType"), PLATFORM_VIEW_ENTITY_TYPE)).take(100))
       .map((event) => ({ id: event.publicId, action: event.action, summary: event.summary, actorName: event.actorName, occurredAt: utcIso(event.occurredAt) }));
     const plans = await platformPlans(ctx);
@@ -6807,7 +6855,7 @@ async function queryData(ctx: QueryCtx, operation: string, input: Data, request:
         createdAt: optionalString(view.createdAt),
       })),
     });
-    return { gyms, bookings, invoices, supportCases: supportCaseViews, applications, auditEvents, plans, overview };
+    return { gyms, bookings, invoices, supportCases: supportCaseViews, applications, applicationWorkload: { pending: applicationWorkload.pendingCount, failedSetup: applicationWorkload.failedSetupCount, capped: applicationWorkload.capped, cap: PLATFORM_APPLICATION_WORKLOAD_CAP }, auditEvents, plans, overview };
   }
   if (operation === "platform.gym.detail") {
     const admin = await requirePlatformAdmin(ctx, request.correlationId);
@@ -10717,7 +10765,11 @@ async function mutationData(ctx: MutationCtx, operation: string, input: Data, re
         ...(nextSubscriptionStartedAt !== undefined ? { subscriptionStartedAt: nextSubscriptionStartedAt } : {}),
         ...(nextCurrentPeriodEndsAt !== undefined ? { currentPeriodEndsAt: nextCurrentPeriodEndsAt } : { currentPeriodEndsAt: undefined }),
         // A term the server started today anchors later terms to today's day of the month.
-        ...(change && !periodBoundaryChanged ? { billingAnchorDay: billingAnchorDayOf(nowMs) } : {}),
+        // A date the operator sets directly anchors later terms to that date's day, so the next term is one period long.
+        // Terms are counted in UTC days (see subscriptionTerm.ts), so the anchor is the UTC day of the new date.
+        ...(change && !periodBoundaryChanged
+          ? { billingAnchorDay: billingAnchorDayOf(nowMs) }
+          : periodBoundaryChanged && nextCurrentPeriodEndsAt !== undefined ? { billingAnchorDay: billingAnchorDayOf(nextCurrentPeriodEndsAt) } : {}),
         ...(nextStatus === "cancelled" ? { cancelledAt: nextCancelledAt } : { cancelledAt: undefined }),
         subscriptionStatusReason: reason,
         updatedAt: nowMs,
@@ -10860,8 +10912,8 @@ async function mutationData(ctx: MutationCtx, operation: string, input: Data, re
         ? `Updated gym subscription controls and issued ${issuedTermInvoice.invoiceId} for the new term`
         : "Updated gym subscription controls",
       reason,
-      before: platformSubscriptionSnapshot(current, organization, entitlementBefore),
-      after: { ...platformSubscriptionSnapshot(updated, updatedOrganization, updatedEntitlement), ...(issuedTermInvoice ? { termInvoice: issuedTermInvoice } : {}) },
+      before: { ...platformSubscriptionSnapshot(current, organization, entitlementBefore), ...(periodBoundaryChanged ? { billingAnchorDay: organization?.billingAnchorDay ?? null } : {}) },
+      after: { ...platformSubscriptionSnapshot(updated, updatedOrganization, updatedEntitlement), ...(periodBoundaryChanged ? { billingAnchorDay: updatedOrganization?.billingAnchorDay ?? null } : {}), ...(issuedTermInvoice ? { termInvoice: issuedTermInvoice } : {}) },
     });
     // Cancelling answers the owner's request to cancel, if one is open.
     if (organization && requestedStatus === "cancelled") await closeCancelRequest(ctx, organization._id, Date.now());
@@ -12461,7 +12513,7 @@ async function mutationData(ctx: MutationCtx, operation: string, input: Data, re
         // of failing with "cannot begin before today"; the decision records both.
         const today = todayIn(actor.organization.timezone || TZ_FALLBACK);
         approvedStartDate = stringValue(value.startDate) < today ? today : stringValue(value.startDate);
-        await mutationData(ctx, "memberships.freeze", { membershipId: stringValue(value.membershipId), startDate: approvedStartDate, endDate: addDays(approvedStartDate, Math.max(0, numberValue(value.days, 1) - 1)), reason: `Member request approved: ${stringValue(value.reason)}` }, request);
+        await mutationData(ctx, "memberships.freeze", { membershipId: stringValue(value.membershipId), startDate: approvedStartDate, endDate: addDays(approvedStartDate, Math.max(0, numberValue(value.days, 1) - 1)), reason: `Member request approved: ${stringValue(value.reason)}`, freezeRequestId: requestId }, request);
       }
       const decided = { ...value, status: decision, feeMinor: decision === "approved" ? feeMinor : undefined, chargeId, decisionNote: note, decidedAt: utcIso(now), decidedBy: actor.user.fullName, ...(approvedStartDate ? { approvedStartDate } : {}) };
       await ctx.db.patch(row._id, { data: decided, updatedAt: now });
@@ -12499,6 +12551,7 @@ async function mutationData(ctx: MutationCtx, operation: string, input: Data, re
       const allowance = numberValue(planData.freezeAllowanceDays) - numberValue(value.frozenDaysUsed);
       if (days > allowance) domainError("FREEZE_ALLOWANCE_EXCEEDED", `This plan allows ${numberValue(planData.freezeAllowanceDays)} freeze days total; ${Math.max(0, allowance)} remain.`, { message: { key: "apiErrors.freezeDaysRemaining", params: { total: String(numberValue(planData.freezeAllowanceDays)), remaining: String(Math.max(0, allowance)) } }, correlationId: actor.correlationId });
       const freeze = { id: newPublicId(), membershipId: record.publicId, startDate: freezeStartDate, endDate: freezeEndDate, status: "active", reason: stringValue(input.reason), createdById: publicUserId(actor.user), createdAt: isoNow() };
+      if (optionalString(input.freezeRequestId)) Object.assign(freeze, { freezeRequestId: stringValue(input.freezeRequestId) });
       const newEndDate = addDays(stringValue(value.endDate), days);
       const adjustment = { id: newPublicId(), membershipId: record.publicId, type: "freeze", reason: stringValue(input.reason), actorId: publicUserId(actor.user), before: { endDate: value.endDate }, after: { endDate: newEndDate }, approvalStatus: "not_required", createdAt: isoNow() };
       const updated = await patchRecord(ctx, actor, record, { activeFreeze: freeze, freezes: [...arrayValue(value.freezes), freeze], endDate: newEndDate, adjustments: [...arrayValue(value.adjustments), adjustment] });
@@ -12519,6 +12572,31 @@ async function mutationData(ctx: MutationCtx, operation: string, input: Data, re
         // A freeze that has not started yet can be taken back whole: freeze
         // already added its days to the end date, so give all of them back,
         // count none as used, and leave the allowance as it was.
+        // Money first: a freeze that came from a member request may have a fee charge.
+        const linkedRequest = (await ctx.db.query("domainRecords").withIndex("by_organization_type", (q) => q.eq("organizationId", actor.organization._id).eq("entityType", "freezeRequest")).collect())
+          .find((candidate) => {
+            const request = data(candidate.data);
+            if (stringValue(request.status) !== "approved") return false;
+            if (optionalString(freeze.freezeRequestId)) return candidate.publicId === stringValue(freeze.freezeRequestId);
+            return stringValue(request.membershipId) === record.publicId && stringValue(request.approvedStartDate, stringValue(request.startDate)) === stringValue(freeze.startDate);
+          });
+        if (linkedRequest) {
+          const requestData = data(linkedRequest.data);
+          const feeChargeRecord = optionalString(requestData.chargeId) ? await organizationRecord(ctx, actor, "charge", stringValue(requestData.chargeId)) : null;
+          if (feeChargeRecord) {
+            const feeCharge = data(feeChargeRecord.data);
+            const feeStatus = stringValue(feeCharge.status);
+            if (amountOf(feeCharge.paidAmount) > 0 || feeStatus === "partial" || feeStatus === "paid") {
+              domainError("VALIDATION_ERROR", "Refund the freeze fee before cancelling this scheduled freeze.", { correlationId: actor.correlationId });
+            }
+            if (feeStatus !== "void") {
+              await patchRecord(ctx, actor, feeChargeRecord, { status: "void", paidAmount: money(0, actor.organization.currency), outstandingAmount: money(0, actor.organization.currency), voidReason: stringValue(input.reason), voidedAt: isoNow() });
+              await insertTimeline(ctx, actor, { memberId: value.memberId, type: "payment_voided", title: "Freeze fee voided", body: stringValue(input.reason), actorId: publicUserId(actor.user), actorName: actor.user.fullName, meta: { membershipId: record.publicId, chargeId: stringValue(requestData.chargeId) } });
+              await insertAudit(ctx, actor, { category: "payments", action: "charge.void", entityType: "charge", entityId: stringValue(requestData.chargeId), entityLabel: stringValue(value.memberId), summary: "Voided the freeze fee because the scheduled freeze was cancelled", reason: stringValue(input.reason), before: { status: feeStatus }, after: { status: "void" }, branchId: stringValue(value.homeBranchId) });
+            }
+          }
+          await ctx.db.patch(linkedRequest._id, { data: { ...requestData, status: "cancelled", cancelledAt: isoNow() }, updatedAt: Date.now() });
+        }
         const restoredEndDate = addDays(stringValue(value.endDate), -plannedDays);
         const cancelledFreeze = { ...freeze, status: "cancelled", cancelledAt: isoNow() };
         const cancelAdjustment = { id: newPublicId(), membershipId: record.publicId, type: "unfreeze", reason: stringValue(input.reason), actorId: publicUserId(actor.user), before: { endDate: value.endDate }, after: { endDate: restoredEndDate, freezeStatus: "cancelled" }, approvalStatus: "not_required", createdAt: isoNow() };

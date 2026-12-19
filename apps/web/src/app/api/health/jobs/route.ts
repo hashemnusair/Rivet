@@ -23,7 +23,7 @@ export async function GET(): Promise<Response> {
   }
   try {
     const result = await Promise.race([
-      fetchQuery(api.health.jobs, {}),
+      fetchQuery(api.health.jobs, { now: Math.floor(Date.now() / 60_000) * 60_000 }),
       new Promise<never>((_, reject) => setTimeout(() => reject(new Error("timeout")), CONVEX_HEALTH_TIMEOUT_MS)),
     ]);
     return Response.json({ ...result, convex: "ok", checkedAt }, { status: result.status === "ok" ? 200 : 503, headers: HEADERS });

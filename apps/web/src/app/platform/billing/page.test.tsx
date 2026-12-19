@@ -55,6 +55,7 @@ function snapshot(invoices: PlatformBillingInvoice[]): PlatformSnapshot {
     supportCases: [],
     plans: [],
     applications: [],
+    applicationWorkload: { pending: 0, failedSetup: 0, capped: false, cap: 2000 },
     auditEvents: [],
     overview: {
       gymCounts: { trial: 0, pending_payment: 0, active: 1, past_due: 0, suspended: 0, cancelled: 0 },

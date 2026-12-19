@@ -6,6 +6,7 @@ import type { staffTools as EnglishStaffTools } from "../en/staffTools";
 export const staffTools: typeof EnglishStaffTools = {
   audit: {
     description: "سجلّ من قام بالإجراء وسببه ووقته، بما في ذلك استرداد المبالغ والخصومات والإجراءات المهمة الأخرى.",
+    scanLimited: "تظهر أحدث السجلات فقط. اختر فترة زمنية أقصر لعرض السجلات الأقدم.",
     filters: "عوامل تصفية سجل التغييرات",
     searchPlaceholder: "ابحث باسم أحد أفراد فريق العمل أو عمّا حدث…",
     searchAria: "البحث في سجل التغييرات",

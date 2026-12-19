@@ -101,17 +101,17 @@ export interface DemoRequestDetails {
   language: ApplicationLanguage;
 }
 
-/** The acknowledgement to a visitor who asked for a demo, in the language they asked in. It promises exactly what the form promised: an email to agree a time. */
+/**
+ * The acknowledgement to a visitor who asked for a demo, in the language they asked in. It promises exactly what the form promised: an email to agree a time.
+ * It never repeats the gym name or any other text the visitor typed: the address can be someone else's, and this email comes from RIVET.
+ */
 export function demoRequestReceivedEmail(values: DemoRequestDetails): RenderedEmail {
   const t = createTranslator(values.language);
   return renderBrandedEmail(t("communicationCompletion.email.demo.receivedSubject"), {
     language: values.language,
     audience: "public",
     headline: t("communicationCompletion.email.demo.receivedHeading"),
-    paragraphs: [
-      t("communicationCompletion.email.demo.receivedThanks", { gym: values.gym }),
-      t("communicationCompletion.email.demo.receivedNext"),
-    ],
+    paragraphs: [t("communicationCompletion.email.demo.receivedNext")],
     reason: t("communicationCompletion.email.application.signoff"),
   });
 }

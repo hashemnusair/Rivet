@@ -3,7 +3,7 @@ import { systemMessage } from "../src/lib/i18n/system-messages";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import { internalAction, internalMutation, internalQuery } from "./_generated/server";
-import { RECONCILE_JOB, recordJobRun, reconcileFailureKey } from "./jobHeartbeat";
+import { keyPrefixRange, RECONCILE_FAILURE_PREFIX, RECONCILE_JOB, recordJobCompleted, recordJobRun, reconcileFailureKey } from "./jobHeartbeat";
 import { logRedactedServerError } from "./telemetry";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -654,8 +654,11 @@ export const reconcileTick = internalMutation({
   handler: async (ctx, args): Promise<{ enabled: boolean; scheduled: number; done: boolean }> => {
     if (!reconciliationEnabled()) return { enabled: false, scheduled: 0, done: true };
     const now = args.now ?? Date.now();
-    // The first page of a run is the proof the cron is alive (`health:jobs`).
-    if (!args.cursor) await recordJobRun(ctx, RECONCILE_JOB, now);
+    // The first page marks a run as started; the last page marks it finished (`health:jobs`).
+    if (!args.cursor) {
+      await recordJobRun(ctx, RECONCILE_JOB, now);
+      await sweepStaleFailures(ctx);
+    }
     const page = await ctx.db.query("organizations").paginate({ numItems: RECONCILE_PAGE_SIZE, cursor: args.cursor ?? null });
     let scheduled = 0;
     for (const organization of page.page) {
@@ -664,9 +667,27 @@ export const reconcileTick = internalMutation({
       scheduled += 1;
     }
     if (!page.isDone) await ctx.scheduler.runAfter(0, internal.subscriptionReconciliation.reconcileTick, { now, cursor: page.continueCursor });
+    if (page.isDone) await recordJobCompleted(ctx, RECONCILE_JOB, now);
     return { enabled: true, scheduled, done: page.isDone };
   },
 });
+
+/** Drops the failure row of every gym that will no longer be checked (deleted, suspended, cancelled, archived). */
+async function sweepStaleFailures(ctx: MutationCtx): Promise<void> {
+  const { from, to } = keyPrefixRange(RECONCILE_FAILURE_PREFIX);
+  const rows = await ctx.db.query("platformSettings").withIndex("by_key", (q) => q.gte("key", from).lt("key", to)).take(200);
+  for (const row of rows) {
+    const id = ctx.db.normalizeId("organizations", row.key.slice(RECONCILE_FAILURE_PREFIX.length));
+    const organization = id ? await ctx.db.get(id) : null;
+    if (!organization || !RECONCILED_STATUSES.includes(organization.status)) await ctx.db.delete(row._id);
+  }
+}
+
+async function clearFailureRow(ctx: MutationCtx, organizationId: Id<"organizations">): Promise<void> {
+  const key = reconcileFailureKey(String(organizationId));
+  const failure = await ctx.db.query("platformSettings").withIndex("by_key", (q) => q.eq("key", key)).unique();
+  if (failure) await ctx.db.delete(failure._id);
+}
 
 /**
  * One gym's hourly check. An action so that a failure of the mutation below
@@ -699,11 +720,13 @@ export const reconcileOrganizationNow = internalMutation({
     // The operator can pause billing after the scheduler has dispatched this job.
     if (!reconciliationEnabled()) return { invoiceCreated: false, markedPastDue: false, suspended: false };
     const organization = await ctx.db.get(args.organizationId);
-    if (!organization) return { invoiceCreated: false, markedPastDue: false, suspended: false };
+    // A gym that is gone, or no longer checked, must not keep the health signal failing.
+    if (!organization || !RECONCILED_STATUSES.includes(organization.status)) {
+      await clearFailureRow(ctx, args.organizationId);
+      return { invoiceCreated: false, markedPastDue: false, suspended: false };
+    }
     const result = await reconcileOrganization(ctx, organization, args.now, await loadPlanPrices(ctx));
-    const key = reconcileFailureKey(String(args.organizationId));
-    const failure = await ctx.db.query("platformSettings").withIndex("by_key", (q) => q.eq("key", key)).unique();
-    if (failure) await ctx.db.delete(failure._id);
+    await clearFailureRow(ctx, args.organizationId);
     return result;
   },
 });

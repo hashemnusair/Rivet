@@ -55,7 +55,7 @@ describe("hourly billing check: one transaction per gym", () => {
     await t.finishAllScheduledFunctions(vi.runAllTimers);
     expect(await invoices(t, gym)).toHaveLength(0);
     expect(await settingKeys(t)).toEqual([]);
-    expect(await t.query(api.health.jobs, {})).toMatchObject({ status: "ok", reconcile: { state: "disabled" } });
+    expect(await t.query(api.health.jobs, { now: Date.now() })).toMatchObject({ status: "ok", reconcile: { state: "disabled" } });
   });
 
   it("respects a pause while a gym is waiting in the scheduler", async () => {
@@ -94,7 +94,7 @@ describe("hourly billing check: one transaction per gym", () => {
     expect(failure).toMatchObject({ attempts: 1, errorName: "Error" });
 
     // The monitor sees it.
-    expect(await t.query(api.health.jobs, {})).toMatchObject({ status: "degraded", reconcile: { state: "failing", failingGyms: 1, lastRunMinutesAgo: 0 } });
+    expect(await t.query(api.health.jobs, { now: Date.now() })).toMatchObject({ status: "degraded", reconcile: { state: "failing", failingGyms: 1, lastRunMinutesAgo: 0 } });
 
     // A second hour fails the same way: one row, attempts counted, no second audit event.
     await t.mutation(internal.subscriptionReconciliation.reconcileTick, { now: NOW + 60 * 60_000 });
@@ -111,7 +111,7 @@ describe("hourly billing check: one transaction per gym", () => {
     expect(await invoices(t, broken)).toHaveLength(1);
     expect(await settingKeys(t)).not.toContain(`reconcile-failure:${broken}`);
     vi.setSystemTime(NOW + 2 * 60 * 60_000);
-    expect(await t.query(api.health.jobs, {})).toMatchObject({ status: "ok", reconcile: { state: "ok", failingGyms: 0 } });
+    expect(await t.query(api.health.jobs, { now: Date.now() })).toMatchObject({ status: "ok", reconcile: { state: "ok", failingGyms: 0 } });
   });
 
   it("walks gyms a page at a time, skips gyms that need no check, and never pages the same gym twice", async () => {
@@ -131,13 +131,62 @@ describe("hourly billing check: one transaction per gym", () => {
 
   it("reports a billing check that has stopped, from the heartbeat alone", async () => {
     const t = convexTest(schema, modules);
-    expect(await t.query(api.health.jobs, {})).toMatchObject({ status: "degraded", reconcile: { state: "never_run" } });
+    expect(await t.query(api.health.jobs, { now: Date.now() })).toMatchObject({ status: "degraded", reconcile: { state: "never_run" } });
     await t.mutation(internal.subscriptionReconciliation.reconcileTick, { now: NOW });
-    expect(await t.query(api.health.jobs, {})).toMatchObject({ status: "ok", reconcile: { state: "ok" } });
+    expect(await t.query(api.health.jobs, { now: Date.now() })).toMatchObject({ status: "ok", reconcile: { state: "ok" } });
     vi.setSystemTime(NOW + 2 * 60 * 60_000);
-    expect(await t.query(api.health.jobs, {})).toMatchObject({ status: "ok", reconcile: { state: "ok", lastRunMinutesAgo: 120 } });
+    expect(await t.query(api.health.jobs, { now: Date.now() })).toMatchObject({ status: "ok", reconcile: { state: "ok", lastRunMinutesAgo: 120 } });
     vi.setSystemTime(NOW + 3 * 60 * 60_000 + 60_000);
-    expect(await t.query(api.health.jobs, {})).toMatchObject({ status: "degraded", reconcile: { state: "stale" } });
+    expect(await t.query(api.health.jobs, { now: Date.now() })).toMatchObject({ status: "degraded", reconcile: { state: "stale" } });
+  });
+
+  it("clears a gym's failure once that gym is suspended, so the monitor can recover", async () => {
+    const t = convexTest(schema, modules);
+    await seedGym(t, "fine");
+    const broken = await seedGym(t, "broken2", { branch: 1, members: 0, staff: 0, operations: 0, finance: 0, reporting: 0 });
+    await t.mutation(internal.subscriptionReconciliation.reconcileTick, { now: NOW });
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect(await t.query(api.health.jobs, { now: Date.now() })).toMatchObject({ reconcile: { state: "failing", failingGyms: 1 } });
+
+    await t.run(async (ctx) => { await ctx.db.patch(broken, { status: "suspended" }); });
+    await t.mutation(internal.subscriptionReconciliation.reconcileTick, { now: NOW + 60 * 60_000 });
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect(await settingKeys(t)).not.toContain(`reconcile-failure:${broken}`);
+    vi.setSystemTime(NOW + 60 * 60_000);
+    expect(await t.query(api.health.jobs, { now: Date.now() })).toMatchObject({ status: "ok", reconcile: { state: "ok", failingGyms: 0 } });
+  });
+
+  it("clears a failure row for a gym that was deleted", async () => {
+    const t = convexTest(schema, modules);
+    const broken = await seedGym(t, "gone", { branch: 1, members: 0, staff: 0, operations: 0, finance: 0, reporting: 0 });
+    await t.mutation(internal.subscriptionReconciliation.reconcileTick, { now: NOW });
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect(await settingKeys(t)).toContain(`reconcile-failure:${broken}`);
+    await t.run(async (ctx) => { await ctx.db.delete(broken); });
+    await t.mutation(internal.subscriptionReconciliation.reconcileTick, { now: NOW + 60 * 60_000 });
+    expect(await settingKeys(t)).not.toContain(`reconcile-failure:${broken}`);
+  });
+
+  it("judges billing by the last finished run, and reports a run that started but never finished", async () => {
+    const t = convexTest(schema, modules);
+    await t.mutation(internal.subscriptionReconciliation.reconcileTick, { now: NOW });
+    // A second run starts an hour later (first page only: more gyms than one page) and never finishes.
+    await t.run(async (ctx) => {
+      const row = await ctx.db.query("platformSettings").withIndex("by_key", (q) => q.eq("key", "heartbeat:reconcile")).unique();
+      await ctx.db.patch(row!._id, { data: { lastRunAt: NOW + 60 * 60_000, lastCompletedAt: NOW } });
+    });
+    vi.setSystemTime(NOW + 90 * 60_000);
+    expect(await t.query(api.health.jobs, { now: Date.now() })).toMatchObject({ status: "ok", reconcile: { state: "ok", lastRunMinutesAgo: 90 } });
+    vi.setSystemTime(NOW + 60 * 60_000 + 2 * 60 * 60_000 + 60_000);
+    expect(await t.query(api.health.jobs, { now: Date.now() })).toMatchObject({ status: "degraded", reconcile: { state: "stale" } });
+  });
+
+  it("uses the caller's time, and ignores a time more than five minutes from the server clock", async () => {
+    const t = convexTest(schema, modules);
+    await t.mutation(internal.subscriptionReconciliation.reconcileTick, { now: NOW });
+    expect(await t.query(api.health.jobs, { now: NOW + 4 * 60_000 })).toMatchObject({ checkedAt: NOW + 4 * 60_000, reconcile: { lastRunMinutesAgo: 4 } });
+    expect(await t.query(api.health.jobs, { now: NOW + 600 * 60_000 })).toMatchObject({ checkedAt: NOW, reconcile: { state: "ok", lastRunMinutesAgo: 0 } });
+    expect(await t.query(api.health.jobs, { now: NOW - 600 * 60_000 })).toMatchObject({ checkedAt: NOW });
   });
 
   it("reports mail that is due but not leaving, only while delivery is on", async () => {
@@ -152,12 +201,12 @@ describe("hourly billing check: one transaction per gym", () => {
     await queue(NOW - 45 * 60_000);
 
     // Mail is not being delivered at all (mode off): an old row is not an outage.
-    expect(await t.query(api.health.jobs, {})).toMatchObject({ status: "ok", email: { state: "disabled" } });
+    expect(await t.query(api.health.jobs, { now: Date.now() })).toMatchObject({ status: "ok", email: { state: "disabled" } });
 
     vi.stubEnv("RIVET_EMAIL_MODE", "live");
     vi.stubEnv("RESEND_API_KEY", "re_test_key");
     vi.stubEnv("RESEND_FROM_EMAIL", "RIVET <noreply@example.com>");
-    expect(await t.query(api.health.jobs, {})).toMatchObject({ status: "degraded", email: { state: "backlog", oldestDueMinutes: 45 } });
+    expect(await t.query(api.health.jobs, { now: Date.now() })).toMatchObject({ status: "degraded", email: { state: "backlog", oldestDueMinutes: 45 } });
   });
 
   it("reports an expired lease behind an older live one without exposing any email or gym data", async () => {
@@ -176,7 +225,7 @@ describe("hourly billing check: one transaction per gym", () => {
         });
       }
     });
-    expect(await t.query(api.health.jobs, {})).toEqual({
+    expect(await t.query(api.health.jobs, { now: Date.now() })).toEqual({
       status: "degraded", checkedAt: NOW, reconcile: { state: "ok", lastRunMinutesAgo: 0, failingGyms: 0 },
       email: { state: "backlog", oldestDueMinutes: 40 },
     });
@@ -196,6 +245,6 @@ describe("hourly billing check: one transaction per gym", () => {
         });
       }
     });
-    expect(await t.query(api.health.jobs, {})).toMatchObject({ status: "ok", email: { state: "ok", oldestDueMinutes: 2 } });
+    expect(await t.query(api.health.jobs, { now: Date.now() })).toMatchObject({ status: "ok", email: { state: "ok", oldestDueMinutes: 2 } });
   });
 });

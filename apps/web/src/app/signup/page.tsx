@@ -28,6 +28,11 @@ import { FirstPaymentOptions } from "./first-payment-options";
 import { latinDigits } from "@/lib/utils/text";
 import { cn } from "@/lib/utils/cn";
 
+/** `submit` answers with this `details.reason` when a platform-wide cap is reached. */
+const APPLICATIONS_BUSY_REASON = "applications_busy";
+/** `submit` answers with this field error on `promoCode` when the code could not be checked. */
+const PROMO_CHECK_UNAVAILABLE = "check_unavailable";
+
 // Keep the edit capability out of URLs and persistent storage. A visitor
 // who disables session storage can still apply and contact us for changes.
 function applicationEditSession(): string | undefined {
@@ -82,6 +87,7 @@ export default function GymApplicationPage() {
   const [promoError, setPromoError] = useState<PromoUnavailableReason>();
   const [errors, setErrors] = useState<FormErrors>({});
   const [formError, setFormError] = useState<string>();
+  const [busy, setBusy] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [result, setResult] = useState<SubmitGymApplicationResult>();
   const [hydrated, setHydrated] = useState(false);
@@ -120,6 +126,7 @@ export default function GymApplicationPage() {
 
     setErrors({});
     setFormError(undefined);
+    setBusy(false);
     setSubmitting(true);
     try {
       const submitted = await getApi().submitGymApplication({
@@ -142,12 +149,22 @@ export default function GymApplicationPage() {
     } catch (error) {
       // A code can stop working between checking it and sending the form.
       const promoReason = isApiError(error) ? error.sourceFieldErrors?.promoCode?.[0] : undefined;
-      if (promoReason) {
+      if (isApiError(error) && error.details?.reason === APPLICATIONS_BUSY_REASON) {
+        // Both platform caps: the visitor is asked to email RIVET instead.
+        setBusy(true);
+        setFormError(t("publicCompletion.signup.applicationsBusy"));
+      } else if (promoReason === PROMO_CHECK_UNAVAILABLE) {
+        // Not the code's fault: keep it out of the application and say how to still give it to us.
+        setPromo(undefined);
+        setFormError(t("publicCompletion.signup.promoUnavailable"));
+      } else if (promoReason) {
         setPromo(undefined);
         setPromoError(promoReason as PromoUnavailableReason);
         document.getElementById("application-promo")?.focus();
       }
-      setFormError(isApiError(error) ? localizeApiError(error, locale).message : t("publicCompletion.signup.validation.submitFailed"));
+      if (!(isApiError(error) && error.details?.reason === APPLICATIONS_BUSY_REASON) && promoReason !== PROMO_CHECK_UNAVAILABLE) {
+        setFormError(isApiError(error) ? localizeApiError(error, locale).message : t("publicCompletion.signup.validation.submitFailed"));
+      }
     } finally {
       setSubmitting(false);
     }
@@ -287,7 +304,7 @@ export default function GymApplicationPage() {
                 <div className={cn(ROW, "mt-10 border-t border-line pt-8 lg:mt-12 lg:pt-10")}>
                   <div aria-hidden className="hidden lg:block" />
                   <div>
-                    {formError ? <p className="mb-5 animate-settle border border-danger/30 bg-danger-bg px-3 py-2.5 text-[12.5px] text-danger" role="alert">{formError}</p> : null}
+                    {formError ? <p className="mb-5 animate-settle border border-danger/30 bg-danger-bg px-3 py-2.5 text-[12.5px] text-danger" role="alert">{formError}{busy ? <>{" "}<a className="font-medium underline underline-offset-4" href={RIVET_CONTACT.emailHref}>{t("publicCompletion.signup.contactLink")}</a></> : null}</p> : null}
                     <div className="flex flex-wrap items-center gap-x-8 gap-y-5">
                       <Button type="submit" size="lg" loading={submitting || !hydrated} disabled={!hydrated || plans.length === 0} className="w-full sm:w-auto sm:min-w-64">{t("marketing.actions.applyShort")}{" "}<ArrowRight /></Button>
                       <p className="text-[12.5px] text-ink-3">{t("publicCompletion.signup.existingAccess")} <Link href="/login/gym" className="font-medium text-ink-2 underline underline-offset-4 hover:text-ink">{t("common.action.signIn")}</Link></p>
@@ -324,7 +341,11 @@ function FormSection({ title, note, children }: { title: string; note: string; c
 
 function ApplicationReceived({ result, gymName, email }: { result: SubmitGymApplicationResult; gymName: string; email: string }) {
   const { t, isolate } = useLocale();
-  const confirmation = result.notificationStatus === "sent"
+  // A "locked" repeat sends nothing for this submission, so the receipt must
+  // not claim a confirmation; the note below tells what is on file.
+  const confirmation = result.change === "locked"
+    ? ""
+    : result.notificationStatus === "sent"
     ? t("publicCompletion.signup.confirmationSent", { email: isolate(email) })
     : result.notificationStatus === "pending"
       ? t("publicCompletion.signup.confirmationPending", { email: isolate(email) })

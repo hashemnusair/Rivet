@@ -132,6 +132,8 @@ export const platformConsole = {
     attention: "يتطلب انتباهك",
     nothingNeedsAttention: "لا توجد أمور تتطلب متابعتك الآن.",
     applicationsAwaitingReview: plural({ zero: "لا طلبات بانتظار المراجعة", one: "طلب واحد بانتظار المراجعة", two: "طلبان بانتظار المراجعة", few: "{count} طلبات بانتظار المراجعة", many: "{count} طلبًا بانتظار المراجعة", other: "{count} طلب بانتظار المراجعة" }),
+    applicationsAwaitingReviewAtLeast: "{count} طلب بانتظار المراجعة",
+    provisioningFailuresAtLeast: "{count} حالة فشل في تجهيز مساحة العمل",
     provisioningFailures: plural({ zero: "لا حالات فشل في تجهيز مساحة العمل", one: "حالة فشل واحدة في تجهيز مساحة العمل", two: "حالتا فشل في تجهيز مساحة العمل", few: "{count} حالات فشل في تجهيز مساحة العمل", many: "{count} حالة فشل في تجهيز مساحة العمل", other: "{count} حالة فشل في تجهيز مساحة العمل" }),
     pastDueAccounts: plural({ zero: "لا حسابات تجاوزت موعد الدفع", one: "حساب واحد تجاوز موعد الدفع", two: "حسابان تجاوزا موعد الدفع", few: "{count} حسابات تجاوزت موعد الدفع", many: "{count} حسابًا تجاوز موعد الدفع", other: "{count} حساب تجاوز موعد الدفع" }),
     urgentSupport: plural({ zero: "لا طلبات دعم عاجلة", one: "طلب دعم عاجل واحد", two: "طلبا دعم عاجلان", few: "{count} طلبات دعم عاجلة", many: "{count} طلب دعم عاجلًا", other: "{count} طلب دعم عاجل" }),

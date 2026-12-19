@@ -58,16 +58,21 @@ export const cleanupExpired = internalMutation({
   },
 });
 
-export async function enforcePublicRateLimit(
-  ctx: MutationCtx,
-  input: {
-    scope: string;
-    fingerprint: string;
-    maxRequests: number;
-    windowMs: number;
-    correlationId?: string;
-  },
-): Promise<void> {
+type PublicRateLimitInput = {
+  scope: string;
+  fingerprint: string;
+  maxRequests: number;
+  windowMs: number;
+  correlationId?: string;
+};
+
+/**
+ * Spends one request from a fixed window and says whether it was allowed,
+ * without throwing. A caller that must keep its other writes (a counter, an
+ * operator alert) uses this; a throw would roll them back. `windowStartedAt`
+ * names the window, so one alert can be raised per window.
+ */
+export async function tryPublicRateLimit(ctx: MutationCtx, input: PublicRateLimitInput): Promise<{ allowed: boolean; windowStartedAt: number }> {
   const now = Date.now();
   const existing = await ctx.db
     .query("publicRequestGuards")
@@ -75,19 +80,14 @@ export async function enforcePublicRateLimit(
     .unique();
 
   if (existing && now - existing.windowStartedAt < input.windowMs) {
-    if (existing.requestCount >= input.maxRequests) {
-      // Keep the response deliberately generic. Do not tell an unauthenticated
-      // caller which identity/fingerprint triggered the guard or how many
-      // requests remain.
-      domainError("RATE_LIMITED", "Too many requests. Please wait and try again.", { correlationId: input.correlationId });
-    }
+    if (existing.requestCount >= input.maxRequests) return { allowed: false, windowStartedAt: existing.windowStartedAt };
     await ctx.db.patch(existing._id, { requestCount: existing.requestCount + 1, lastRequestAt: now });
-    return;
+    return { allowed: true, windowStartedAt: existing.windowStartedAt };
   }
 
   if (existing) {
     await ctx.db.patch(existing._id, { windowStartedAt: now, requestCount: 1, lastRequestAt: now });
-    return;
+    return { allowed: true, windowStartedAt: now };
   }
 
   await ctx.db.insert("publicRequestGuards", {
@@ -97,6 +97,15 @@ export async function enforcePublicRateLimit(
     requestCount: 1,
     lastRequestAt: now,
   });
+  return { allowed: true, windowStartedAt: now };
+}
+
+export async function enforcePublicRateLimit(ctx: MutationCtx, input: PublicRateLimitInput): Promise<void> {
+  const result = await tryPublicRateLimit(ctx, input);
+  // Keep the response deliberately generic. Do not tell an unauthenticated
+  // caller which identity/fingerprint triggered the guard or how many
+  // requests remain.
+  if (!result.allowed) domainError("RATE_LIMITED", "Too many requests. Please wait and try again.", { correlationId: input.correlationId });
 }
 
 /**
@@ -109,4 +118,16 @@ export async function enforcePublicRateLimit(
 export async function enforcePromoCheckBudget(ctx: MutationCtx, correlationId?: string): Promise<void> {
   await enforcePublicRateLimit(ctx, { scope: "promo-check-minute", fingerprint: "all-visitors", maxRequests: 20, windowMs: 60_000, correlationId });
   await enforcePublicRateLimit(ctx, { scope: "promo-check-hour", fingerprint: "all-visitors", maxRequests: 200, windowMs: 3_600_000, correlationId });
+}
+
+/**
+ * The same budget, answered as a yes or no instead of a throw. The application
+ * form uses it so that a real applicant who carries a code during a guessing
+ * run is told to send the application without the code, not "too many requests".
+ */
+export async function tryPromoCheckBudget(ctx: MutationCtx): Promise<boolean> {
+  const minute = await tryPublicRateLimit(ctx, { scope: "promo-check-minute", fingerprint: "all-visitors", maxRequests: 20, windowMs: 60_000 });
+  if (!minute.allowed) return false;
+  const hour = await tryPublicRateLimit(ctx, { scope: "promo-check-hour", fingerprint: "all-visitors", maxRequests: 200, windowMs: 3_600_000 });
+  return hour.allowed;
 }

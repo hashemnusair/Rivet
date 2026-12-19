@@ -23,6 +23,18 @@ describe("GET /api/health/jobs", () => {
     expect(await response.json()).toEqual({ status: "ok", convex: "ok", reconcile: { state: "ok", lastRunMinutesAgo: 12, failingGyms: 0 }, email: { state: "ok" }, checkedAt: expect.any(String) });
   });
 
+  it("asks Convex with the current time rounded down to the minute, so an answer cannot be cached across minutes", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(Date.parse("2026-12-19T10:20:45.678Z"));
+    try {
+      fetchQuery.mockResolvedValue({ status: "ok", checkedAt: 1, reconcile: { state: "ok", failingGyms: 0 }, email: { state: "ok" } });
+      await GET();
+      expect(fetchQuery).toHaveBeenCalledWith(expect.anything(), { now: Date.parse("2026-12-19T10:20:00.000Z") });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("answers 503 when a job is stale, failing or backed up, so the monitor alerts", async () => {
     fetchQuery.mockResolvedValue({ status: "degraded", checkedAt: 1, reconcile: { state: "stale", lastRunMinutesAgo: 300, failingGyms: 0 }, email: { state: "ok" } });
     const response = await GET();

@@ -278,18 +278,34 @@ describe("demo requests (REL-03 with SEC-01): who is mailed and how often", () =
     for (const [n, email] of spellings.slice(3).entries()) await expectCode(t.mutation(api.gymApplications.requestDemo, demoInput(30 + n, { email })), "RATE_LIMITED");
     expect({ mail: (await deliveries(t)).length, bells: (await bells(t)).length, rows: (await t.run((ctx) => ctx.db.query("demoRequests").collect())).length }).toEqual(before);
     const acknowledgements = byKind(await deliveries(t), "demo_request_received_applicant");
-    expect(acknowledgements).toHaveLength(3);
-    expect(acknowledgements.every((row) => row.recipientEmail && spellings.slice(0, 3).map((email) => email.toLowerCase()).includes(row.recipientEmail))).toBe(true);
+    // Three requests were saved and announced, but the inbox is acknowledged once a day (ONB-R2).
+    expect(acknowledgements).toHaveLength(1);
+    expect(byKind(await deliveries(t), "demo_request_internal")).toHaveLength(3);
+    expect(byKind(await bells(t), "demo_request")).toHaveLength(3 * 2);
   });
 
-  it("stops mailing the applicants and the inbox at the platform-wide hourly cap", async () => {
+  it("keeps the visitor's gym name out of the acknowledgement, and the operator copy keeps it", async () => {
+    const t = convexTest(schema, modules);
+    await seedWorld(t);
+    await t.mutation(api.gymApplications.requestDemo, demoInput(60, { gym: "Typed Gym Name" }));
+    const mail = await deliveries(t);
+    const visitor = byKind(mail, "demo_request_received_applicant")[0]!;
+    expect(visitor.html).not.toContain("Typed Gym Name");
+    expect(visitor.text).not.toContain("Typed Gym Name");
+    expect(byKind(mail, "demo_request_internal")[0]!.html).toContain("Typed Gym Name");
+  });
+
+  it("stops mailing the applicants and the inbox at the platform-wide hourly cap, and caps the acknowledgements per day", async () => {
     const t = convexTest(schema, modules);
     await seedWorld(t);
     for (let n = 0; n < 60; n++) await t.mutation(api.gymApplications.requestDemo, demoInput(100 + n));
     await expectCode(t.mutation(api.gymApplications.requestDemo, demoInput(999)), "RATE_LIMITED");
     const mail = await deliveries(t);
-    expect(byKind(mail, "demo_request_received_applicant")).toHaveLength(60);
+    // All 60 requests are saved and reach RIVET's inbox; only 40 visitors are acknowledged.
+    expect(byKind(mail, "demo_request_received_applicant")).toHaveLength(40);
     expect(byKind(mail, "demo_request_internal")).toHaveLength(60);
+    expect(await t.run((ctx) => ctx.db.query("demoRequests").collect())).toHaveLength(60);
+    expect(byKind(await bells(t), "demo_request")).toHaveLength(60 * 2);
     expect(mail.some((row) => row.recipientEmail === "visitor-999@prospects.test")).toBe(false);
   });
 
@@ -397,7 +413,10 @@ describe("applications (SEC-01 / SEC-02 with the notices): duplicates, updates, 
     const t = convexTest(schema, modules);
     const world = await seedWorld(t);
     for (let n = 0; n < 30; n++) await t.action(api.gymApplications.submit, applicationInput(200 + n));
-    await expectCode(t.action(api.gymApplications.submit, applicationInput(299)), "RATE_LIMITED");
+    await expect(t.action(api.gymApplications.submit, applicationInput(299))).rejects.toMatchObject({ data: expect.objectContaining({ code: "EXTERNAL_SERVICE_ERROR", details: { reason: "applications_busy" } }) });
+    // The busy answer is a result, so its one operator alert is kept; a second refused applicant adds none.
+    await expect(t.action(api.gymApplications.submit, applicationInput(298))).rejects.toMatchObject({ data: expect.objectContaining({ details: { reason: "applications_busy" } }) });
+    expect(byKind(await bells(t), "application_cap_reached").map((row) => row.recipientUserId).sort()).toEqual([...world.operatorIds].sort());
     const mail = await deliveries(t);
     expect(byKind(mail, "gym_application_received_applicant")).toHaveLength(30);
     expect(byKind(mail, "gym_application_received_internal")).toHaveLength(30);

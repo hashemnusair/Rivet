@@ -2485,13 +2485,16 @@ export class MockGymOSApi implements GymOSApi {
       // The policy is re-evaluated at approval; the existing audited freeze
       // machinery applies the dates.
       const feeMinor = this.freezeFeeFor(pending.memberId);
+      let feeChargeId: string | undefined;
       if (feeMinor > 0) {
-        this.db.charges.push({ id: mockUuid(), memberId: pending.memberId, membershipId: pending.membershipId, description: "Membership freeze fee", subtotal: { amount: feeMinor, currency: "JOD" }, discount: { amount: 0, currency: "JOD" }, tax: { amount: 0, currency: "JOD" }, total: { amount: feeMinor, currency: "JOD" }, paidAmount: { amount: 0, currency: "JOD" }, outstandingAmount: { amount: feeMinor, currency: "JOD" }, status: "unpaid", issueDate: this.today(), dueDate: pending.startDate, createdAt: nowISO() } as never);
+        feeChargeId = mockUuid();
+        this.db.charges.push({ id: feeChargeId, memberId: pending.memberId, membershipId: pending.membershipId, description: "Membership freeze fee", subtotal: { amount: feeMinor, currency: "JOD" }, discount: { amount: 0, currency: "JOD" }, tax: { amount: 0, currency: "JOD" }, total: { amount: feeMinor, currency: "JOD" }, paidAmount: { amount: 0, currency: "JOD" }, outstandingAmount: { amount: feeMinor, currency: "JOD" }, status: "unpaid", issueDate: this.today(), dueDate: pending.startDate > this.today() ? pending.startDate : this.today(), createdAt: nowISO() } as never);
       }
       // A request whose start date passed while it waited starts today instead of failing.
       const approvedStart = pending.startDate < this.today() ? this.today() : pending.startDate;
       await this.freezeMembership(pending.membershipId, { startDate: approvedStart, endDate: addDays(approvedStart, Math.max(0, pending.days - 1)), reason: `Member request approved: ${pending.reason}` });
       pending.feeMinor = feeMinor;
+      if (feeChargeId) pending.chargeId = feeChargeId;
       pending.approvedStartDate = approvedStart;
     }
     return await this.respond(() => {
@@ -2803,6 +2806,12 @@ export class MockGymOSApi implements GymOSApi {
       invoices: this.platformInvoices.map((invoice) => ({ ...invoice })),
       supportCases: this.platformSupportCases.map((supportCase) => ({ ...supportCase, messages: supportCase.messages?.map((message) => ({ ...message })) })),
       applications: this.gymApplications.map((application) => ({ ...application })),
+      applicationWorkload: {
+        pending: this.gymApplications.filter((application) => application.status === "pending" || application.status === "under_review").length,
+        failedSetup: this.gymApplications.filter((application) => application.status === "approved" && application.provisioningStatus === "failed").length,
+        capped: false,
+        cap: 2000,
+      },
       auditEvents: this.platformAuditEvents.filter((event) => event.entityType !== "platform_gym_view").slice(0, 100).map((event) => ({ ...event })),
       plans: this.platformPlans.map((plan) => ({ ...plan })),
       overview: buildPlatformOverview({
@@ -7513,7 +7522,7 @@ export class MockGymOSApi implements GymOSApi {
       const signature = JSON.stringify({ orderId, sessions: input.sessions, reason: input.reason.trim() });
       const prior = this.ptRefundIdempotency.get(idempotencyKey);
       if (prior) {
-        if (prior.signature !== signature) throw ApiError.of(ERR.CONFLICT, "This refund key was already used for a different request.");
+        if (prior.signature !== signature) throw ApiError.of(ERR.VALIDATION, "These details changed since your last attempt. Refresh and check the result before trying again.");
         return { ...prior.result };
       }
       const order = this.ptOrders.find((item) => item.id === orderId);
@@ -8071,6 +8080,26 @@ export class MockGymOSApi implements GymOSApi {
       const today = this.today();
       const plannedDays = diffDays(freeze.startDate, freeze.endDate) + 1;
       if (freeze.startDate > today) {
+        // Money first, as on the server: a freeze that came from a member request may have a fee charge.
+        const linkedRequest = this.freezeRequests.find((candidate) => candidate.status === "approved" && candidate.membershipId === record.id && (candidate.approvedStartDate ?? candidate.startDate) === freeze.startDate);
+        if (linkedRequest) {
+          const feeCharge = linkedRequest.chargeId ? this.db.charges.find((candidate) => candidate.id === linkedRequest.chargeId) : undefined;
+          if (feeCharge) {
+            if (feeCharge.paidAmount.amount > 0 || feeCharge.status === "partial" || feeCharge.status === "paid") {
+              throw ApiError.of(ERR.VALIDATION, "Refund the freeze fee before cancelling this scheduled freeze.");
+            }
+            if (feeCharge.status !== "void") {
+              const priorStatus = feeCharge.status;
+              feeCharge.status = "void";
+              feeCharge.paidAmount = money(0, feeCharge.total.currency);
+              feeCharge.outstandingAmount = money(0, feeCharge.total.currency);
+              this.activity({ memberId: record.memberId, type: "payment_voided", title: "Freeze fee voided", body: input.reason, actorId: this.actor().id, actorName: this.actor().name, meta: { membershipId: record.id, chargeId: feeCharge.id } });
+              this.audit({ category: "payments", action: "charge.void", entityType: "charge", entityId: feeCharge.id, entityLabel: `${this.db.members.find((candidate) => candidate.id === record.memberId)?.fullName ?? record.memberId}`, summary: "Voided the freeze fee because the scheduled freeze was cancelled", reason: input.reason, before: { status: priorStatus }, after: { status: "void" }, branchId: record.homeBranchId });
+            }
+          }
+          // No longer counts toward the member's free freezes.
+          linkedRequest.status = "cancelled";
+        }
         // A freeze that has not started can be taken back whole: all its days leave the end date, none count as used.
         const restoredEnd = addDays(record.endDate, -plannedDays);
         const priorEnd = record.endDate;
@@ -11739,7 +11768,7 @@ export class MockGymOSApi implements GymOSApi {
   // audit
   // -------------------------------------------------------------------------
 
-  listAuditEvents(query: AuditQuery): Promise<T.Page<T.AuditEvent>> {
+  listAuditEvents(query: AuditQuery): Promise<T.AuditEventPage> {
     return this.respond(() => {
       this.require("audit.read");
       const branchId = this.branchScopedBranchId(query.branchId);

@@ -179,6 +179,67 @@ describe("member freeze requests", () => {
     expect((await read()).endDate).toBe(day(43));
   });
 
+  async function approveFeedSecondRequest(t: TestConvex<typeof schema>) {
+    const member = t.withIdentity({ subject: "clerk-customer-freeze" });
+    const staff = t.withIdentity({ subject: "clerk-owner-freeze" });
+    const first = await member.mutation(api.domain.mutate, operation("customer.membership.freezeRequest", { membershipId: "cm-f", startDate: day(1), days: 5, reason: "Exams." })) as { id: string };
+    await staff.mutation(api.domain.mutate, operation("memberships.freeze_request.decide", { requestId: first.id, decision: "approved" }));
+    // Retire the first freeze so a second request becomes possible.
+    await t.run(async (ctx) => {
+      const row = (await ctx.db.query("domainRecords").withIndex("by_entity_type_public_id", (q) => q.eq("entityType", "membership").eq("publicId", "membership-f")).unique())!;
+      const value = row.data as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+      value.activeFreeze = { ...value.activeFreeze, startDate: day(-9), endDate: day(-5) };
+      await ctx.db.patch(row._id, { data: value });
+    });
+    const second = await member.mutation(api.domain.mutate, operation("customer.membership.freezeRequest", { membershipId: "cm-f", startDate: day(3), days: 4, reason: "Injury recovery." })) as { id: string };
+    const approved = await staff.mutation(api.domain.mutate, operation("memberships.freeze_request.decide", { requestId: second.id, decision: "approved" })) as { chargeId: string };
+    return { member, staff, first, second, chargeId: approved.chargeId };
+  }
+  const readCharge = async (t: TestConvex<typeof schema>, chargeId: string) => await t.run(async (ctx) => (await ctx.db.query("domainRecords").withIndex("by_entity_type_public_id", (q) => q.eq("entityType", "charge").eq("publicId", chargeId)).unique())!.data as Record<string, any>); // eslint-disable-line @typescript-eslint/no-explicit-any
+
+  it("voids the unpaid fee and frees the allowance when a scheduled freeze from a member request is cancelled (OPSFIN-R1)", async () => {
+    const t = convexTest(schema, modules);
+    await seed(t);
+    const { member, staff, second, chargeId } = await approveFeedSecondRequest(t);
+    expect(await readCharge(t, chargeId)).toMatchObject({ status: "unpaid" });
+
+    await staff.mutation(api.domain.mutate, operation("memberships.unfreeze", { membershipId: "membership-f", reason: "Member changed plans" }));
+
+    expect(await readCharge(t, chargeId)).toMatchObject({ status: "void", outstandingAmount: { amount: 0 } });
+    const request = await t.run(async (ctx) => (await ctx.db.query("domainRecords").withIndex("by_entity_type_public_id", (q) => q.eq("entityType", "freezeRequest").eq("publicId", second.id)).unique())!.data as Record<string, unknown>);
+    expect(request.status).toBe("cancelled");
+    const written = await t.run(async (ctx) => ({
+      audits: (await ctx.db.query("auditEvents").collect()).filter((event) => event.action === "charge.void"),
+      timeline: (await ctx.db.query("domainRecords").withIndex("by_entity_type", (q) => q.eq("entityType", "timeline")).collect()).map((row) => row.data as Record<string, unknown>).filter((row) => row.title === "Freeze fee voided"),
+    }));
+    expect(written.audits).toHaveLength(1);
+    expect(written.timeline).toHaveLength(1);
+    // The cancelled request no longer counts: only the first approved request is in the window, so the member sees the fee for the next one.
+    const policy = await member.query(api.domain.query, operation("customer.membership.freezePolicy", { membershipId: "cm-f" })) as { freeRequestsRemaining: number; expectedFeeMinor: number };
+    expect(policy).toMatchObject({ freeRequestsRemaining: 0, expectedFeeMinor: 10_000 });
+    const approvedCount = await t.run(async (ctx) => (await ctx.db.query("domainRecords").withIndex("by_entity_type", (q) => q.eq("entityType", "freezeRequest")).collect()).filter((row) => (row.data as Record<string, unknown>).status === "approved").length);
+    expect(approvedCount).toBe(1);
+  });
+
+  it("refuses to cancel a scheduled freeze whose fee was already paid and changes nothing (OPSFIN-R1)", async () => {
+    const t = convexTest(schema, modules);
+    await seed(t);
+    const { staff, second, chargeId } = await approveFeedSecondRequest(t);
+    await t.run(async (ctx) => {
+      const row = (await ctx.db.query("domainRecords").withIndex("by_entity_type_public_id", (q) => q.eq("entityType", "charge").eq("publicId", chargeId)).unique())!;
+      const value = row.data as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+      await ctx.db.patch(row._id, { data: { ...value, status: "paid", paidAmount: value.total, outstandingAmount: { ...value.total, amount: 0 } } });
+    });
+    await expectCode(staff.mutation(api.domain.mutate, operation("memberships.unfreeze", { membershipId: "membership-f", reason: "Member changed plans" })), "VALIDATION_ERROR");
+    expect(await readCharge(t, chargeId)).toMatchObject({ status: "paid" });
+    const state = await t.run(async (ctx) => ({
+      membership: (await ctx.db.query("domainRecords").withIndex("by_entity_type_public_id", (q) => q.eq("entityType", "membership").eq("publicId", "membership-f")).unique())!.data as Record<string, any>, // eslint-disable-line @typescript-eslint/no-explicit-any
+      request: (await ctx.db.query("domainRecords").withIndex("by_entity_type_public_id", (q) => q.eq("entityType", "freezeRequest").eq("publicId", second.id)).unique())!.data as Record<string, unknown>,
+    }));
+    expect(state.membership.activeFreeze).toMatchObject({ status: "active" });
+    expect(state.request.status).toBe("approved");
+  });
+
   it("refuses requests while the gym has them disabled", async () => {
     const t = convexTest(schema, modules);
     await seed(t);

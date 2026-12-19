@@ -113,7 +113,7 @@ describe("promo codes", () => {
     // A refused code is returned, not thrown, so the guard it spent is kept.
     expect(await t.mutation(internal.gymApplications.create, application)).toEqual({ promoRejected: true });
     const stored = await t.mutation(internal.gymApplications.create, { ...application, promoCode: undefined });
-    if ("promoRejected" in stored) throw new Error("expected a stored application");
+    if ("promoRejected" in stored || "promoCheckUnavailable" in stored || "platformBusy" in stored) throw new Error("expected a stored application");
     const row = await t.run((ctx) => ctx.db.get(stored.applicationDocumentId));
     expect(row).toMatchObject({ websiteRequested: true });
     expect(row?.promoCode).toBeUndefined();

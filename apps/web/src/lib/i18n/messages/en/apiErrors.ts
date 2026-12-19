@@ -5,6 +5,9 @@ export const apiErrors = {
   checkedSaved: "Already recorded. Do not collect again.",
   checkProfile: "Open member profile",
   checkFamily: "Check the matching members before selling. A new family member needs a different name and a separate email if provided.",
+  applicationsBusy: "Applications are temporarily unavailable.",
+  promoCheckFailed: "This promo code could not be checked right now.",
+  refundFreezeFeeFirst: "Refund the freeze fee before cancelling this scheduled freeze.",
   refundRenewalFirst: "Refund the advance payment before cancelling this scheduled renewal.",
   gymRulesInvalid: "Check the membership and refund settings.",
   clearBalanceFirst: "Record the unpaid amount before cancelling this membership.",
@@ -1213,7 +1216,21 @@ export const apiErrors = {
   "gymAccessDenied": "You do not have access to this gym.",
   "trialOfferInvalid": "Trial offer is invalid.",
   "invalidCliqAlias": "CliQ alias is invalid.",
-  "demoResetUnavailable": "Demo reset is available only in explicit mock mode."
+  "demoResetUnavailable": "Demo reset is available only in explicit mock mode.",
+  "settingsTaxRateRange": "Tax rate must be a number from 0 to 30.",
+  "settingsEnterText": "Enter text for this setting.",
+  "settingsGymNameLength": "Gym name must be 1 to 120 characters.",
+  "settingsReceiptPrefixLength": "Receipt prefix must be 1 to 10 characters.",
+  "settingsReceiptFooterLength": "Receipt footer can be up to 1000 characters.",
+  "settingsTimeZoneInvalid": "Choose a valid time zone.",
+  "settingsFormatInvalid": "Choose a valid format.",
+  "settingsLanguageInvalid": "Choose English or Arabic.",
+  "paymentMethodsNotList": "Send the payment methods as a list.",
+  "paymentMethodUnknown": "Unknown payment method.",
+  "paymentMethodNeedsName": "Each payment method needs a name of up to 40 characters.",
+  "paymentMethodNeedsSettings": "Each payment method needs enabled and cash drawer settings.",
+  "paymentMethodListedTwice": "List each payment method once.",
+  "paymentMethodCashRequired": "Cash must stay in the list of payment methods."
 };
 
 // Older clients and servers exchange these exact strings. Keep them separate

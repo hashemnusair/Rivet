@@ -667,22 +667,39 @@ async function alertPlatformOfFailedMandatoryEmail(ctx: MutationCtx, delivery: D
     titleMessage: systemMessage("communicationCompletion.notifications.platformEmailFailed"),
     bodyMessage: systemMessage("communicationCompletion.notifications.platformEmailFailedAttempts", { count: attempts }),
     href: "/platform/email-log",
-    dedupeKey: `platform-email-failed:${delivery.publicId}`,
+    // Each resend starts a new round, so each new final failure alerts once.
+    dedupeKey: `platform-email-failed:${delivery.publicId}:${delivery.attemptsBaseline ?? 0}`,
   });
+}
+
+/**
+ * The provider remembers an Idempotency-Key for 24 hours and answers a repeat
+ * with its first reply. A message the provider never accepted keeps the
+ * original key, so a timeout that really went through is never sent twice. A
+ * message the provider did accept (then reported failed by webhook) needs a
+ * fresh key per resend, or the provider would replay "accepted" and send
+ * nothing. The key comes from the dedupe key and the retry baseline, so every
+ * retry of the same resend reuses it.
+ */
+function providerIdempotencyKey(delivery: Delivery): string {
+  const baseline = delivery.attemptsBaseline ?? 0;
+  const acceptedBefore = delivery.attempts.slice(0, baseline).some((attempt) => attempt.outcome === "accepted");
+  return acceptedBefore ? `${delivery.dedupeKey}:resend:${baseline}` : delivery.dedupeKey;
 }
 
 /**
  * A platform operator sends a message that ended in `failed` again. The same
  * row, dedupe key and stored bytes go back to the queue with a fresh retry
- * budget. Only a terminal failure can be re-sent: a provider failure means the
- * provider never accepted it, so this cannot duplicate a delivered message.
+ * budget. Only a failed message can be re-sent. If the provider had accepted it
+ * and later reported it failed, the provider ids and events are cleared and the
+ * send uses a fresh provider Idempotency-Key (see providerIdempotencyKey).
  */
 export async function resendFailedDelivery(ctx: MutationCtx, publicId: string): Promise<Delivery | null> {
   const delivery = await ctx.db.query("operationalEmailDeliveries").withIndex("by_public_id", (q) => q.eq("publicId", publicId)).unique();
   if (!delivery) return null;
   if (delivery.status !== "failed") return delivery;
   const now = Date.now();
-  await ctx.db.patch(delivery._id, { status: "queued", nextAttemptAt: now, attemptsBaseline: delivery.attempts.length, leaseToken: undefined, leaseExpiresAt: undefined, lastErrorCode: undefined, updatedAt: now });
+  await ctx.db.patch(delivery._id, { status: "queued", nextAttemptAt: now, attemptsBaseline: delivery.attempts.length, providerId: undefined, providerEventAt: undefined, providerEventType: undefined, leaseToken: undefined, leaseExpiresAt: undefined, lastErrorCode: undefined, updatedAt: now });
   const updated = (await ctx.db.get(delivery._id))!;
   await mirrorDelivery(ctx, updated);
   await syncRelatedApplicationStatus(ctx, updated);
@@ -913,7 +930,7 @@ export const processDue = internalAction({
       try {
         const response = await fetch("https://api.resend.com/emails", {
           method: "POST",
-          headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json", "Idempotency-Key": delivery.dedupeKey },
+          headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json", "Idempotency-Key": providerIdempotencyKey(delivery) },
           body: JSON.stringify({
             from,
             to: [to],

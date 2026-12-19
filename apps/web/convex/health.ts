@@ -1,6 +1,7 @@
+import { v } from "convex/values";
 import { query } from "./_generated/server";
 import { BACKEND_VERSION } from "../src/lib/release/backend-version";
-import { countReconcileFailures, lastJobRunAt, RECONCILE_JOB } from "./jobHeartbeat";
+import { countReconcileFailures, lastJobRunTimes, RECONCILE_JOB } from "./jobHeartbeat";
 import { deliveryEnabled, oldestDueEmailAt } from "./operationalEmail";
 
 export const check = query({
@@ -15,6 +16,10 @@ export const check = query({
 const MINUTE_MS = 60_000;
 /** The hourly billing check missing three runs in a row is an outage. */
 export const RECONCILE_STALE_AFTER_MS = 3 * 60 * MINUTE_MS;
+/** How far a caller's time may be from the server clock before it is ignored. */
+export const MAX_CLOCK_SKEW_MS = 5 * MINUTE_MS;
+/** A run that started but has not reached its last page after this long is reported. */
+export const RECONCILE_RUN_STUCK_AFTER_MS = 2 * 60 * MINUTE_MS;
 /** The queue is drained every minute; mail due for half an hour is stuck. */
 export const EMAIL_BACKLOG_AFTER_MS = 30 * MINUTE_MS;
 
@@ -28,17 +33,24 @@ export const EMAIL_BACKLOG_AFTER_MS = 30 * MINUTE_MS;
  *   when no mail is being delivered (mode off or no provider).
  */
 export const jobs = query({
-  args: {},
-  handler: async (ctx) => {
-    const now = Date.now();
+  args: { now: v.number() },
+  handler: async (ctx, args) => {
+    // The caller passes the time (to the minute) so a cached answer cannot outlive a stopped cron.
+    // A time far from the server clock is not trusted: the server clock is used instead.
+    const serverNow = Date.now();
+    const now = Math.abs(args.now - serverNow) > MAX_CLOCK_SKEW_MS ? serverNow : args.now;
 
     const reconcileEnabled = process.env.RIVET_SUBSCRIPTION_RECONCILIATION_ENABLED === "1";
-    const lastRunAt = reconcileEnabled ? await lastJobRunAt(ctx, RECONCILE_JOB) : undefined;
+    const times = reconcileEnabled ? await lastJobRunTimes(ctx, RECONCILE_JOB) : {};
+    // Billing is judged by the last run that finished; a run still in progress is judged by its start.
+    const lastRunAt = times.completedAt ?? times.startedAt;
+    const runStuck = times.startedAt !== undefined && times.startedAt > (times.completedAt ?? -Infinity)
+      && now - times.startedAt > RECONCILE_RUN_STUCK_AFTER_MS;
     const failingGyms = reconcileEnabled ? await countReconcileFailures(ctx) : 0;
     const reconcileState = !reconcileEnabled
       ? "disabled" as const
       : lastRunAt === undefined ? "never_run" as const
-      : now - lastRunAt > RECONCILE_STALE_AFTER_MS ? "stale" as const
+      : now - lastRunAt > RECONCILE_STALE_AFTER_MS || runStuck ? "stale" as const
       : failingGyms > 0 ? "failing" as const
       : "ok" as const;
 
@@ -54,7 +66,7 @@ export const jobs = query({
     return {
       status: healthy ? "ok" as const : "degraded" as const,
       checkedAt: now,
-      reconcile: { state: reconcileState, ...(lastRunAt === undefined ? {} : { lastRunMinutesAgo: Math.floor((now - lastRunAt) / MINUTE_MS) }), failingGyms },
+      reconcile: { state: reconcileState, ...(lastRunAt === undefined ? {} : { lastRunMinutesAgo: Math.max(0, Math.floor((now - lastRunAt) / MINUTE_MS)) }), failingGyms },
       email: { state: emailState, ...(oldestDueMinutes === undefined ? {} : { oldestDueMinutes }) },
     };
   },

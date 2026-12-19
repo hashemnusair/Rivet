@@ -46,7 +46,7 @@ export default function PlatformOverviewPage() {
         }
       />
 
-      <div className="mt-5">{overview ? <AttentionStrip overview={overview} /> : <p className="text-[12.5px] text-ink-3" role="status">{t("platformConsole.home.loadingSnapshot")}</p>}</div>
+      <div className="mt-5">{overview ? <AttentionStrip overview={overview} workload={platformSnapshot?.applicationWorkload} /> : <p className="text-[12.5px] text-ink-3" role="status">{t("platformConsole.home.loadingSnapshot")}</p>}</div>
 
       <section className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4" aria-label={t("platformConsole.home.networkTotals")}>
         <PlatformPanel className="p-4"><Stat label={t("platformConsole.home.activeGyms")} value={overview ? f.number(overview.gymCounts.active) : "—"} context={overview ? gymCountsDetail(overview.gymCounts, t) : t("common.a11y.loading")} /></PlatformPanel>
@@ -143,16 +143,22 @@ function gymCountsDetail(counts: { trial: number; past_due: number; suspended: n
 }
 
 /** Only work that actually needs the operator, ahead of the healthy totals; quiet when there is none. */
-function AttentionStrip({ overview }: { overview: PlatformOverview }) {
+function AttentionStrip({ overview, workload }: { overview: PlatformOverview; workload?: PlatformSnapshot["applicationWorkload"] }) {
   const t = useT();
-  const queueItems: Array<{ count: number; key: TKey; href: string }> = [
-    { count: overview.pendingApplications, key: "platformConsole.home.applicationsAwaitingReview", href: "/platform/applications?status=pending" },
-    { count: overview.provisioningFailures, key: "platformConsole.home.provisioningFailures", href: "/platform/applications?status=approved" },
+  const { isolateLtr } = useLocale();
+  const f = useFormat();
+  // The server counts waiting applications by status, so an old backlog is not missed. At its cap the real number is higher.
+  const pending = workload?.pending ?? overview.pendingApplications;
+  const failedSetup = workload?.failedSetup ?? overview.provisioningFailures;
+  const atCap = (count: number) => Boolean(workload?.capped && count >= workload.cap);
+  const queueItems: Array<{ count: number; key: TKey; href: string; atLeast?: { key: TKey; text: string } }> = [
+    { count: pending, key: "platformConsole.home.applicationsAwaitingReview", href: "/platform/applications?status=pending", atLeast: workload && atCap(pending) ? { key: "platformConsole.home.applicationsAwaitingReviewAtLeast", text: `${f.number(workload.cap)}+` } : undefined },
+    { count: failedSetup, key: "platformConsole.home.provisioningFailures", href: "/platform/applications?status=approved", atLeast: workload && atCap(failedSetup) ? { key: "platformConsole.home.provisioningFailuresAtLeast", text: `${f.number(workload.cap)}+` } : undefined },
     { count: overview.pastDueAccounts, key: "platformConsole.home.pastDueAccounts", href: "/platform/billing" },
     { count: overview.urgentSupportCases, key: "platformConsole.home.urgentSupport", href: "/platform/support" },
     { count: overview.trialsExpiringSoon, key: "platformConsole.home.trialsEnding", href: "/platform/gyms?status=trial" },
   ];
-  const items = queueItems.filter((item) => item.count > 0).map((item) => ({ ...item, label: t(item.key, { count: item.count }) }));
+  const items = queueItems.filter((item) => item.count > 0).map((item) => ({ ...item, label: item.atLeast ? t(item.atLeast.key, { count: isolateLtr(item.atLeast.text) }) : t(item.key, { count: item.count }) }));
   if (items.length === 0) return <p className="rounded-lg border border-line bg-surface px-4 py-3 text-[12.5px] text-ink-2" role="status">{t("platformConsole.home.nothingNeedsAttention")}</p>;
   return (
     <section className="flex flex-wrap gap-2" aria-label={t("platformConsole.home.attention")}>

@@ -77,4 +77,34 @@ describe("operator console reads (SEC-04)", () => {
     expect(snapshot.auditEvents[0]?.summary).toBe("Event 129");
     expect(snapshot.auditEvents[99]?.summary).toBe("Event 30");
   });
+
+  it("keeps old pending and failed-setup applications in the counts and at the top of the list (SEC-R4, ONB-S5)", async () => {
+    const t = convexTest(schema, modules);
+    await seed(t);
+    const now = Date.now();
+    await t.run(async (ctx) => {
+      const base = { contactNumber: "+962790000000", plan: "Starter" as const, notificationStatus: "sent" as const, gymName: "Junk Gym", ownerName: "Junk" };
+      // One old pending application and one old approved application whose setup failed.
+      await ctx.db.insert("gymApplications", { ...base, publicId: "app-old-pending", applicationKey: "real@old.example::real", gymName: "Real Pending Gym", email: "real@old.example", status: "pending", submittedAt: now - 90 * 86_400_000, updatedAt: now - 90 * 86_400_000 });
+      await ctx.db.insert("gymApplications", { ...base, publicId: "app-old-failed", applicationKey: "failed@old.example::failed", gymName: "Failed Setup Gym", email: "failed@old.example", status: "approved", provisioningStatus: "failed", submittedAt: now - 80 * 86_400_000, updatedAt: now - 80 * 86_400_000 });
+      // A flood of newer, already rejected applications pushes both past the newest 500.
+      for (let n = 0; n < 520; n++) {
+        await ctx.db.insert("gymApplications", { ...base, publicId: `app-junk-${n}`, applicationKey: `junk${n}@spam.example::junk`, email: `junk${n}@spam.example`, status: "rejected", submittedAt: now - n * 1000, updatedAt: now - n * 1000 });
+      }
+    });
+    const platform = t.withIdentity({ subject: "clerk-platform" });
+    const snapshot = await platform.query(api.domain.query, operation("platform.snapshot")) as { overview: { pendingApplications: number; provisioningFailures: number }; applications: Array<{ id: string }>; applicationWorkload: { pending: number; failedSetup: number; capped: boolean } };
+    expect(snapshot.overview.pendingApplications).toBe(1);
+    expect(snapshot.overview.provisioningFailures).toBe(1);
+    expect(snapshot.applicationWorkload).toMatchObject({ pending: 1, failedSetup: 1, capped: false });
+    expect(snapshot.applications.slice(0, 2).map((application) => application.id).sort()).toEqual(["app-old-failed", "app-old-pending"]);
+
+    const list = await platform.query(api.domain.query, operation("platform.applications")) as Array<{ id: string }>;
+    expect(list.slice(0, 2).map((application) => application.id).sort()).toEqual(["app-old-failed", "app-old-pending"]);
+    const pendingOnly = await platform.query(api.domain.query, operation("platform.applications", { status: "pending" })) as Array<{ id: string }>;
+    expect(pendingOnly.map((application) => application.id)).toEqual(["app-old-pending"]);
+    // An older application is found by its email even though it is outside the newest 500.
+    const byEmail = await platform.query(api.domain.query, operation("platform.applications", { status: "rejected", search: "junk519@spam.example" })) as Array<{ id: string }>;
+    expect(byEmail.map((application) => application.id)).toEqual(["app-junk-519"]);
+  });
 });

@@ -15,6 +15,7 @@ export const activityLog = {
     paymentCollect: "Payment collected",
     paymentRefund: "Refund",
     paymentVoid: "Payment cancelled",
+    chargeVoid: "Charge cancelled",
     // Memberships
     membershipSale: "Membership sold",
     membershipRenew: "Membership renewed",

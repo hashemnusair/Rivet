@@ -48,7 +48,7 @@ test.describe("downloaded export files", () => {
     const content = await downloadedText(await pending);
 
     expect(content).toContain("Finance overview, payments and refunds");
-    expect(content).toContain("Overview\r\nItem,Value");
+    expect(content).toMatch(/"Overview, as of [^"\r\n]+"\r\nItem,Value/);
     expect(content).toContain("Payments and refunds\r\nWhen,Member,Member number,Branch");
     expect(content).not.toContain("data_json");
   });

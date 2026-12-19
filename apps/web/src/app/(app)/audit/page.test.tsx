@@ -37,3 +37,19 @@ it("shows no approve or reject control to a role that cannot review", async () =
   expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Reject" })).not.toBeInTheDocument();
 });
+
+it("tells the reader when only the newest records were searched", async () => {
+  await renderWithApp(<AuditPage />, {
+    prepare: async (api) => {
+      const real = api.listAuditEvents.bind(api);
+      vi.spyOn(api, "listAuditEvents").mockImplementation(async (query) => ({ ...(await real(query)), scanLimited: true }));
+    },
+  });
+  expect(await screen.findByText("Showing the most recent records only. Pick a shorter date range to see older ones.")).toBeInTheDocument();
+});
+
+it("shows no cap notice when the server did not limit the search", async () => {
+  await renderWithApp(<AuditPage />);
+  await screen.findAllByRole("button", { name: "Approve" });
+  expect(screen.queryByText(/Showing the most recent records only/)).not.toBeInTheDocument();
+});

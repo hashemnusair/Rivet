@@ -25,20 +25,39 @@ export function reconcileFailureKey(organizationId: string): string {
   return `${RECONCILE_FAILURE_PREFIX}${organizationId}`;
 }
 
-/** Records that a job started a run now. One row per job, patched in place. */
+/** Records that a job started a run now. One row per job, patched in place. The finish time is kept. */
 export async function recordJobRun(ctx: MutationCtx, job: string, now: number): Promise<void> {
   const key = `${HEARTBEAT_PREFIX}${job}`;
   const row = await ctx.db.query("platformSettings").withIndex("by_key", (q) => q.eq("key", key)).unique();
-  if (row) await ctx.db.patch(row._id, { data: { lastRunAt: now }, updatedAt: now });
-  else await ctx.db.insert("platformSettings", { key, data: { lastRunAt: now }, updatedAt: now });
+  const completedAt = readTimes(row?.data).completedAt;
+  const data = completedAt === undefined ? { lastRunAt: now } : { lastRunAt: now, lastCompletedAt: completedAt };
+  if (row) await ctx.db.patch(row._id, { data, updatedAt: now });
+  else await ctx.db.insert("platformSettings", { key, data, updatedAt: now });
 }
 
-/** When the job last started a run, or undefined if it never has. */
-export async function lastJobRunAt(ctx: Ctx, job: string): Promise<number | undefined> {
+/** Records that a run reached its last page. Never moves the finish time backwards. */
+export async function recordJobCompleted(ctx: MutationCtx, job: string, now: number): Promise<void> {
   const key = `${HEARTBEAT_PREFIX}${job}`;
   const row = await ctx.db.query("platformSettings").withIndex("by_key", (q) => q.eq("key", key)).unique();
-  const data = row?.data as { lastRunAt?: unknown } | undefined;
-  return typeof data?.lastRunAt === "number" ? data.lastRunAt : undefined;
+  const times = readTimes(row?.data);
+  const data = { lastRunAt: times.startedAt ?? now, lastCompletedAt: Math.max(now, times.completedAt ?? now) };
+  if (row) await ctx.db.patch(row._id, { data, updatedAt: now });
+  else await ctx.db.insert("platformSettings", { key, data, updatedAt: now });
+}
+
+function readTimes(raw: unknown): { startedAt?: number; completedAt?: number } {
+  const data = raw as { lastRunAt?: unknown; lastCompletedAt?: unknown } | undefined;
+  return {
+    startedAt: typeof data?.lastRunAt === "number" ? data.lastRunAt : undefined,
+    completedAt: typeof data?.lastCompletedAt === "number" ? data.lastCompletedAt : undefined,
+  };
+}
+
+/** When the job last started and last finished a run; each undefined if it never has. */
+export async function lastJobRunTimes(ctx: Ctx, job: string): Promise<{ startedAt?: number; completedAt?: number }> {
+  const key = `${HEARTBEAT_PREFIX}${job}`;
+  const row = await ctx.db.query("platformSettings").withIndex("by_key", (q) => q.eq("key", key)).unique();
+  return readTimes(row?.data);
 }
 
 /** How many gyms the hourly billing check currently cannot process. */

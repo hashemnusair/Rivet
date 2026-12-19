@@ -1535,6 +1535,49 @@ describe("membership adjustments", () => {
     await expect(api.unfreezeMembership(membership.id, { reason: "Again" })).rejects.toMatchObject({ code: ERR.NOT_FOUND });
   });
 
+  /** A scheduled freeze that came from an approved member request, with its fee charge. */
+  async function scheduledFreezeWithFee(paid: number) {
+    const active = await api.listMemberships({ status: "active", pageSize: 5 });
+    const membership = active.items[0]!;
+    const today = todayISODate("Asia/Amman");
+    const startDate = addDays(today, 10);
+    await api.freezeMembership(membership.id, { startDate, endDate: addDays(startDate, 4), reason: "Member request approved: travel" });
+    const internals = api as unknown as { db: MockDb; freezeRequests: Array<Record<string, unknown>> };
+    const chargeId = "charge-freeze-fee";
+    const total = { amount: 10_000, currency: "JOD" as const };
+    internals.db.charges.push({ id: chargeId, organizationId: internals.db.organization.id, memberId: membership.memberId, membershipId: membership.id, description: "Membership freeze fee", subtotal: total, discount: { amount: 0, currency: "JOD" }, tax: { amount: 0, currency: "JOD" }, total, paidAmount: { amount: paid, currency: "JOD" }, outstandingAmount: { amount: total.amount - paid, currency: "JOD" }, status: paid === 0 ? "unpaid" : paid >= total.amount ? "paid" : "partial", createdAt: new Date().toISOString() });
+    const request = { id: "freeze-request-1", membershipId: membership.id, memberId: membership.memberId, memberName: "Member", startDate, days: 5, reason: "travel", status: "approved", expectedFeeMinor: 10_000, feeMinor: 10_000, chargeId, approvedStartDate: startDate, requestedAt: new Date().toISOString(), decidedAt: new Date().toISOString() };
+    internals.freezeRequests.unshift(request);
+    return { membership, internals, request, chargeId };
+  }
+
+  it("voids an unpaid freeze fee and frees the request when a scheduled freeze is cancelled", async () => {
+    const { membership, internals, request, chargeId } = await scheduledFreezeWithFee(0);
+    const restored = await api.unfreezeMembership(membership.id, { reason: "Changed plans" });
+    expect(restored.activeFreeze).toBeUndefined();
+    const charge = internals.db.charges.find((candidate) => candidate.id === chargeId)!;
+    expect(charge.status).toBe("void");
+    expect(charge.outstandingAmount.amount).toBe(0);
+    expect(request.status).toBe("cancelled");
+    const audit = await api.listAuditEvents({ category: "payments", pageSize: 20 });
+    expect(audit.items.some((event) => event.action === "charge.void" && event.entityId === chargeId)).toBe(true);
+  });
+
+  it("refuses to cancel a scheduled freeze whose fee was paid or part-paid", async () => {
+    for (const paid of [10_000, 4_000]) {
+      const { membership, internals, request, chargeId } = await scheduledFreezeWithFee(paid);
+      await expect(api.unfreezeMembership(membership.id, { reason: "Changed plans" })).rejects.toMatchObject({ message: "Refund the freeze fee before cancelling this scheduled freeze." });
+      expect(internals.db.charges.find((candidate) => candidate.id === chargeId)!.status).not.toBe("void");
+      expect(request.status).toBe("approved");
+      // Nothing changed: the freeze is still scheduled.
+      const detail = await api.getMembership(membership.id);
+      expect(detail.activeFreeze?.status).toBe("active");
+      internals.freezeRequests.length = 0;
+      internals.db.charges = internals.db.charges.filter((candidate) => candidate.id !== chargeId);
+      await api.unfreezeMembership(membership.id, { reason: "Tidy up" });
+    }
+  });
+
   it("adds extension days once when the same key is sent again", async () => {
     const active = await api.listMemberships({ status: "active", pageSize: 5 });
     const membership = active.items[0]!;

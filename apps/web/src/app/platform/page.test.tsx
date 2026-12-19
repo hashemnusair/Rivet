@@ -28,6 +28,7 @@ function snapshot(): PlatformSnapshot {
     supportCases: [],
     plans: [],
     applications: [],
+    applicationWorkload: { pending: 0, failedSetup: 0, capped: false, cap: 2000 },
     auditEvents: [],
     overview: {
       gymCounts: { trial: 0, pending_payment: 0, active: 1, past_due: 0, suspended: 0, cancelled: 0 },
@@ -73,6 +74,13 @@ describe("PlatformOverviewPage", () => {
     expect(screen.queryByText("No persisted application, billing, provisioning, or support issues need attention.")).not.toBeInTheDocument();
     const gymLinks = screen.getAllByRole("link").filter((link) => link.getAttribute("href")?.startsWith("/platform/gyms/") === true);
     expect(gymLinks.map((link) => link.getAttribute("href"))).toEqual(["/platform/gyms/tenant-live"]);
+  });
+
+  it("shows the server's application counts, and 2,000+ when the count is capped", () => {
+    state.snapshot = { ...snapshot(), applicationWorkload: { pending: 2000, failedSetup: 3, capped: true, cap: 2000 } };
+    render(<PlatformOverviewPage />);
+    expect(screen.getByText("2,000+ applications awaiting review")).toBeInTheDocument();
+    expect(screen.getByText("3 provisioning failures")).toBeInTheDocument();
   });
 
   it("lists operator activity with plain labels, short references and who and when", () => {

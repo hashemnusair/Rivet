@@ -5,7 +5,7 @@ export type { PromoDiscount, PromoTarget, PromoUnavailableReason };
 import type { SystemMessage } from "../i18n/system-messages";
 import type {
   AuditCategory,
-  AuditEvent,
+  AuditEventPage,
   AtRiskMemberItem,
   AtRiskMemberQuery,
   AccountingAccount,
@@ -1177,6 +1177,8 @@ export interface PlatformSnapshot {
   supportCases: PlatformSupportCase[];
   plans: PlatformSaasPlan[];
   applications: PlatformGymApplication[];
+  /** Exact counts of applications that need an operator. When `capped`, a count may be higher than `cap`. */
+  applicationWorkload: { pending: number; failedSetup: number; capped: boolean; cap: number };
   auditEvents: PlatformGymActivity[];
   overview: PlatformOverview;
 }
@@ -1682,7 +1684,7 @@ export interface GymOSApi {
   unpinWorkspaceItem(id: UUID): Promise<void>;
 
   // Audit
-  listAuditEvents(query: AuditQuery): Promise<Page<AuditEvent>>;
+  listAuditEvents(query: AuditQuery): Promise<AuditEventPage>;
 
   // Settings & users
   getMyProfile(): Promise<UserProfile>;

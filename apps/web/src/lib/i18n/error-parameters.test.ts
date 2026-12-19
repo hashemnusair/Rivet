@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { legacyErrorDescriptor } from "./error-messages";
+import { apiErrors as arApiErrors } from "./messages/ar/apiErrors";
 import { localizeErrorParameters } from "./error-parameters";
 import { isolate, isolateLtr } from "./bidi";
 import { renderDomainMessage } from "./domain-message";
@@ -31,5 +33,31 @@ describe("dynamic system message presentation", () => {
     const source = (caught as Error).message;
     expect(source).toBe("Workspace module is not included in this plan: operations");
     expect(renderDomainMessage(source, "ar", workspaceModuleErrorMessage(caught))).toContain("العمليات");
+  });
+});
+
+describe("settings validation messages from the server", () => {
+  it("have an Arabic text, so Arabic users do not see the generic message", () => {
+    for (const message of [
+      "Tax rate must be a number from 0 to 30.",
+      "Enter text for this setting.",
+      "Gym name must be 1 to 120 characters.",
+      "Receipt prefix must be 1 to 10 characters.",
+      "Receipt footer can be up to 1000 characters.",
+      "Choose a valid time zone.",
+      "Choose a valid format.",
+      "Choose English or Arabic.",
+      "Send the payment methods as a list.",
+      "Unknown payment method.",
+      "Each payment method needs a name of up to 40 characters.",
+      "Each payment method needs enabled and cash drawer settings.",
+      "List each payment method once.",
+      "Cash must stay in the list of payment methods.",
+    ]) {
+      const descriptor = legacyErrorDescriptor(message);
+      expect(descriptor, message).toBeDefined();
+      const arabic = arApiErrors[descriptor!.key.slice(10) as keyof typeof arApiErrors];
+      expect(arabic, message).toMatch(/[\u0600-\u06FF]/);
+    }
   });
 });

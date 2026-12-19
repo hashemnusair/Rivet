@@ -4,6 +4,7 @@ import { plural } from "../../dictionary";
 export const staffTools = {
   audit: {
     description: "Who did what, when and why, for refunds, discounts and other important actions.",
+    scanLimited: "Showing the most recent records only. Pick a shorter date range to see older ones.",
     filters: "Activity log filters",
     searchPlaceholder: "Search by staff name or what happened…",
     searchAria: "Search activity log",

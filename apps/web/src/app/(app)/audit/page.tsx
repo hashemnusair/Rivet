@@ -260,6 +260,7 @@ function AuditPageInner() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      {data?.scanLimited ? <p className="text-[12px] text-ink-3">{t("staffTools.audit.scanLimited")}</p> : null}
       {data ? (
         <DataPagination
           page={data}

@@ -7,7 +7,7 @@ import { notifyPlatformAdmins } from "./notificationDelivery";
 import { enqueueOperationalEmail, queueOperatorAlert } from "./operationalEmail";
 import { applicantReceivedEmail, applicantReviewEmail, applicationInternalEmail, demoRequestInternalEmail, demoRequestReceivedEmail } from "./gymApplicationEmail";
 import { systemMessage } from "../src/lib/i18n/system-messages";
-import { enforcePromoCheckBudget, enforcePublicRateLimit, privacyFingerprint } from "./publicAbuse";
+import { enforcePublicRateLimit, privacyFingerprint, tryPromoCheckBudget, tryPublicRateLimit } from "./publicAbuse";
 import { checkPromo } from "./platformCommerce";
 import { normalizePromoCode } from "./firstPayment";
 import { isQuotedPlan, validQuotedPriceMinor } from "./planCatalogue";
@@ -15,6 +15,17 @@ import { isQuotedPlan, validQuotedPriceMinor } from "./planCatalogue";
 /** Real applications are a handful a day; these only stop a flood. */
 const GYM_APPLICATIONS_PER_HOUR = 30;
 const GYM_APPLICATIONS_PER_DAY = 100;
+/** Changes to a pending application share their own platform budget, so a script that keeps editing cannot use up the real applicants' budget above. */
+const GYM_APPLICATION_AMENDMENTS_PER_HOUR = 30;
+const GYM_APPLICATION_AMENDMENTS_PER_DAY = 100;
+/**
+ * The most "we received your demo request" emails RIVET sends in one day, to
+ * any addresses. The demo form is public and the visitor chooses the address,
+ * so this keeps it from becoming a mailer. The request itself is always
+ * saved and the operator is still told; only the acknowledgement is skipped.
+ * The owner may change this number.
+ */
+const DEMO_ACKNOWLEDGEMENTS_PER_DAY = 40;
 
 const billingInterval = v.union(v.literal("monthly"), v.literal("annual"));
 const notificationStatus = v.union(v.literal("pending"), v.literal("sent"), v.literal("failed"), v.literal("not_configured"));
@@ -140,6 +151,12 @@ export const requestDemo = mutation({
     if (previous && Date.now() - previous._creationTime < 86400000) return null;
     await enforcePublicRateLimit(ctx, { scope: "demo", fingerprint: await privacyFingerprint(throttleInbox(email)), maxRequests: 3, windowMs: 3600000 });
     await enforcePublicRateLimit(ctx, { scope: "demo_total", fingerprint: "platform", maxRequests: 60, windowMs: 3600000 });
+    // The acknowledgement goes to an address the visitor typed, so it is
+    // limited: one per inbox a day, and a daily total. The request is saved and
+    // the operator notified either way.
+    const acknowledgeInbox = await tryPublicRateLimit(ctx, { scope: "demo_ack_inbox", fingerprint: await privacyFingerprint(throttleInbox(email)), maxRequests: 1, windowMs: 86_400_000 });
+    const acknowledge = acknowledgeInbox.allowed
+      && (await tryPublicRateLimit(ctx, { scope: "demo_ack_total_day", fingerprint: "platform", maxRequests: DEMO_ACKNOWLEDGEMENTS_PER_DAY, windowMs: 86_400_000 })).allowed;
     const id = await ctx.db.insert("demoRequests", { ...details, fingerprint });
     await notifyPlatformAdmins(ctx, {
       kind: "demo_request", title: "New demo request", body: details.gym,
@@ -150,9 +167,9 @@ export const requestDemo = mutation({
     // inbox gets the lead too, and the visitor gets the confirmation the form
     // promised. Same recipients and switch as gym applications.
     const demoValues = { name: details.name, gym: details.gym, email, interest: details.interest, language: details.language };
-    await enqueueOperationalEmail(ctx, {
+    if (acknowledge) await enqueueOperationalEmail(ctx, {
       kind: "demo_request_received_applicant",
-      templateVersion: "demo-request-received-v1",
+      templateVersion: "demo-request-received-v2",
       language: details.language,
       recipientReference: email,
       recipientEmail: email,
@@ -231,6 +248,11 @@ function sameChoices(left: ApplicationChoices, right: ApplicationChoices): boole
   return left.plan === right.plan && left.billingInterval === right.billingInterval && (left.promoCode ?? "") === (right.promoCode ?? "") && left.websiteRequested === right.websiteRequested;
 }
 
+/** The calendar day (UTC) of a time, as a key part for "once a day" limits. */
+function utcDay(time: number): string {
+  return new Date(time).toISOString().slice(0, 10);
+}
+
 function inputValues(args: ApplicationInput) {
   const gymName = clean(args.gymName, "gym_name", 120);
   const gymAddress = clean(args.gymAddress, "gym_address", 300, 5);
@@ -253,11 +275,18 @@ const createResult = v.union(
     /** The plan and billing on file after a repeat submission. */
     onFile: v.optional(onFileChoices),
     amendedAt: v.optional(v.number()),
+    /** The details on file, which an "updated" email is built from. */
+    stored: v.optional(v.object({ gymName: v.string(), gymAddress: v.string(), ownerName: v.string(), email: v.string(), contactNumber: v.string() })),
   }),
   // A refused promo code is a result, not a thrown error: a throw would roll
   // back the guard counters written above it, so failed guesses would never
   // be counted. `submit` turns this into the visitor's validation error.
   v.object({ promoRejected: v.literal(true) }),
+  // The shared promo-check budget is used up: the application can still be sent without the code.
+  v.object({ promoCheckUnavailable: v.literal(true) }),
+  // A platform-wide cap was reached. Also a result, so that the operator alert
+  // written with it is kept; `submit` turns it into the "busy" answer.
+  v.object({ platformBusy: v.literal(true) }),
 );
 type CreateResult = Infer<typeof createResult>;
 
@@ -349,10 +378,17 @@ export const create = internalMutation({
       }
       const amendedAt = Date.now();
       if (requested.promoCode) {
-        await enforcePromoCheckBudget(ctx);
+        if (!(await tryPromoCheckBudget(ctx))) return { promoCheckUnavailable: true as const };
         const promo = await checkPromo(ctx, requested.promoCode, values.plan, amendedAt);
         if (!promo.valid) return { promoRejected: true as const };
       }
+      // A change costs the platform budget too, not only the inbox's own: the
+      // edit key is whoever applied first, so without this one script could keep
+      // changing many applications and mailing many addresses.
+      const amendHour = await tryPublicRateLimit(ctx, { scope: "gym_application_amend_total_hour", fingerprint: "platform", maxRequests: GYM_APPLICATION_AMENDMENTS_PER_HOUR, windowMs: 60 * 60 * 1000 });
+      if (!amendHour.allowed) return { platformBusy: true as const };
+      const amendDay = await tryPublicRateLimit(ctx, { scope: "gym_application_amend_total_day", fingerprint: "platform", maxRequests: GYM_APPLICATION_AMENDMENTS_PER_DAY, windowMs: 24 * 60 * 60 * 1000 });
+      if (!amendDay.allowed) return { platformBusy: true as const };
       await ctx.db.patch(existing._id, {
         plan: values.plan,
         billingInterval: values.billingInterval,
@@ -365,9 +401,13 @@ export const create = internalMutation({
         title: "Applicant changed their application",
         body: `${existing.gymName} · ${values.plan}, ${values.billingInterval}`,
         href: `/platform/applications?application=${existing.publicId}`,
-        dedupeKey: `gym-application-updated:${existing.publicId}:${amendedAt}`,
+        // One notice per application per day; later changes that day are saved only.
+        dedupeKey: `gym-application-updated:${existing.publicId}:${utcDay(amendedAt)}`,
       });
-      const amended = { ...duplicate, change: "updated" as const, onFile: { plan: values.plan, billingInterval: values.billingInterval }, amendedAt };
+      const amended = {
+        ...duplicate, change: "updated" as const, onFile: { plan: values.plan, billingInterval: values.billingInterval }, amendedAt,
+        stored: { gymName: existing.gymName, gymAddress: existing.gymAddress ?? values.gymAddress, ownerName: existing.ownerName, email: existing.email, contactNumber: existing.contactNumber },
+      };
       // Replaying a lost confirmation must not overwrite a more recent amendment.
       if (idempotencyKey) await ctx.db.insert("publicRequestIdempotency", {
         scope: "gym_application", key: idempotencyKey, requestHash, result: amended,
@@ -384,7 +424,7 @@ export const create = internalMutation({
     // the spent budget is kept (SEC-02).
     const promoCode = normalizePromoCode(args.promoCode);
     if (promoCode) {
-      await enforcePromoCheckBudget(ctx);
+      if (!(await tryPromoCheckBudget(ctx))) return { promoCheckUnavailable: true as const };
       const promo = await checkPromo(ctx, promoCode, values.plan, now);
       if (!promo.valid) return { promoRejected: true as const };
     }
@@ -392,8 +432,23 @@ export const create = internalMutation({
     // these stop a script that uses a new address on every request from
     // growing the table, the operator queue and the RIVET mail volume without
     // bound. They are spent only by an application that is actually stored.
-    await enforcePublicRateLimit(ctx, { scope: "gym_application_total_hour", fingerprint: "platform", maxRequests: GYM_APPLICATIONS_PER_HOUR, windowMs: 60 * 60 * 1000 });
-    await enforcePublicRateLimit(ctx, { scope: "gym_application_total_day", fingerprint: "platform", maxRequests: GYM_APPLICATIONS_PER_DAY, windowMs: 24 * 60 * 60 * 1000 });
+    // Reaching a cap is a result, not a throw, so the operator alert written
+    // here commits. One alert per window, so a bot cannot flood the bell.
+    for (const cap of [
+      { scope: "gym_application_total_hour", label: "hour", maxRequests: GYM_APPLICATIONS_PER_HOUR, windowMs: 60 * 60 * 1000 },
+      { scope: "gym_application_total_day", label: "day", maxRequests: GYM_APPLICATIONS_PER_DAY, windowMs: 24 * 60 * 60 * 1000 },
+    ]) {
+      const spent = await tryPublicRateLimit(ctx, { scope: cap.scope, fingerprint: "platform", maxRequests: cap.maxRequests, windowMs: cap.windowMs });
+      if (spent.allowed) continue;
+      await notifyPlatformAdmins(ctx, {
+        kind: "application_cap_reached",
+        title: "Applications are paused for now",
+        body: `The form reached its limit of ${cap.maxRequests} applications in one ${cap.label}. Real applicants are being asked to email RIVET. Check for a bot.`,
+        href: "/platform/applications",
+        dedupeKey: `gym-application-cap:${cap.label}:${spent.windowStartedAt}`,
+      });
+      return { platformBusy: true as const };
+    }
     const publicId = crypto.randomUUID();
     const applicationDocumentId = await ctx.db.insert("gymApplications", {
       publicId,
@@ -676,6 +731,13 @@ export const submit = action({
       return { applicationId: crypto.randomUUID(), status: "pending", notificationStatus: "pending", submittedAt: new Date().toISOString(), duplicate: false };
     }
     const created = await ctx.runMutation(internal.gymApplications.create, args);
+    if ("platformBusy" in created) {
+      // The form shows "temporarily unavailable, email RIVET".
+      domainError("EXTERNAL_SERVICE_ERROR", "Applications are temporarily unavailable.", { details: { reason: "applications_busy" } });
+    }
+    if ("promoCheckUnavailable" in created) {
+      domainError("VALIDATION_ERROR", "This promo code could not be checked right now.", { fieldErrors: { promoCode: ["check_unavailable"] } });
+    }
     if ("promoRejected" in created) {
       // One answer for every kind of refusal (unknown, paused, expired, used
       // up, wrong plan): the form must not tell a stranger that a code exists.
@@ -686,7 +748,11 @@ export const submit = action({
     }
     if (created.change === "updated") {
       // The first confirmation named the old choices; send the new ones.
-      const updatedValues = { ...inputValues(args), websiteRequested: args.websiteRequested === true, promoCode: normalizePromoCode(args.promoCode) || undefined };
+      // Built from the details on file: only plan, billing, promo and website
+      // are changed by an edit, so a different address, name or phone typed
+      // now must not appear in the confirmation.
+      const stored = created.stored;
+      const updatedValues = { ...inputValues(args), ...(stored ?? {}), websiteRequested: args.websiteRequested === true, promoCode: normalizePromoCode(args.promoCode) || undefined };
       const updatedLanguage = args.language ?? "en";
       await ctx.runMutation(internal.operationalEmail.enqueue, {
         kind: "gym_application_received_applicant",
@@ -694,7 +760,8 @@ export const submit = action({
         language: updatedLanguage,
         recipientReference: updatedValues.email,
         recipientEmail: updatedValues.email,
-        dedupeKey: `gym-application-updated-applicant:${created.applicationId}:${created.amendedAt ?? created.submittedAt}`,
+        // At most one "updated" email per application per day; later changes that day are saved without more mail.
+        dedupeKey: `gym-application-updated-applicant:${created.applicationId}:${utcDay(created.amendedAt ?? created.submittedAt)}`,
         relatedEntityType: "gym_application_submission",
         relatedEntityPublicId: created.applicationId,
         ...applicantReceivedEmail(updatedValues, updatedLanguage),

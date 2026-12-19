@@ -2,6 +2,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
+import { ApiError } from "@/lib/api/errors";
 import { LocaleProvider, useLocale } from "@/lib/i18n/provider";
 import type { PlatformSaasPlan, WebsiteOffer } from "@/lib/api/GymOSApi";
 import GymApplicationPage from "./page";
@@ -192,5 +193,33 @@ describe("gym application pricing selection", () => {
       billingInterval: "annual",
       language: "ar",
     }));
+  });
+
+  async function fillAndSend(user: ReturnType<typeof userEvent.setup>) {
+    await screen.findByRole("radio", { name: /Pro/ });
+    await user.type(screen.getByPlaceholderText("Omar Khalil"), "Omar Khalil");
+    await user.type(screen.getByPlaceholderText("owner@example.com"), "omar@example.test");
+    await user.type(screen.getByPlaceholderText("Enter your phone number"), "0791234567");
+    await user.type(screen.getByPlaceholderText("Northstar Fitness"), "Northstar Fitness");
+    await user.type(screen.getByPlaceholderText("Street, area, city"), "Queen Rania Street, Amman");
+    await user.click(screen.getByRole("button", { name: /Send gym application/ }));
+  }
+
+  it("tells the applicant to email RIVET when the application form is at its limit", async () => {
+    const user = userEvent.setup();
+    state.submitGymApplication.mockRejectedValue(ApiError.of("EXTERNAL_SERVICE_ERROR", "Applications are temporarily unavailable.", { details: { reason: "applications_busy" } }));
+    render(<GymApplicationPage />);
+    await fillAndSend(user);
+    expect(await screen.findByText(/not available right now/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Email RIVET" })).toHaveAttribute("href", expect.stringMatching(/^mailto:/));
+  });
+
+  it("does not say a confirmation was sent for a locked repeat", async () => {
+    const user = userEvent.setup();
+    state.submitGymApplication.mockResolvedValue({ applicationId: "application-locked", status: "pending", notificationStatus: "sent", submittedAt: "2026-08-23T00:00:00.000Z", duplicate: true, change: "locked" });
+    render(<GymApplicationPage />);
+    await fillAndSend(user);
+    expect(await screen.findByText(/We received the application for/)).toBeInTheDocument();
+    expect(screen.queryByText(/We sent a confirmation/)).not.toBeInTheDocument();
   });
 });

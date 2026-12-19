@@ -132,6 +132,8 @@ export const platformConsole = {
     attention: "Needs attention",
     nothingNeedsAttention: "Nothing needs your attention right now.",
     applicationsAwaitingReview: plural({ one: "{count} application awaiting review", other: "{count} applications awaiting review" }),
+    applicationsAwaitingReviewAtLeast: "{count} applications awaiting review",
+    provisioningFailuresAtLeast: "{count} provisioning failures",
     provisioningFailures: plural({ one: "{count} provisioning failure", other: "{count} provisioning failures" }),
     pastDueAccounts: plural({ one: "{count} past-due gym account", other: "{count} past-due gym accounts" }),
     urgentSupport: plural({ one: "{count} urgent support case", other: "{count} urgent support cases" }),

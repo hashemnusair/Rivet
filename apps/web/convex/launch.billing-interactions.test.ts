@@ -313,3 +313,20 @@ describe("next term dates through duplicated runs and settlement", () => {
     expect(new Set(keys).size).toBe(keys.length);
   });
 });
+
+describe("an operator who sets the paid-through date directly (SUB-R3)", () => {
+  it("moves the billing anchor to the new date's day, so the next term is one period long, and audits it", async () => {
+    // Terms began on the 31st; the operator moves the paid-through date to 15 Nov 2026.
+    const gym = await auditGym({ currentPeriodEndsAt: Date.UTC(2026, 9, 31, 12), subscriptionStartedAt: Date.UTC(2026, 8, 30, 12), billingAnchorDay: 31 });
+    await gym.update({ currentPeriodEndsAt: "2026-11-15" });
+    const state = await gym.state();
+    const organization = state.organizations[0]!;
+    expect(organization.currentPeriodEndsAt).toBe(Date.UTC(2026, 10, 15));
+    expect(organization.billingAnchorDay).toBe(15);
+    // The next term is 15 Nov to 15 Dec, not 15 Nov to 30 Dec.
+    expect(termEnd(organization.currentPeriodEndsAt!, "monthly", organization.billingAnchorDay)).toBe(Date.UTC(2026, 11, 15));
+    const event = state.audits.find((audit) => audit.action === "gym.subscription.update")!;
+    expect(event.before).toMatchObject({ billingAnchorDay: 31 });
+    expect(event.after).toMatchObject({ billingAnchorDay: 15 });
+  });
+});

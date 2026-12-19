@@ -880,7 +880,7 @@ export class ConvexGymOSApi implements GymOSApi {
   listPinnedWorkspaceItems(): Promise<import("@/lib/domain/qol").PinnedWorkspaceItem[]> { return this.query("workspace.pins"); }
   pinWorkspaceItem(item: Omit<import("@/lib/domain/qol").PinnedWorkspaceItem, "id" | "position" | "createdAt"> & { position?: number }): Promise<import("@/lib/domain/qol").PinnedWorkspaceItem> { return this.mutate("workspace.pin.upsert", item); }
   async unpinWorkspaceItem(id: T.UUID): Promise<void> { await this.mutate("workspace.pin.delete", { id }); }
-  listAuditEvents(query: AuditQuery): Promise<T.Page<T.AuditEvent>> { return this.query("audit.list", query); }
+  listAuditEvents(query: AuditQuery): Promise<T.AuditEventPage> { return this.query("audit.list", query); }
 
   getOrganizationSettings(): Promise<T.OrganizationSettings> { return this.query("settings.get"); }
   getBrandKit(): Promise<T.BrandKit> { return this.query("settings.brand.get"); }
