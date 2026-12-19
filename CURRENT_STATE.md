@@ -1,5 +1,34 @@
 # GymOS / RIVET current implementation state
 
+## Pre-launch fix cycle released · 19 December 2026
+
+Released to Production on 19 December 2026: backend first (six additive
+indexes, health ok, `qolMaintenance:recountMemberCounts` run once), then `main`
+at `b3cdd24b`; live document check 9 of 9 and deploy order in step. CI run
+50527304707 passed on that commit.
+
+Contents: the fixes and simplifications for the findings in
+`docs/launch-review/2026-12-19/` (see each `<AREA>-results.md`), the fixes from
+two independent reviews of that work, and the owner decisions of 19 December:
+new gyms stay hidden until the owner publishes the public page in onboarding;
+the server refuses gym operations until the agreement is signed; trainers get
+no money data; a suspended gym that pays starts a new term on the payment day
+and a JOD 50 reactivation fee is added at suspension (operator can waive);
+upgrades credit an early-paid renewal; discount and refund review is a gym
+setting, off by default; Automations is hidden (code kept, see docs/12
+"Dormant code"); a Turnstile bot check on the public forms, inert until
+`NEXT_PUBLIC_TURNSTILE_SITE_KEY` (Vercel) and `TURNSTILE_SECRET_KEY` (Convex)
+are set; the website offer is a public landing page built by the founders.
+
+Still open: backup check and restore rehearsal (launch blocker); RIVET's own
+payment details on the live billing page; agreement and Terms do not mention
+the reactivation fee and still say suspension does not reduce fees (counsel);
+founder read of the new Arabic; Turnstile keys; a receiver for
+`/api/health/jobs` alerts; seeded dev and staging gyms have no signed
+agreement and are held at the signing step; first real card test payment.
+Not verified: no browser or visual check of the new screens beyond CI's mock
+browser suite; nothing run end to end against Polar or Turnstile.
+
 ## Launch remediation · 19 December 2026
 
 The [release checklist](docs/12_SYSTEM_MAPS_AND_RELEASE_RUNBOOK.md#launch-checklist) supersedes old readiness boxes. REL-07 and REL-14 consolidate release guidance and archive completed implementation plans. REL-01 and REL-08 remain open pending actual restore evidence and signed-in payment detail checks. No production verification is implied by these documentation changes.
