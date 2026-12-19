@@ -6,7 +6,12 @@ import type { DemoRequest } from "@/lib/api/GymOSApi";
 import { useLocale } from "@/lib/i18n/provider";
 import { RIVET_CONTACT } from "@/lib/rivet-contact";
 import { Icon, useCopy } from "./story";
-import { TurnstileChallenge, turnstileSiteKey } from "@/components/public/turnstile-challenge";
+import dynamic from "next/dynamic";
+import { turnstileSiteKey } from "@/components/public/turnstile-site-key";
+
+// The widget is fetched only when a site key is set and the visitor has first
+// touched the form. The home's first load never includes it.
+const TurnstileChallenge = dynamic(() => import("@/components/public/turnstile-challenge").then((module) => module.TurnstileChallenge), { ssr: false });
 
 const fields = ["name", "gym", "email"] as const;
 type Field = (typeof fields)[number];
@@ -162,7 +167,7 @@ export function Enquiry() {
                 </svg>
               </div>
             </div>
-            <TurnstileChallenge active={armed && !done} locale={locale} resetKey={challengeReset} onToken={(value) => { token.current = value; }} />
+            {turnstileSiteKey() && armed && !done && <TurnstileChallenge active locale={locale} resetKey={challengeReset} onToken={(value) => { token.current = value; }} />}
             {note && <p role="alert" className="error">{note}</p>}
             <a className="text-link" href="/privacy" target="_blank" rel="noreferrer">
               {t("auth.chrome.privacy")}

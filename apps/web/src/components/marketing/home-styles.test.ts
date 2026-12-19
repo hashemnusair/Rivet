@@ -76,4 +76,13 @@ describe("the public home's stylesheet", () => {
       .map((file) => relative(WEB, file));
     expect(offenders).toEqual([]);
   });
+
+  // The Turnstile widget is fetched with next/dynamic only when a site key is
+  // set and the visitor touches the demo form. The key check stays in a tiny
+  // module so the home's first load carries none of the widget.
+  it("keeps the Turnstile widget out of the home's first load", () => {
+    const initial = homeGraph({ initial: true }).map((file) => relative(WEB, file));
+    expect(initial).not.toContain("src/components/public/turnstile-challenge.tsx");
+    expect(homeGraph().map((file) => relative(WEB, file))).toContain("src/components/public/turnstile-challenge.tsx");
+  });
 });

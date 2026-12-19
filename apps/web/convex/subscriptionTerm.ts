@@ -413,20 +413,33 @@ function jodLabel(amountMinor: number): string {
 }
 
 /**
+ * Whether a reactivation fee can ever follow this invoice: an unpaid RENEWAL
+ * (cycle key `subscription:`), not a first invoice, not an upgrade, in JOD.
+ * Every warning that promises the fee (the payment page, the workspace
+ * notice, the overdue emails) asks this first, so it never promises a fee that
+ * cannot be added.
+ */
+export function reactivationFeePossible(invoice: { cycleKey?: unknown; firstPayment?: unknown; planChange?: unknown; currency?: unknown }): boolean {
+  if (typeof invoice.cycleKey !== "string" || !invoice.cycleKey.startsWith("subscription:")) return false;
+  if (invoice.firstPayment === true || invoice.planChange) return false;
+  return invoice.currency === undefined || invoice.currency === "JOD";
+}
+
+/**
  * The stored invoice with the reactivation fee added, or `undefined` when it
  * must not get one: not an unpaid renewal (a first invoice, an upgrade, a
- * paid or void invoice), a transfer awaiting review, or a fee already added
+ * paid or void invoice), a transfer awaiting review, a card payment held for review, or a fee already added
  * or waived on this invoice (so it is never added twice).
  */
 export function withReactivationFee(invoice: Record<string, unknown>, nowIso: string): Record<string, unknown> | undefined {
   const amountMinor = invoice.amountMinor;
   if (typeof amountMinor !== "number" || !Number.isSafeInteger(amountMinor)) return undefined;
   if (!REACTIVATION_UNPAID_STATUSES.includes(String(invoice.status))) return undefined;
-  if (typeof invoice.cycleKey !== "string" || !invoice.cycleKey.startsWith("subscription:")) return undefined;
-  if (invoice.firstPayment === true || invoice.planChange) return undefined;
-  if (invoice.currency !== undefined && invoice.currency !== "JOD") return undefined;
+  if (!reactivationFeePossible(invoice)) return undefined;
   const claim = invoice.paymentClaim;
   if (claim && typeof claim === "object" && (claim as Record<string, unknown>).status === "submitted") return undefined;
+  // Card money already taken (an amount mismatch or a settlement failure waits for an operator): never add a fee on top.
+  if (invoice.cardReview && typeof invoice.cardReview === "object") return undefined;
   if (reactivationFeeOf(invoice) > 0 || invoice.reactivationFeeWaivedAt !== undefined) return undefined;
   const credit = typeof invoice.creditMinor === "number" && invoice.creditMinor > 0 ? invoice.creditMinor : 0;
   const discount = typeof invoice.discountMinor === "number" && invoice.discountMinor > 0 ? invoice.discountMinor : 0;

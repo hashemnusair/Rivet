@@ -15,6 +15,7 @@
 @source "../../app/login/sign-in-art.tsx";
 @source "../marketing";
 @source "../motion";
+@source "../public/turnstile-challenge.tsx";
 @source "../shared/beta-badge.tsx";
 @source "../ui/button.tsx";
 @source "../ui/dialog.tsx";

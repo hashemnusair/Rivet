@@ -1,5 +1,8 @@
 "use client";
 import { useEffect, useRef } from "react";
+import { turnstileSiteKey } from "./turnstile-site-key";
+
+export { turnstileSiteKey };
 
 /**
  * Cloudflare Turnstile bot check for the public forms. Inert unless the public
@@ -16,12 +19,6 @@ interface TurnstileApi {
 }
 declare global {
   interface Window { turnstile?: TurnstileApi }
-}
-
-/** The site key is public by design. Empty means the check is off. */
-export function turnstileSiteKey(): string {
-  if (process.env.NEXT_PUBLIC_DATA_MODE === "mock") return "";
-  return process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY?.trim() ?? "";
 }
 
 let scriptPromise: Promise<TurnstileApi> | undefined;

@@ -1110,10 +1110,12 @@ export async function settlePlatformInvoicePayment(ctx: MutationCtx, input: {
     if (upgradeTo) await assertOrganizationFitsPlan(ctx, organization._id, applyAddOns(await effectivePlan(ctx, upgradeTo)), todayIn(organization.timezone || TZ_FALLBACK), correlationId);
     // A gym's first payment opens its workspace, so its first paid term
     // starts now rather than on the day the invoice was raised.
-    // A gym suspended through a whole term (its term already ended) was without
-    // access and owes nothing for it: its payment starts a new term today. A
-    // gym that pays late but was not suspended keeps the original renewal date.
-    const restartsAfterSuspension = !upgradeTo && organization.status === "suspended" && Math.max(periodEndTimestamp, organization.currentPeriodEndsAt ?? 0) <= Date.now();
+    // A gym suspended for not paying pays a reactivation fee instead of
+    // missed time stacking up: whenever its renewal invoice is settled, the
+    // paid term starts the day the payment is confirmed, whether or not the
+    // invoiced term had ended. A gym that pays late but was not suspended keeps
+    // the original renewal date.
+    const restartsAfterSuspension = !upgradeTo && organization.status === "suspended" && stringValue(current.cycleKey).startsWith("subscription:");
     const firstTermStart = organization.status === "pending_payment" || upgradeTo || restartsAfterSuspension ? Date.now() : undefined;
     const firstTermEnd = activation ? Date.parse(activation.periodEnd) : firstTermStart === undefined ? undefined : termEnd(firstTermStart, billing);
     if (firstTermStart !== undefined && firstTermEnd !== undefined) {
@@ -1142,13 +1144,15 @@ export async function settlePlatformInvoicePayment(ctx: MutationCtx, input: {
       updatedAt: Date.now(),
     });
     if (restartsAfterSuspension) {
-      // Renewal invoices for the terms the gym was suspended through are not
-      // chased: the new term replaces them.
+      // Older unpaid renewal invoices for the terms the gym was suspended
+      // through are not chased: the new term replaces them. An invoice with a
+      // submitted payment claim is left for an operator to confirm or return.
+      const originalStart = validTimestamp(stringValue(current.periodStart)) ?? periodEndTimestamp;
       const skipped = await ctx.db.query("domainRecords").withIndex("by_organization_type", (q) => q.eq("organizationId", organization._id).eq("entityType", "platformInvoice")).collect();
       for (const row of skipped) {
         const invoice = data(row.data);
         if (row.publicId === invoiceId || !["draft", "open", "past_due", "failed"].includes(stringValue(invoice.status)) || !stringValue(invoice.cycleKey).startsWith("subscription:") || submittedPayment(invoice)) continue;
-        if ((validTimestamp(stringValue(invoice.periodEnd)) ?? Infinity) > Date.now()) continue;
+        if ((validTimestamp(stringValue(invoice.periodStart)) ?? Infinity) >= originalStart) continue;
         await ctx.db.patch(row._id, { data: { ...invoice, status: "void", voidedAt: now, updatedAt: now }, updatedAt: Date.now() });
         await audit({ action: "invoice.void", entityType: "platform_invoice", entityPublicId: row.publicId, entityLabel: row.publicId, summary: "Voided a renewal invoice for a term the gym was suspended through; its payment starts a new term today", reason, before: { status: invoice.status }, after: { status: "void" } });
       }
@@ -1990,12 +1994,14 @@ export async function memberFollowUpContextData(ctx: ReadContext, actor: ActorCo
   const member = data(memberRecord.data);
   const today = tenantToday(actor);
   const identityIds = await memberIdentityIds(ctx, actor, memberId);
+  // A caller with only members.read (the default trainer) sees no balance and no money events.
+  const moneyVisible = canReadMemberMoney(actor);
   const [membershipRows, timelineRows, planRows, branches, chargeRows, settings, deliveryRows] = await Promise.all([
     recordsOfMemberIdentity(ctx, actor, memberId, "membership"),
     recordsOfMemberIdentity(ctx, actor, memberId, "timeline"),
     recordsOf(ctx, actor, "plan"),
     ctx.db.query("branches").withIndex("by_organization", (q) => q.eq("organizationId", actor.organization._id)).collect(),
-    recordsOfMemberIdentity(ctx, actor, memberId, "charge"),
+    moneyVisible ? recordsOfMemberIdentity(ctx, actor, memberId, "charge") : Promise.resolve([]),
     settingsData(ctx, actor),
     Promise.all(identityIds.map((id) => ctx.db.query("renewalDeliveries").withIndex("by_organization_member", (q) => q.eq("organizationId", actor.organization._id).eq("memberPublicId", id)).collect())),
   ]);
@@ -2029,7 +2035,7 @@ export async function memberFollowUpContextData(ctx: ReadContext, actor: ActorCo
     });
   const timeline: FollowUpTimelineLike[] = timelineRows
     .map((row) => data(row.data))
-    .filter((event) => identityIds.includes(stringValue(event.memberId)))
+    .filter((event) => identityIds.includes(stringValue(event.memberId)) && (moneyVisible || !isMoneyTimelineEvent(event)))
     .map((event) => ({ id: stringValue(event.id), type: stringValue(event.type), title: stringValue(event.title), body: optionalString(event.body), ...(isRenderableSystemMessage(event.bodyMessage) ? { bodyMessage: event.bodyMessage } : {}), occurredAt: stringValue(event.occurredAt), actorName: optionalString(event.actorName), meta: data(event.meta) }));
   const deliveries: FollowUpDeliveryLike[] = deliveryRows.flat().map((row) => ({ id: row.publicId, checkpointKey: row.checkpointKey, channel: row.channel, status: row.status, suppressionReason: row.suppressionReason, cancellationReason: row.cancellationReason, deferredUntil: row.deferredUntil, attempts: row.attempts.length, updatedAt: row.updatedAt, membershipId: row.membershipPublicId }));
   const notifications = data(settings.notifications);
@@ -2230,6 +2236,8 @@ export async function notifyProposalWaiting(ctx: MutationCtx, input: { organizat
  */
 export async function collectionFactsFor(ctx: ReadContext, actor: ActorContext, branchId: string | undefined, limit: number): Promise<{ facts: CollectionMemberFacts[]; considered: number }> {
   requirePermission(actor, "members.read");
+  // Amounts owed and last payments are money: only a caller who may collect or read finance sees them.
+  requireMemberMoneyRead(actor);
   const today = tenantToday(actor);
   const owedByMember = new Map<string, Array<{ id: string; dueDate: string; outstandingMinor: number }>>();
   for (const record of await chargeRecords(ctx, actor)) {
@@ -5506,7 +5514,8 @@ async function ptMemberExperience(ctx: ReadContext, actor: ActorContext, members
     // session that started without an outcome: hiding it would leave the
     // "reserved" count pointing at nothing.
     upcomingBookings: await Promise.all(bookings.filter((item) => ["reserved", "confirmed"].includes(item.status)).sort((left, right) => left.startsAt - right.startsAt).map((item) => ptBookingView(ctx, actor.organization, item))),
-    orders: await Promise.all(orders.sort((left, right) => right.createdAt - left.createdAt).map((item) => ptPackageOrderView(ctx, actor.organization, item))),
+    // What the member paid for packages (price snapshot, paid and refunded amounts) is money.
+    orders: canReadMemberMoney(actor) ? await Promise.all(orders.sort((left, right) => right.createdAt - left.createdAt).map((item) => ptPackageOrderView(ctx, actor.organization, item))) : [],
     trainers: await Promise.all(trainers.filter((item) => item.status === "published").map((item) => ptTrainerView(ctx, actor.organization, item))),
     packages: await Promise.all(packages.map((item) => ptPackageView(ctx, actor.organization, item))),
   };
@@ -5613,6 +5622,7 @@ async function gymPublicProfileView(ctx: ReadContext, actor: ActorContext, sourc
     // After the first publish, tenants save drafts but RIVET reviews and
     // publishes them; the editor uses this to swap its publish action.
     publishLocked: versionRecords.length > 0,
+    pageLive: booleanValue(listingValue.isPublic) && booleanValue(listingValue.profilePublished, true),
     shortName: stringValue(value.shortName, stringValue(listingValue.shortName, actor.organization.name.slice(0, 16))),
     taglineEn: stringValue(value.taglineEn, stringValue(listingValue.tagline)),
     taglineAr: optionalString(value.taglineAr) ?? optionalString(listingValue.taglineAr),
@@ -11981,11 +11991,18 @@ async function mutationData(ctx: MutationCtx, operation: string, input: Data, re
       if (!draft) domainError("VALIDATION_ERROR", "Save the public profile draft before publishing.", { correlationId: actor.correlationId });
       const draftValue = data(draft.data);
       if (!stringValue(draftValue.taglineEn).trim() || !stringValue(draftValue.descriptionEn).trim()) domainError("VALIDATION_ERROR", "Complete the English tagline and description before publishing.", { correlationId: actor.correlationId });
-      if (!stringValue(draftValue.shortName).trim()) domainError("VALIDATION_ERROR", "Add a public name for your gym before publishing.", { correlationId: actor.correlationId });
-      // A page with no picture is not shown to the public: a logo or a cover is required.
-      if (!optionalString(draftValue.logoAssetId) && !optionalString(draftValue.coverAssetId)) domainError("VALIDATION_ERROR", "Add a cover picture or a logo before publishing.", { correlationId: actor.correlationId });
       const listing = (await marketplaceRows(ctx)).find((record) => record.organizationId === actor.organization._id);
       if (!listing) domainError("CONFIGURATION_ERROR", "The platform listing must exist before this gym profile can be published.", { correlationId: actor.correlationId });
+      const listingNow = data(listing.data);
+      // A page that is already public (including a legacy gym with no flag) can keep editing and
+      // republishing as before. The name and picture are asked for only when a page goes public
+      // for the first time.
+      const alreadyPublic = booleanValue(listingNow.isPublic) && booleanValue(listingNow.profilePublished, true);
+      if (!alreadyPublic) {
+        if (!stringValue(draftValue.shortName).trim()) domainError("VALIDATION_ERROR", "Add a public name for your gym before publishing.", { correlationId: actor.correlationId });
+        // A page with no picture is not shown to the public: a logo or a cover is required.
+        if (!optionalString(draftValue.logoAssetId) && !optionalString(draftValue.coverAssetId)) domainError("VALIDATION_ERROR", "Add a cover picture or a logo before publishing.", { correlationId: actor.correlationId });
+      }
       const listingValue = data(listing.data);
       const draftVersion = numberValue(draftValue.version);
       // Publishing is a retryable command. If the draft and listing already
@@ -14469,6 +14486,7 @@ export async function operatingBriefData(ctx: QueryCtx, actor: ActorContext, inp
     queue,
     queueTotal: numberValue(todayQueue.totalItems, queue.length),
     sources,
+    includeMoney: canReadMemberMoney(actor),
   });
 }
 
@@ -14906,7 +14924,7 @@ async function dashboardData(ctx: QueryCtx, actor: ActorContext, input: Data, op
   }
   queueItems.push(...(await checklistTodayQueueItems(ctx, actor, queueBranchVisible)) as Array<Data & TodayQueueSortableItem>);
   for (const row of leaderboard) row.overdueFollowUps = overdueByOwner.get(row.userId) ?? 0;
-  const todayQueue = finalizeTodayQueue(queueItems, isoNow(), options.complete ? BRIEF_QUEUE_LIMIT : undefined);
+  const todayQueue = finalizeTodayQueue(withoutQueueMoney(actor, queueItems), isoNow(), options.complete ? BRIEF_QUEUE_LIMIT : undefined);
   const timeline = await recentTimelineEvents(ctx, actor, 10);
   // Gym-wide money and other people's results are for roles that may read
   // financial reports. Everyone else gets zeroed totals, no revenue series and
@@ -14926,7 +14944,30 @@ async function dashboardData(ctx: QueryCtx, actor: ActorContext, input: Data, op
     newMembersThisMonth: members.filter((member) => !member.importBatchId && businessDate(stringValue(member.createdAt), actor.organization.timezone || TZ_FALLBACK).slice(0, 7) === today.slice(0, 7)).length,
     renewalsDueNext7Days: renewals, checkInsToday: checkinsToday, activeLeads, overdueFollowUps: todayQueue.overdueKindCounts.follow_up ?? 0,
   };
-  return { kpis, revenueSeries: financial ? revenueSummary.revenueSeries : [], branchRevenue: financial ? branchRevenue : [], leaderboard: financial ? leaderboard : leaderboard.filter((row) => row.userId === ownId), todayQueue, recentActivity: timeline };
+  const built = { kpis, revenueSeries: financial ? revenueSummary.revenueSeries : [], branchRevenue: financial ? branchRevenue : [], leaderboard: financial ? leaderboard : leaderboard.filter((row) => row.userId === ownId), todayQueue, recentActivity: timeline };
+  return canReadMemberMoney(actor) ? built : withoutDashboardMoney(actor, built);
+}
+
+/** Queue kinds whose whole point is an amount owed or a cash difference. */
+const MONEY_QUEUE_KINDS: readonly string[] = ["outstanding_balance", "cash_variance"];
+
+function withoutQueueMoney<T extends Data>(actor: ActorContext, items: T[]): T[] {
+  if (canReadMemberMoney(actor)) return items;
+  return items.filter((item) => !MONEY_QUEUE_KINDS.includes(stringValue(item.kind))).map((item) => { const { amount: _amount, ...rest } = item; return rest as T; });
+}
+
+/**
+ * The dashboard for a caller with no money access (no payments.collect and no
+ * reports.financial.read, such as the default trainer): every figure is zero
+ * or empty and no activity row states an amount. Counts, names, check-ins and
+ * tasks stay. The Today queue is cleaned before it is counted, by
+ * `withoutQueueMoney`. The operating brief is built from this same object.
+ */
+function withoutDashboardMoney(actor: ActorContext, dashboard: Data): Data {
+  const zero = money(0, actor.organization.currency);
+  const kpis = Object.fromEntries(Object.entries(data(dashboard.kpis)).map(([key, value]) => [key, typeof value === "object" && value !== null && "amount" in value ? zero : value]));
+  const leaderboard = arrayValue(dashboard.leaderboard).map((row) => ({ ...data(row), revenueCollected: zero }));
+  return { ...dashboard, kpis, revenueSeries: [], branchRevenue: [], leaderboard, recentActivity: arrayValue(dashboard.recentActivity).map(data).filter((event) => !isMoneyTimelineEvent(event)) };
 }
 
 export const query = convexQuery({

@@ -130,7 +130,7 @@ import { buildMemberFollowUpContext, followUpHandoffDraft, type FollowUpMembersh
 import { BRIEF_QUEUE_LIMIT, buildOperatingBrief, type BriefQueueItem, type BriefSourceInput, type BriefSourceKey } from "../../../convex/operatingBrief";
 import { feeLabel, findPlan, gymMonthlyPriceMinor, isQuotedPlan, termPriceMinor, validQuotedPriceMinor } from "../../../convex/planCatalogue";
 import { DEFAULT_WEBSITE_PLACES, DEFAULT_WEBSITE_PRICE_MINOR, firstPaymentQuote, normalizePromoCode, paymentNoteReference, PROMO_TARGETS, validPromoCodeShape, type PromoCheck } from "../../../convex/firstPayment";
-import { addCalendarMonths, CARD_PAYMENT_LOCKOUT_DAYS, DAY_MS, MANUAL_PAYMENT_ADVANCE_DAYS, PAYMENT_TERM_DAYS, SUSPENSION_AFTER_DUE_DAYS, cardLockoutAt, cardRenewalStage, invoiceAccessEndsAt, manualRenewalDueAt, renewalEnforcementFrom, renewalInvoiceDue, renewalReminderDay, renewalSuspensionAt, termChange, termEnd, fundedSubscriptionValue, quoteCreditStableUntil, samePaidTerm, upgradeActivation, withReactivationFee, withoutReactivationFee, type CardAutoPayState, type OutgoingTerm } from "../../../convex/subscriptionTerm";
+import { addCalendarMonths, CARD_PAYMENT_LOCKOUT_DAYS, DAY_MS, MANUAL_PAYMENT_ADVANCE_DAYS, PAYMENT_TERM_DAYS, SUSPENSION_AFTER_DUE_DAYS, cardLockoutAt, cardRenewalStage, invoiceAccessEndsAt, manualRenewalDueAt, renewalEnforcementFrom, renewalInvoiceDue, renewalReminderDay, renewalSuspensionAt, termChange, termEnd, fundedSubscriptionValue, quoteCreditStableUntil, reactivationFeePossible, samePaidTerm, upgradeActivation, withReactivationFee, withoutReactivationFee, type CardAutoPayState, type OutgoingTerm } from "../../../convex/subscriptionTerm";
 import { CARD_CHARGE_CURRENCY_CODE, CARD_FOREIGN_CURRENCY_FEE_BASIS_POINTS, cardChargeFor, cardCheckoutAvailability, type CardCharge } from "../../../convex/polarModel";
 import { MESSAGE_TEMPLATE_CATALOGUE_VERSION } from "../../../convex/messagingTemplates";
 import { AGREEMENT_COPY_RECIPIENTS, AGREEMENT_PLANS, CARD_PAYMENT_TERMS_VERSION, MAX_SIGNATURE_IMAGE_LENGTH, MAX_SIGNATURE_PRINT_IMAGE_LENGTH, SUBSCRIPTION_AGREEMENT_VERSION, SUBSCRIPTION_AGREEMENT_VERSION_AR, agreementIncludesCardTerms, agreementVersionForLanguage, agreementLanguageForVersion, agreementSectionsForVersion, agreementReference, canonicalAgreementText, maskIdNumber, sha256Hex, validCalendarDate, validNationalId, validPassportNumber } from "../../../convex/legalAgreementText";
@@ -1398,9 +1398,10 @@ export class MockGymOSApi implements GymOSApi {
       // Parity with Convex: only the first publish is self-serve; later
       // drafts are reviewed and published by the platform team.
       if (this.gymProfileVersions.length > 0) throw ApiError.of(ERR.VALIDATION, "The public page locks after its first publish. Save your draft, then ask RIVET support to review and publish it.");
-      // Parity with Convex: a public name and a picture are required to publish.
-      if (!this.gymPublicProfile.shortName.trim()) throw ApiError.of(ERR.VALIDATION, "Add a public name for your gym before publishing.");
-      if (!this.gymPublicProfile.logo && !this.gymPublicProfile.cover) throw ApiError.of(ERR.VALIDATION, "Add a cover picture or a logo before publishing.");
+      // Parity with Convex: a public name and a picture are required when a page goes public for the first time.
+      const alreadyPublic = Boolean(this.gymPublicProfile.pageLive);
+      if (!alreadyPublic && !this.gymPublicProfile.shortName.trim()) throw ApiError.of(ERR.VALIDATION, "Add a public name for your gym before publishing.");
+      if (!alreadyPublic && !this.gymPublicProfile.logo && !this.gymPublicProfile.cover) throw ApiError.of(ERR.VALIDATION, "Add a cover picture or a logo before publishing.");
       const now = nowISO();
       this.gymProfileVersions = this.gymProfileVersions.map((item) => item.status === "published" ? { ...item, status: "unpublished", unpublishedAt: now } : item);
       this.gymPublicProfile = { ...this.gymPublicProfile, status: "published", publishedAt: now, updatedAt: now, trainers: this.ptTrainers.filter((item) => item.status === "published").map((item) => this.ptTrainerView(item)) };
@@ -3168,7 +3169,8 @@ export class MockGymOSApi implements GymOSApi {
     // Parity with Convex: the upgrade the owner asked for comes first while the gym is in good standing.
     const unpaid = (org.status === "active" ? upgrade : undefined) ?? renewal ?? upgrade;
     const role = currentRole(this.db);
-    const accessEndsAt = unpaid && !unpaid.planChange ? invoiceAccessEndsAt(unpaid) : undefined;
+    // Parity with Convex: only an unpaid renewal of an active or past-due gym can be followed by the reactivation fee.
+    const accessEndsAt = unpaid && !unpaid.planChange && reactivationFeePossible(unpaid) && (org.status === "active" || org.status === "past_due") ? invoiceAccessEndsAt(unpaid) : undefined;
     const canPay = role === "owner" || permissionsFor(this.db, role).includes("settings.manage");
     return {
       gym: { id: org.id, name: org.name, status: org.status, plan: org.subscriptionPlan, billingInterval: org.billingInterval ?? "monthly", currentPeriodEndsAt: org.currentPeriodEndsAt, timezone: org.timezone },
@@ -3176,7 +3178,7 @@ export class MockGymOSApi implements GymOSApi {
       paymentDetails: { ...this.commerce.paymentDetails },
       canPay,
       canRequestCorrection: role === "owner",
-      ...(accessEndsAt !== undefined && org.status !== "pending_payment" && org.status !== "suspended" ? { accessEndsAt: new Date(accessEndsAt).toISOString() } : {}),
+      ...(accessEndsAt !== undefined ? { accessEndsAt: new Date(accessEndsAt).toISOString() } : {}),
       paymentRules: {
         paymentTermDays: PAYMENT_TERM_DAYS,
         manualAdvanceDays: MANUAL_PAYMENT_ADVANCE_DAYS,
@@ -3658,7 +3660,8 @@ export class MockGymOSApi implements GymOSApi {
     if (!lastDay && now < end) return undefined;
     const unpaid = invoices.filter((invoice) => !invoice.planChange && ["open", "past_due", "failed"].includes(invoice.status)).sort((left, right) => (left.dueAt ?? "").localeCompare(right.dueAt ?? ""))[0];
     // No invoice, nothing to pay: the gym is not late until RIVET has billed it.
-    if (!unpaid) return undefined;
+    // Parity with Convex: the warning names the reactivation fee, so only a renewal that can get one is warned about.
+    if (!unpaid || !reactivationFeePossible(unpaid)) return undefined;
     return {
       state: unpaid.paymentClaim?.status === "submitted" ? "payment_sent" : lastDay ? "last_day" : "overdue",
       periodEndsAt: new Date(end).toISOString(),
@@ -4853,15 +4856,18 @@ export class MockGymOSApi implements GymOSApi {
           }
           this.recordPlatformAudit({ action: "gym.plan.upgrade", entityType: "platform_gym", entityPublicId: gym.id, entityLabel: gym.name, summary: `Upgraded ${gym.name} to ${upgradeTo} after confirming ${invoice.id}`, reason: input.reason.trim(), before: { plan: invoice.planChange?.from }, after: { plan: upgradeTo } });
         }
-        // Parity with Convex (SUB-11): a gym suspended through a whole term starts a new term today.
-        const storedEnd = Date.parse(this.db.organization.currentPeriodEndsAt ?? "");
-        if (!upgradeTo && this.db.organization.status === "suspended" && Math.max(Date.parse(invoice.periodEnd), Number.isFinite(storedEnd) ? storedEnd : 0) <= Date.now()) {
+        // Parity with Convex (SUB-11): a gym suspended for not paying starts a
+        // new term on the day its renewal payment is confirmed, whether or not
+        // the invoiced term had ended.
+        const restarts = !upgradeTo && this.db.organization.status === "suspended" && Boolean(invoice.cycleKey?.startsWith("subscription:"));
+        if (restarts) {
+          const originalStart = Date.parse(invoice.periodStart ?? "");
           const start = Date.now();
           invoice.periodStart = new Date(start).toISOString();
           invoice.periodEnd = new Date(termEnd(start, invoice.billingInterval ?? this.db.organization.billingInterval ?? "monthly")).toISOString();
           for (const other of this.platformInvoices) {
             if (other.id === invoice.id || other.gymId !== gym.id || !other.cycleKey?.startsWith("subscription:") || !["draft", "open", "past_due", "failed"].includes(other.status) || submittedPayment(other)) continue;
-            if (Date.parse(other.periodEnd ?? "") > start) continue;
+            if ((Date.parse(other.periodStart ?? "") || Infinity) >= (Number.isFinite(originalStart) ? originalStart : Infinity)) continue;
             other.status = "void";
             other.voidedAt = nowISO();
             this.recordPlatformAudit({ action: "invoice.void", entityType: "platform_invoice", entityPublicId: other.id, entityLabel: other.id, summary: "Voided a renewal invoice for a term the gym was suspended through; its payment starts a new term today", reason: input.reason.trim(), before: { status: "open" }, after: { status: "void" } });
@@ -4873,7 +4879,7 @@ export class MockGymOSApi implements GymOSApi {
           // Parity with Convex: paying a late or superseded invoice never
           // shortens a term the gym has already paid past.
           const stored = Date.parse(this.db.organization.currentPeriodEndsAt ?? "");
-          const nextBoundary = upgradeTo ? periodEnd : Math.max(periodEnd, Number.isFinite(stored) ? stored : 0);
+          const nextBoundary = upgradeTo || restarts ? periodEnd : Math.max(periodEnd, Number.isFinite(stored) ? stored : 0);
           this.db.organization.status = "active";
           this.db.organization.billingInterval = invoice.billingInterval ?? this.db.organization.billingInterval ?? "monthly";
           this.db.organization.subscriptionStartedAt = startedAt;
@@ -6516,10 +6522,12 @@ export class MockGymOSApi implements GymOSApi {
       }
 
       for (const row of leaderboard) row.overdueFollowUps = overdueByOwner.get(row.userId) ?? 0;
-      const todayQueue = finalizeTodayQueue(queueItems, nowISO(), options.complete ? BRIEF_QUEUE_LIMIT : undefined);
+      // A caller with no money access gets no amount-owed or cash-difference rows and no amounts on the rest.
+      const queueForCaller = this.canSeeMemberMoney() ? queueItems : queueItems.filter((item) => item.kind !== "outstanding_balance" && item.kind !== "cash_variance").map((item) => { const { amount: _amount, ...rest } = item; return rest; });
+      const todayQueue = finalizeTodayQueue(queueForCaller, nowISO(), options.complete ? BRIEF_QUEUE_LIMIT : undefined);
 
       const recentActivity = this.db.activities
-        .filter((a) => !a.leadId)
+        .filter((a) => !a.leadId && (this.canSeeMemberMoney() || !MONEY_TIMELINE_TYPES.includes(a.type)))
         .slice(0, 14);
 
       // Mirrors the server: gym-wide money and other people's results need
@@ -6545,7 +6553,7 @@ export class MockGymOSApi implements GymOSApi {
         },
         revenueSeries: financial ? revenueSeries : [],
         branchRevenue: financial ? branchRevenue : [],
-        leaderboard: financial ? leaderboard : leaderboard.filter((row) => row.userId === ownId),
+        leaderboard: financial ? leaderboard : leaderboard.filter((row) => row.userId === ownId).map((row) => this.canSeeMemberMoney() ? row : { ...row, revenueCollected: money(0, this.db.organization.currency) }),
         todayQueue,
         recentActivity,
       };
@@ -6695,6 +6703,7 @@ export class MockGymOSApi implements GymOSApi {
       queue: dashboard.todayQueue.items as BriefQueueItem[],
       queueTotal: dashboard.todayQueue.totalItems,
       sources,
+      includeMoney: this.canSeeMemberMoney(),
     });
   }
 
@@ -9254,10 +9263,10 @@ export class MockGymOSApi implements GymOSApi {
         previousMembershipId: term.previousMembershipId,
         remainingVisits: term.remainingVisits,
         activeFreeze: term.activeFreeze ? { status: term.activeFreeze.status, startDate: term.activeFreeze.startDate, endDate: term.activeFreeze.endDate } : undefined,
-        outstandingMinor: this.db.charges.filter((charge) => charge.membershipId === term.id).reduce((sum, charge) => sum + collectibleOutstandingMinor(charge, today), 0),
+        outstandingMinor: !this.canSeeMemberMoney() ? 0 : this.db.charges.filter((charge) => charge.membershipId === term.id).reduce((sum, charge) => sum + collectibleOutstandingMinor(charge, today), 0),
       }));
     const timeline: FollowUpTimelineLike[] = this.db.activities
-      .filter((event) => event.memberId === member.id)
+      .filter((event) => event.memberId === member.id && (this.canSeeMemberMoney() || !MONEY_TIMELINE_TYPES.includes(event.type)))
       .map((event) => ({ id: event.id, type: event.type, title: event.title, body: event.body, occurredAt: event.occurredAt, actorName: event.actorName, meta: event.meta }));
     const tasks = permissionsFor(this.db, currentRole(this.db)).includes("crm.read") ? this.followUpRelatedTasks({ memberId: member.id }) : [];
     const notifications = this.db.notificationSettings;

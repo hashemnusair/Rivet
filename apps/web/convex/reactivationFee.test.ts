@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { convexTest, type TestConvex } from "convex-test";
 import { api, internal } from "./_generated/api";
 import schema from "./schema";
+import { parsePolarEvent } from "./polarModel";
 import { cardChargeFor, cardCheckoutAvailability, filsToUsdCents } from "./polarModel";
 import { invoiceCardCharge } from "./renewalInvoice";
 import { invoiceLineItems } from "./subscriptionAddOns";
@@ -67,12 +68,21 @@ describe("the pure rule", () => {
     expect(withReactivationFee(added, iso(SUSPEND_AT))).toBeUndefined();
   });
 
+  it("promises the fee only where it can follow: an unpaid JOD renewal, not a first or upgrade invoice", () => {
+    expect(platformInvoiceEmailFacts("INV-FEE", renewalInvoice({ status: "past_due", currency: "JOD" }))).toHaveProperty("accessEndsAt");
+    expect(platformInvoiceEmailFacts("INV-FEE", renewalInvoice({ status: "past_due", firstPayment: true }))).not.toHaveProperty("accessEndsAt");
+    expect(platformInvoiceEmailFacts("INV-FEE", renewalInvoice({ status: "past_due", planChange: { to: "Pro" } }))).not.toHaveProperty("accessEndsAt");
+    expect(platformInvoiceEmailFacts("INV-FEE", renewalInvoice({ status: "past_due", currency: "USD" }))).not.toHaveProperty("accessEndsAt");
+  });
+
   it("never touches a paid, first, upgrade or claimed invoice, or one whose fee was waived", () => {
     expect(withReactivationFee(renewalInvoice({ status: "paid" }), "x")).toBeUndefined();
     expect(withReactivationFee(renewalInvoice({ firstPayment: true }), "x")).toBeUndefined();
     expect(withReactivationFee(renewalInvoice({ planChange: { to: "Pro" } }), "x")).toBeUndefined();
     expect(withReactivationFee(renewalInvoice({ cycleKey: "first:org-fee" }), "x")).toBeUndefined();
     expect(withReactivationFee(renewalInvoice({ paymentClaim: { status: "submitted", amountMinor: PRO } }), "x")).toBeUndefined();
+    // Card money already taken and held for review: no fee on top.
+    expect(withReactivationFee(renewalInvoice({ cardReview: { orderId: "o1", amountMinor: 25_000, currency: "USD", reason: "amount_mismatch", at: "x" } }), "x")).toBeUndefined();
     const added = withReactivationFee(renewalInvoice(), "x")!;
     const waived = withoutReactivationFee(added, "y")!;
     expect(waived).toMatchObject({ amountMinor: PRO, reactivationFeeWaivedAt: "y" });
@@ -129,7 +139,11 @@ describe("the fee on suspension", () => {
     const org = await organization(t);
     expect(org.status).toBe("active");
     expect(org.currentPeriodEndsAt).toBeGreaterThanOrEqual(termEnd(before, "monthly"));
-    expect(await invoiceRow(t)).toMatchObject({ status: "paid", amountMinor: 249_000, reactivationFeeMinor: 50_000 });
+    const paid = await invoiceRow(t);
+    expect(paid).toMatchObject({ status: "paid", amountMinor: 249_000, reactivationFeeMinor: 50_000 });
+    // The paid invoice shows the new term (from the payment day), whether or not the invoiced term had ended.
+    expect(Date.parse(String(paid.periodStart))).toBeGreaterThanOrEqual(before);
+    expect(paid.periodEnd).toBe(new Date(org.currentPeriodEndsAt!).toISOString());
   });
 
   it("refuses a claim for the old amount, without the fee, with a clear message", async () => {
@@ -240,5 +254,55 @@ describe("the public landing page label (wording only)", () => {
     expect(paid.lines.map((line) => line.description)).toContain("Public landing page");
     const arabic = invoicePdfInput("INV-W", { ...stored, websiteFree: false, websiteMinor: 150_000, amountMinor: PRO + 150_000, subtotalMinor: PRO + 150_000 }, { name: "G" }, { locale: "ar" });
     expect(arabic.lines.map((line) => line.description)).toContain("صفحة تعريفية عامة");
+  });
+});
+
+describe("card money for the amount before the fee arrives after suspension", () => {
+  const stubCard = () => {
+    vi.stubEnv("RIVET_CARD_PAYMENTS_ENABLED", "1");
+    vi.stubEnv("POLAR_ACCESS_TOKEN", "polar_oat_test_token");
+    vi.stubEnv("POLAR_ENVIRONMENT", "sandbox");
+    vi.stubEnv("POLAR_WEBHOOK_SECRET", "polar_whs_test_secret_value");
+    vi.stubEnv("POLAR_PRODUCT_ID_MONTHLY", "prod-monthly");
+    vi.stubEnv("POLAR_PRODUCT_ID_ANNUAL", "prod-annual");
+    vi.stubEnv("POLAR_PRODUCT_ID_ONE_TIME", "prod-one-time");
+    vi.stubEnv("RIVET_SITE_URL", "https://app.example.test");
+  };
+  const order = (id: string, cents: number) => parsePolarEvent({
+    type: "order.paid", timestamp: iso(Date.now()),
+    data: {
+      id, status: "paid", paid: true, billing_reason: "subscription_create", currency: "usd",
+      subtotal_amount: cents, discount_amount: 0, net_amount: cents, tax_amount: 0, total_amount: cents,
+      customer_id: "cus-1", customer: { id: "cus-1", external_id: "org-fee", email: "owner@fee.example", name: "Fee Owner" },
+      subscription_id: "sub-1", product_id: "prod-monthly", created_at: iso(Date.now()),
+      metadata: { rivet_organization_id: "org-fee", rivet_invoice_id: "INV-FEE", rivet_cycle_key: CYCLE },
+    },
+  })!;
+  const apply = (t: TestConvex<typeof schema>, id: string, cents: number) => {
+    const event = order(id, cents);
+    return t.mutation(internal.polar.applyWebhookEvent, { webhookId: `msg-${id}`, eventType: event.type, receivedAt: Date.now(), ...(event.kind === "order" ? { order: event.order } : {}) });
+  };
+
+  it("settles the invoice, waives the fee with an audit reason and alerts operators once", async () => {
+    stubCard();
+    const t = convexTest(schema, modules);
+    await seedGym(t, { status: "suspended", invoices: [renewalInvoice(withReactivationFee(renewalInvoice({ status: "past_due" }), "x")!)] });
+    expect(await apply(t, "order-pre-fee", 28_050)).toEqual({ outcome: "applied" });
+    expect(await invoiceRow(t)).toMatchObject({ status: "paid", amountMinor: PRO, paymentMethod: "card" });
+    expect(await invoiceRow(t)).not.toHaveProperty("reactivationFeeMinor");
+    expect((await organization(t)).status).toBe("active");
+    expect(await audits(t, "invoice.reactivation_fee.waived")).toEqual([expect.objectContaining({ reason: expect.stringContaining("arrived after suspension"), before: expect.objectContaining({ reactivationFeeMinor: 50_000 }) })]);
+    const alerts = (await t.run(async (ctx) => await ctx.db.query("operationalNotifications").collect())).filter((row) => row.dedupeKey === "polar-fee-waived:INV-FEE");
+    expect(alerts).toHaveLength(1);
+  });
+
+  it("still rejects any other amount and keeps the fee", async () => {
+    stubCard();
+    const t = convexTest(schema, modules);
+    await seedGym(t, { status: "suspended", invoices: [renewalInvoice(withReactivationFee(renewalInvoice({ status: "past_due" }), "x")!)] });
+    expect(await apply(t, "order-odd", 12_345)).toMatchObject({ outcome: "rejected", detail: "amount_mismatch" });
+    expect(await invoiceRow(t)).toMatchObject({ status: "past_due", amountMinor: 249_000, reactivationFeeMinor: 50_000 });
+    expect((await organization(t)).status).toBe("suspended");
+    expect(await audits(t, "invoice.reactivation_fee.waived")).toHaveLength(0);
   });
 });

@@ -256,7 +256,7 @@ export function GymPublicProfileSection({ onPublished }: { onPublished?: () => v
   const missingRequired = !form.shortName.trim() ? t("settingsPublic.text009") : !form.taglineEn.trim() ? t("settingsPublic.text010") : !form.descriptionEn.trim() ? t("settingsPublic.text011") : undefined;
   const saveDisabledReason = !pendingMediaReady ? t("settingsPublic.text012") : missingRequired;
   // The server also requires a picture before the first publish.
-  const publishBlocked = dirty ? t("settingsPublic.text013") : value.status !== "draft" ? t("settingsPublic.text014") : !value.publishLocked && !currentLogo && !currentCover ? t("setup.publicPage.needPicture") : undefined;
+  const publishBlocked = dirty ? t("settingsPublic.text013") : value.status !== "draft" ? t("settingsPublic.text014") : !value.publishLocked && !value.pageLive && !currentLogo && !currentCover ? t("setup.publicPage.needPicture") : undefined;
   const publishAction = value.publishLocked
     ? <Button disabled={Boolean(publishBlocked) || save.isPending} title={publishBlocked} onClick={() => setReviewOpen(true)}><Send /> {" "}{t("settingsPublic.text015")}</Button>
     : <Button loading={publish.isPending} disabled={Boolean(publishBlocked) || save.isPending} title={publishBlocked} onClick={() => publish.mutate()}><Send /> {" "}{t("settingsPublic.text016")}</Button>;

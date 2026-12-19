@@ -35,6 +35,7 @@ const INTENTIONALLY_PUBLIC: Record<string, string> = {
   "platformProvisioningAction.ts:resendOwnerInvitation": "runs internal planOwnerInvitation, which requires a platform administrator and reserves a pending invitation before any provider request",
   "polar.ts:startCardCheckout": "runs internal checkoutContext, which calls requireBillingActor and the owner/settings.manage payment check before Polar is called; internal recordCheckoutStarted re-checks the actor",
   "polar.ts:openCardPortal": "runs internal portalContext, which calls requireBillingActor and the owner/settings.manage payment check before Polar is called",
+  "publicChallenge.ts:verify": "public bot check; the internal spendVerifyBudget mutation rate-limits per token and for all visitors (enforcePublicRateLimit) before Cloudflare is called or a one-use marker is stored; expired markers are swept hourly by publicAbuse.cleanupExpired",
   "users.ts:ensureCurrent": "ensureUserRecord reads ctx.auth.getUserIdentity and refuses unauthenticated callers",
 };
 

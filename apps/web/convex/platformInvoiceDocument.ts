@@ -1,5 +1,5 @@
 import { invoiceLineItems } from "./subscriptionAddOns";
-import { invoiceAccessEndsAt, reactivationFeeOf } from "./subscriptionTerm";
+import { invoiceAccessEndsAt, reactivationFeeOf, reactivationFeePossible } from "./subscriptionTerm";
 import type { OperationalEmailFacts } from "./operationalEmail";
 import { createTranslator } from "../src/lib/i18n/core";
 import { makeFormatters } from "../src/lib/i18n/formatters";
@@ -208,7 +208,7 @@ export function invoicePdfInput(number: string, invoice: StoredInvoice, customer
  * on the gym's calendar day. An unpaid renewal also carries the day its new
  * term starts, so the gym sees its pay-by date and that day side by side.
  */
-export function platformInvoiceEmailFacts(invoiceId: string, invoice: { amountMinor?: unknown; currency?: unknown; periodStart?: unknown; periodEnd?: unknown; dueAt?: unknown; cycleKey?: unknown; status?: unknown; paymentMethod?: unknown; reactivationFeeMinor?: unknown; issuedBy?: unknown; cardReview?: unknown }): OperationalEmailFacts | undefined {
+export function platformInvoiceEmailFacts(invoiceId: string, invoice: { amountMinor?: unknown; currency?: unknown; periodStart?: unknown; periodEnd?: unknown; dueAt?: unknown; cycleKey?: unknown; status?: unknown; paymentMethod?: unknown; reactivationFeeMinor?: unknown; issuedBy?: unknown; cardReview?: unknown; firstPayment?: unknown; planChange?: unknown }): OperationalEmailFacts | undefined {
   const amountMinor = invoice.amountMinor;
   if (typeof amountMinor !== "number" || !Number.isSafeInteger(amountMinor)) return undefined;
   const when = (value: unknown) => typeof value === "string" && Number.isFinite(Date.parse(value)) ? value : undefined;
@@ -216,7 +216,7 @@ export function platformInvoiceEmailFacts(invoiceId: string, invoice: { amountMi
   // An unpaid renewal also says the day access may stop, so a warning email
   // can say what happens then (the reactivation fee).
   const unpaid = ["open", "past_due", "failed"].includes(String(invoice.status));
-  const stopAt = unpaid && typeof invoice.cycleKey === "string" && invoice.cycleKey.startsWith("subscription:") ? invoiceAccessEndsAt(invoice) : undefined;
+  const stopAt = unpaid && reactivationFeePossible(invoice) ? invoiceAccessEndsAt(invoice) : undefined;
   const fee = reactivationFeeOf(invoice);
   return {
     type: "invoice",

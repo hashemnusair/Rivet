@@ -4,6 +4,7 @@ import { api, internal } from "./_generated/api";
 import schema from "./schema";
 import { parsePolarEvent } from "./polarModel";
 import { billingAnchorDayOf, termChange, termEnd, upgradeActivation, DAY_MS } from "./subscriptionTerm";
+import { platformInvoiceEmailFacts } from "./platformInvoiceDocument";
 
 declare global { interface ImportMeta { glob(pattern: string): Record<string, () => Promise<unknown>>; } }
 const modules = import.meta.glob("./**/*.ts");
@@ -213,14 +214,38 @@ describe("a gym suspended through whole terms starts a new term when it pays (SU
     expect((await invoices(t)).get("INV-LATE")).toMatchObject({ status: "paid", periodStart: iso(boundary), periodEnd: iso(boundary + 30 * DAY_MS) });
   });
 
-  it("a suspended gym whose paid term has not ended keeps its term (an operator hold, not a lapsed term)", async () => {
+  it("a suspended gym restarts on the payment day even when the invoiced term has not ended, and the paid invoice shows the new dates", async () => {
+    vi.stubEnv("RIVET_SUBSCRIPTION_RECONCILIATION_ENABLED", "1");
     const t = convexTest(schema, modules);
     const now = Date.now();
-    const boundary = now + 5 * DAY_MS;
-    await seedGym(t, { status: "suspended", plan: "Pro", boundary, invoices: [renewal("INV-HOLD", boundary, boundary + 30 * DAY_MS)] });
+    // Suspended on day 3, paying on day 10 of a term that runs another 20 days.
+    const boundary = now - 10 * DAY_MS;
+    await seedGym(t, { status: "suspended", plan: "Pro", boundary, invoices: [renewal("INV-OLD-0", boundary - 30 * DAY_MS, boundary), renewal("INV-HOLD", boundary, boundary + 30 * DAY_MS)] });
     const platform = t.withIdentity({ subject: "clerk-admin-sub" });
+    const before = Date.now();
     await platform.mutation(api.domain.mutate, operation("platform.invoice.payment", { invoiceId: "INV-HOLD", reference: "BANK-3", reason: "Checked bank transfer" }));
-    expect(await organization(t)).toMatchObject({ status: "active", currentPeriodEndsAt: boundary + 30 * DAY_MS });
+    const org = await organization(t);
+    expect(org.status).toBe("active");
+    expect(org.currentPeriodEndsAt).toBeGreaterThanOrEqual(termEnd(before, "monthly"));
+    expect(org.currentPeriodEndsAt).toBeLessThanOrEqual(termEnd(Date.now(), "monthly"));
+    expect(org.billingAnchorDay).toBe(billingAnchorDayOf(before));
+    const after = await invoices(t);
+    const paid = after.get("INV-HOLD")!;
+    expect(paid).toMatchObject({ status: "paid", periodEnd: iso(org.currentPeriodEndsAt!) });
+    expect(Date.parse(String(paid.periodStart))).toBeGreaterThanOrEqual(before);
+    // The email and PDF of the paid invoice carry the new term, not the old one.
+    expect(platformInvoiceEmailFacts("INV-HOLD", paid)).toMatchObject({ periodStart: paid.periodStart, periodEnd: paid.periodEnd });
+    expect(after.get("INV-OLD-0")).toMatchObject({ status: "void" });
+  });
+
+  it("leaves an older renewal invoice with a submitted payment claim alone", async () => {
+    const t = convexTest(schema, modules);
+    const now = Date.now();
+    const boundary = now - 10 * DAY_MS;
+    await seedGym(t, { status: "suspended", plan: "Pro", boundary, invoices: [renewal("INV-OLD-C", boundary - 30 * DAY_MS, boundary, { paymentClaim: { status: "submitted", amountMinor: 199_000, method: "cliq", reference: "C" } }), renewal("INV-NEW", boundary, boundary + 30 * DAY_MS)] });
+    const platform = t.withIdentity({ subject: "clerk-admin-sub" });
+    await platform.mutation(api.domain.mutate, operation("platform.invoice.payment", { invoiceId: "INV-NEW", reference: "BANK-4", reason: "Checked bank transfer" }));
+    expect((await invoices(t)).get("INV-OLD-C")).toMatchObject({ status: "open" });
   });
 
   it("card payment reactivates the same way", async () => {

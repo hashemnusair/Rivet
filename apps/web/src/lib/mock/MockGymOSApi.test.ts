@@ -204,7 +204,7 @@ describe("the workspace billing warning", () => {
     expect((await api.getSession()).organization.subscription?.billingNotice).toBeUndefined();
     expect((await api.getBillingCheckout()).invoice).toBeUndefined();
 
-    internals.platformInvoices.push({ id: "INV-late", gymId: "forge-fitness", gym: "Forge Fitness Club", amountMinor: 39_000, currency: "JOD", status: "open", date: ended, issuedAt: ended, dueAt: ended, periodStart: ended, periodEnd: new Date(Date.now() + 86_400_000).toISOString() });
+    internals.platformInvoices.push({ id: "INV-late", cycleKey: "subscription:forge-fitness:monthly:late", gymId: "forge-fitness", gym: "Forge Fitness Club", amountMinor: 39_000, currency: "JOD", status: "open", date: ended, issuedAt: ended, dueAt: ended, periodStart: ended, periodEnd: new Date(Date.now() + 86_400_000).toISOString() });
     const notice = (await api.getSession()).organization.subscription?.billingNotice;
     expect(notice).toMatchObject({ state: "overdue", invoiceId: "INV-late", amountMinor: 39_000 });
     // The warning and the payment page now name the same invoice.
@@ -523,9 +523,14 @@ describe("platform subscription controls", () => {
     expect(await api.reconcilePlatformSubscriptions(dueAt + 20 * 86_400_000)).toMatchObject({ suspended: 0 });
     await api.reconcilePlatformSubscriptions(dueAt + 21 * 86_400_000);
     expect((await api.getPlatformSnapshot()).gyms.find((gym) => gym.id === "forge-fitness")).toMatchObject({ subscriptionStatus: "suspended", isPublic: false });
+    const before = Date.now();
     const paid = await api.recordPlatformInvoicePayment({ invoiceId: invoice!.id, reference: "BANK-ANNUAL", reason: "Annual transfer received." });
     expect(paid.status).toBe("paid");
-    expect(internalApi.db.organization).toMatchObject({ status: "active", billingInterval: "annual", currentPeriodEndsAt: "2027-09-30T12:00:00.000Z" });
+    // A suspended gym that pays starts a new term on the payment day, so the paid invoice shows the new dates.
+    expect(internalApi.db.organization).toMatchObject({ status: "active", billingInterval: "annual" });
+    expect(Date.parse(paid.periodStart!)).toBeGreaterThanOrEqual(before);
+    expect(internalApi.db.organization.currentPeriodEndsAt).toBe(paid.periodEnd);
+    expect(Date.parse(paid.periodEnd!)).toBeGreaterThan(Date.parse("2027-09-30T12:00:00.000Z"));
   });
 
   it("delivers the complete platform projection through the realtime contract", async () => {

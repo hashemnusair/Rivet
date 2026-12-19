@@ -382,13 +382,37 @@ describe("renewal warnings", () => {
     // not told to pay, on the last day or weeks after the term ended.
     expect(await notice(Date.parse("2026-11-01T08:00:00Z"))).toBeFalsy();
     expect(await notice(Date.parse("2026-11-30T08:00:00Z"))).toBeFalsy();
-    const invoiceId = await t.run((ctx) => ctx.db.insert("domainRecords", { organizationId, entityType: "platformInvoice", publicId: "INV-renew", createdAt: 1, updatedAt: 1, data: { status: "open", amountMinor: 39_000, currency: "JOD", dueAt: "2026-11-01T21:00:00.000Z", periodEnd: "2026-12-01T21:00:00.000Z" } }));
+    const invoiceId = await t.run((ctx) => ctx.db.insert("domainRecords", { organizationId, entityType: "platformInvoice", publicId: "INV-renew", createdAt: 1, updatedAt: 1, data: { status: "open", cycleKey: "subscription:org-renew:monthly:renew", amountMinor: 39_000, currency: "JOD", dueAt: "2026-11-01T21:00:00.000Z", periodEnd: "2026-12-01T21:00:00.000Z" } }));
     expect(await notice(Date.parse("2026-11-01T08:00:00Z"))).toMatchObject({ state: "last_day", invoiceId: "INV-renew", amountMinor: 39_000 });
     expect(await notice(Date.parse("2026-11-03T08:00:00Z"))).toMatchObject({ state: "overdue", invoiceId: "INV-renew", amountMinor: 39_000, accessEndsAt: new Date(end + 21 * DAY_MS).toISOString() });
-    await t.run((ctx) => ctx.db.patch(invoiceId, { data: { status: "open", amountMinor: 39_000, currency: "JOD", dueAt: "2026-11-01T21:00:00.000Z", periodEnd: "2026-12-01T21:00:00.000Z", paymentClaim: { status: "submitted" } } }));
+    await t.run((ctx) => ctx.db.patch(invoiceId, { data: { status: "open", cycleKey: "subscription:org-renew:monthly:renew", amountMinor: 39_000, currency: "JOD", dueAt: "2026-11-01T21:00:00.000Z", periodEnd: "2026-12-01T21:00:00.000Z", paymentClaim: { status: "submitted" } } }));
     expect(await notice(Date.parse("2026-11-03T08:00:00Z"))).toMatchObject({ state: "payment_sent" });
+    // An invoice that is not a renewal (no renewal cycle) can never be followed by a reactivation fee: no warning that promises one.
+    await t.run((ctx) => ctx.db.patch(invoiceId, { data: { status: "open", amountMinor: 39_000, currency: "JOD", dueAt: "2026-11-01T21:00:00.000Z", periodEnd: "2026-12-01T21:00:00.000Z", cycleKey: "first:org-renew", firstPayment: true } }));
+    expect(await notice(Date.parse("2026-11-03T08:00:00Z"))).toBeFalsy();
     await t.run((ctx) => ctx.db.patch(invoiceId, { data: { status: "paid", amountMinor: 39_000, periodEnd: "2026-12-01T21:00:00.000Z" } }));
     expect(await notice(Date.parse("2026-11-01T08:00:00Z"))).toBeFalsy();
+  });
+
+  it("tells a gym the reactivation fee only on an unpaid renewal, never on a first or upgrade invoice", async () => {
+    const t = convexTest(schema, modules);
+    const end = Date.now() + 2 * DAY_MS;
+    const organizationId = await activeGym(t, end);
+    await t.run(async (ctx) => {
+      const owner = await ctx.db.insert("users", { publicId: "owner-renew", authSubject: "clerk-owner-renew", email: "owner@renew.jo", fullName: "Owner", platformAdmin: false, status: "active", createdAt: 1, updatedAt: 1 });
+      await ctx.db.insert("organizationMemberships", { organizationId, userId: owner, role: "owner", branchIds: [], active: true, branchScope: "all", createdAt: 1, updatedAt: 1 });
+    });
+    const owner = t.withIdentity({ subject: "clerk-owner-renew" });
+    const put = (publicId: string, data: Record<string, unknown>) => t.run((ctx) => ctx.db.insert("domainRecords", { organizationId, entityType: "platformInvoice", publicId, createdAt: 1, updatedAt: 1, data: { status: "open", amountMinor: 39_000, currency: "JOD", dueAt: new Date(end - DAY_MS).toISOString(), periodStart: new Date(end).toISOString(), periodEnd: new Date(end + 30 * DAY_MS).toISOString(), ...data } }));
+    const checkout = async () => await owner.query(api.domain.query, operation("billing.checkout")) as { accessEndsAt?: string };
+    const first = await put("INV-first", { cycleKey: "first:org-renew", firstPayment: true });
+    expect((await checkout()).accessEndsAt).toBeUndefined();
+    await t.run((ctx) => ctx.db.delete(first));
+    const upgrade = await put("INV-upgrade", { cycleKey: "change:org-renew:Pro", planChange: { from: "Starter", to: "Pro" } });
+    expect((await checkout()).accessEndsAt).toBeUndefined();
+    await t.run((ctx) => ctx.db.delete(upgrade));
+    await put("INV-renewal", { cycleKey: "subscription:org-renew:monthly:renew" });
+    expect((await checkout()).accessEndsAt).toEqual(expect.any(String));
   });
 
   it("never warns a paid-up gym about an old plan-change invoice that was left open (SUB-04)", async () => {

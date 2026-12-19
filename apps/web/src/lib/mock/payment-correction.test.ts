@@ -47,3 +47,24 @@ it("mock refuses to confirm submitted details whose amount no longer matches an 
   });
   expect(internal.platformInvoices[0]!.status).toBe("past_due");
 });
+
+it("mock restarts a suspended gym's term on the payment day even when the invoiced term has not ended, and voids older unpaid renewals", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-10-20T12:00:00Z"));
+  const api = new MockGymOSApi(); api.setBehavior({ latencyMs: 0 }); await api.switchDemoRole("owner");
+  const internal = api as unknown as { db: MockDb; platformInvoices: PlatformBillingInvoice[] };
+  internal.db.organization.status = "suspended";
+  internal.db.organization.subscriptionPlan = "Basic";
+  const base = { gymId: "forge-fitness", gym: "Forge", amount: "JOD 49.000", amountMinor: 49000, date: "2026-10-10", billingInterval: "monthly" as const };
+  internal.platformInvoices = [
+    { ...base, id: "older", status: "past_due", cycleKey: "subscription:org:monthly:older", periodStart: "2026-09-10T00:00:00.000Z", periodEnd: "2026-10-10T00:00:00.000Z", dueAt: "2026-09-01T00:00:00Z" },
+    { ...base, id: "current", status: "past_due", cycleKey: "subscription:org:monthly:current", periodStart: "2026-10-10T00:00:00.000Z", periodEnd: "2026-11-10T00:00:00.000Z", dueAt: "2026-10-01T00:00:00Z" },
+  ];
+  await api.recordPlatformInvoicePayment({ invoiceId: "current", reference: "BANK-9", reason: "Matched transfer" });
+  const invoices = (await api.getPlatformSnapshot()).invoices;
+  expect(invoices.find((row) => row.id === "older")).toMatchObject({ status: "void" });
+  const paid = invoices.find((row) => row.id === "current")!;
+  expect(paid).toMatchObject({ status: "paid", periodStart: "2026-10-20T12:00:00.000Z" });
+  expect(paid.periodEnd).toBe(internal.db.organization.currentPeriodEndsAt);
+  expect(Date.parse(paid.periodEnd!)).toBeGreaterThan(Date.parse("2026-11-10T00:00:00.000Z"));
+  expect(internal.db.organization.status).toBe("active");
+});

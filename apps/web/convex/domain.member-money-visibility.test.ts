@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { convexTest, type TestConvex } from "convex-test";
 import { api } from "./_generated/api";
 import schema from "./schema";
+import { collectionFactsFor } from "./domain";
+import { requireActor } from "./security";
 
 declare global { interface ImportMeta { glob(pattern: string): Record<string, () => Promise<unknown>>; } }
 const modules = import.meta.glob("./**/*.ts");
@@ -97,5 +99,73 @@ describe("member money is shown only to callers who can collect payments or read
     });
     const detail = await as(t, "trainer").query(api.domain.query, operation("members.get", { memberId: "mv-member" })) as Detail;
     expect(detail.outstanding.amount).toBe(25_000);
+  });
+
+  it("keeps balances and money events out of the follow-up context and the collection list for a trainer", async () => {
+    const t = convexTest(schema, modules);
+    await seed(t);
+    const context = async (role: string) => JSON.stringify(await as(t, role).query(api.domain.query, operation("members.followup_context", { memberId: "mv-member" })));
+    const owner = await context("owner");
+    const trainer = await context("trainer");
+    expect(owner).toContain("25000");
+    expect(trainer).not.toContain("25000");
+    expect(trainer).not.toMatch(/Payment collected|Payment refunded|Opening balance|10\.000/);
+    expect(trainer).toContain("Membership frozen");
+    expect(JSON.parse(trainer).renewal.outstanding.amount).toBe(0);
+    expect(JSON.parse(owner).renewal.outstanding.amount).toBe(25_000);
+    // The collections list is money: refused for a trainer, answered for the owner.
+    const facts = (role: string) => as(t, role).run(async (ctx) => await collectionFactsFor(ctx, await requireActor(ctx, {}), undefined, 10));
+    await expect(facts("trainer")).rejects.toMatchObject({ data: expect.objectContaining({ code: "FORBIDDEN" }) });
+    expect((await facts("owner")).facts[0]).toMatchObject({ memberId: "mv-member" });
+  });
+
+  it("keeps a member's personal-training purchases (prices and refunds) from a trainer", async () => {
+    const t = convexTest(schema, modules);
+    await seed(t);
+    await t.run(async (ctx) => {
+      const org = (await ctx.db.query("organizations").collect())[0]!;
+      const now = Date.now();
+      const ptPackage = await ctx.db.insert("ptPackages", { organizationId: org._id, publicId: "mv-pt-pack", name: "10 sessions", sessionCount: 10, totalPriceMinor: 90_000, currency: "JOD", validityDays: 60, branchAccess: "all", branchIds: [], status: "active", createdAt: now, updatedAt: now });
+      await ctx.db.insert("ptPackageOrders", { organizationId: org._id, publicId: "mv-pt-order", memberPublicId: "mv-member", membershipPublicId: "mv-term", packageId: ptPackage, chargePublicId: "mv-pt-charge", packageNameSnapshot: "10 sessions", sessionCountSnapshot: 10, totalPriceMinorSnapshot: 90_000, currencySnapshot: "JOD", status: "active", refundedSessions: 0, refundedMinor: 0, createdAt: now, updatedAt: now });
+    });
+    const read = async (role: string) => (await as(t, role).query(api.domain.query, operation("pt.member", { membershipId: "mv-term" }))) as { orders: Array<{ totalPriceSnapshot: { amount: number } }> };
+    expect((await read("trainer")).orders).toEqual([]);
+    expect((await read("owner")).orders[0]?.totalPriceSnapshot.amount).toBe(90_000);
+  });
+});
+
+/** Every { amount, currency } object in a payload, wherever it sits. */
+function moneyAmounts(value: unknown, found: number[] = []): number[] {
+  if (Array.isArray(value)) value.forEach((item) => moneyAmounts(item, found));
+  else if (value && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    if (typeof record.amount === "number" && typeof record.currency === "string") found.push(record.amount);
+    Object.values(record).forEach((item) => moneyAmounts(item, found));
+  }
+  return found;
+}
+
+describe("the dashboard and the operating brief carry no money for a caller without money access", () => {
+  it("gives a trainer counts and names only, and leaves the owner's figures in place", async () => {
+    const t = convexTest(schema, modules);
+    await seed(t);
+    const read = async (role: string, name: "dashboard" | "dashboard.brief") => await as(t, role).query(api.domain.query, operation(name, {}));
+    for (const name of ["dashboard", "dashboard.brief"] as const) {
+      const trainer = await read("trainer", name);
+      expect(moneyAmounts(trainer).filter((amount) => amount !== 0)).toEqual([]);
+      expect(JSON.stringify(trainer)).not.toMatch(/Payment collected|Payment refunded|Owes money|Collect from|Opening balance|owe money|Unpaid/i);
+    }
+    const trainerDashboard = await read("trainer", "dashboard") as { kpis: { checkInsToday: number }; branchRevenue: unknown[]; revenueSeries: unknown[]; leaderboard: Array<{ revenueCollected: { amount: number } }>; recentActivity: Array<{ type: string }> };
+    expect(trainerDashboard.kpis.checkInsToday).toBe(1);
+    expect(trainerDashboard.branchRevenue).toEqual([]);
+    expect(trainerDashboard.revenueSeries).toEqual([]);
+    expect(trainerDashboard.leaderboard.every((row) => row.revenueCollected.amount === 0)).toBe(true);
+    expect(trainerDashboard.recentActivity.map((event) => event.type).sort()).toEqual(["check_in", "membership_frozen"]);
+
+    const owner = await read("owner", "dashboard") as { kpis: { revenueToday: { amount: number }; outstandingTotal: { amount: number } }; recentActivity: Array<{ type: string }> };
+    expect(owner.kpis.revenueToday.amount).toBe(10_000);
+    expect(owner.kpis.outstandingTotal.amount).toBe(25_000);
+    expect(owner.recentActivity.map((event) => event.type)).toContain("payment_collected");
+    expect(JSON.stringify(await read("owner", "dashboard.brief"))).toMatch(/owe money/);
   });
 });

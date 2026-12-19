@@ -75,8 +75,24 @@ describe("gym-controlled public profile", () => {
     expect(audit).toMatchObject({ entityPublicId: "profile-gym", reason: "Reviewed the requested public page update." });
   });
 
+  /** A newly provisioned gym: paid and public, but its page is not published yet. */
+  async function markNotPublished(t: Awaited<ReturnType<typeof seeded>>) {
+    await t.run(async (ctx) => {
+      const row = await ctx.db.query("domainRecords").withIndex("by_entity_type_public_id", (q) => q.eq("entityType", "marketplaceGym").eq("publicId", "profile-gym")).unique();
+      await ctx.db.patch(row!._id, { data: { ...(row!.data as Record<string, unknown>), profilePublished: false } });
+    });
+  }
+
+  it("lets a gym whose page is already public (legacy, no flag) republish without a picture", async () => {
+    const t = await seeded();
+    const owner = t.withIdentity({ subject: "clerk-profile-owner" });
+    await owner.mutation(api.domain.mutate, operation("profiles.gym.save", { shortName: "PROFILE", taglineEn: "Train with a plan", descriptionEn: "A real operating gym in Amman.", category: "Gym", audience: "All members", amenities: [], accentColor: "#123456", galleryAssetIds: [] }));
+    await expect(owner.mutation(api.domain.mutate, operation("profiles.gym.publish"))).resolves.toMatchObject({ status: "published" });
+  });
+
   it("requires a picture and a public name before the owner can publish", async () => {
     const t = await seeded();
+    await markNotPublished(t);
     const owner = t.withIdentity({ subject: "clerk-profile-owner" });
     const base = { shortName: "PROFILE", taglineEn: "Train with a plan", descriptionEn: "A real operating gym in Amman.", category: "Gym", audience: "All members", amenities: [], accentColor: "#123456", galleryAssetIds: [] };
     await owner.mutation(api.domain.mutate, operation("profiles.gym.save", base));

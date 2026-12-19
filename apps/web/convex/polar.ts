@@ -32,7 +32,7 @@ import { systemMessage } from "../src/lib/i18n/system-messages";
 import { enqueueOperationalEmail } from "./operationalEmail";
 import { intervalOf, invoiceCardCharge, loadPlanPrices, recurringCardCharge, renewalCycleKey, renewalInvoiceData } from "./renewalInvoice";
 import { submittedPayment } from "./subscriptionInvoiceProtection";
-import { cardEndedManualDueAt, cardLockoutAt, cardTermsAgreed, renewalBoundaryOf } from "./subscriptionTerm";
+import { cardEndedManualDueAt, cardLockoutAt, cardTermsAgreed, reactivationFeeOf, renewalBoundaryOf, withoutReactivationFee } from "./subscriptionTerm";
 import { CARD_PAYMENT_TERMS_VERSION } from "./legalAgreementText";
 import {
   CARD_CHARGE_CURRENCY_CODE,
@@ -572,12 +572,47 @@ async function applyOrder(ctx: MutationCtx, base: EventBase, order: PolarOrderFa
     }
   }
 
-  const invoice = record(row.data);
+  let invoice = record(row.data);
   const status = text(invoice.status, 40);
   if (status === "paid") return await reject("invoice_already_paid", { organizationId, invoicePublicId: row.publicId });
   if (!SETTLEABLE.includes(status)) return await reject(`invoice_${status || "unknown"}`, { organizationId, invoicePublicId: row.publicId });
   if (invoice.currency !== undefined && invoice.currency !== "JOD") return await reject("invoice_currency", { organizationId, invoicePublicId: row.publicId });
-  const expected = invoiceCardCharge(invoice, organization);
+  let expected = invoiceCardCharge(invoice, organization);
+  if ((!expected || !orderAmountMatches(order, expected.totalCents)) && reactivationFeeOf(invoice) > 0) {
+    // The gym paid what the invoice was before the reactivation fee was added (a
+    // Polar retry still alive, or a checkout opened before the suspension). The
+    // money is right for the original invoice, so the fee is waived and the
+    // invoice settles, instead of leaving a gym that paid locked out.
+    const waived = withoutReactivationFee(invoice, iso(now));
+    const original = waived ? invoiceCardCharge(waived, organization) : null;
+    if (waived && original && orderAmountMatches(order, original.totalCents)) {
+      await ctx.db.patch(row._id, { data: waived, updatedAt: now });
+      await ctx.db.insert("platformAuditEvents", {
+        publicId: crypto.randomUUID(),
+        ...SYSTEM_ACTOR,
+        action: "invoice.reactivation_fee.waived",
+        entityType: "platform_invoice",
+        entityPublicId: row.publicId,
+        entityLabel: row.publicId,
+        summary: "Waived the reactivation fee on a platform invoice",
+        reason: `The card payment for the original amount arrived after suspension (Polar order ${order.id}).`,
+        before: { amountMinor: invoice.amountMinor, reactivationFeeMinor: invoice.reactivationFeeMinor, status: invoice.status },
+        after: { amountMinor: waived.amountMinor, reactivationFeeMinor: 0, status: waived.status },
+        correlationId: `polar:${base.webhookId}`,
+        occurredAt: now,
+      });
+      await notifyPlatformAdmins(ctx, {
+        kind: "platform_card_payment_attention",
+        title: "Reactivation fee waived after a card payment",
+        body: `${organization.name} · ${row.publicId} · paid the original amount by card after suspension`,
+        href: `/platform/billing?invoice=${row.publicId}`,
+        dedupeKey: `polar-fee-waived:${row.publicId}`,
+      });
+      row = (await ctx.db.get(row._id))!;
+      invoice = record(row.data);
+      expected = original;
+    }
+  }
   if (!expected || !orderAmountMatches(order, expected.totalCents)) {
     // Money moved without matching RIVET's bill. Keep the gym out of the
     // lockout while a person looks at it.

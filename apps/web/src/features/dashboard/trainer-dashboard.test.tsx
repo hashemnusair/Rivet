@@ -58,4 +58,11 @@ describe("trainer dashboard setup guidance", () => {
     await userEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(state.refetch).toHaveBeenCalledOnce();
   });
+
+  it("shows no money figure or money section, even when the workspace carries package revenue", () => {
+    state.data = { ...empty, metrics: { ...empty.metrics, packageRevenue: { amount: 90_000, currency: "JOD" } } };
+    const { container } = render(<TrainerDashboard />);
+    expect(container.textContent).not.toMatch(/JOD|\bJD\b|revenue|unpaid|owe|collect|refund/i);
+    expect(container.textContent).not.toMatch(/\b90[.,]?0{0,3}\b/);
+  });
 });

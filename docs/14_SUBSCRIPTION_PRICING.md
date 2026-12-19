@@ -164,8 +164,12 @@ reactivation fee instead of other months stacking up." The fee is
   submitted CliQ/bank claim is left alone.
 - Not charged: gyms already suspended before release, gyms an operator
   suspends by hand, first invoices, upgrade invoices.
-- A gym that was suspended through whole terms still starts a new term on the
-  day its payment is confirmed and does not owe the missed months (SUB-11).
+- A suspended gym that pays its renewal invoice always starts a new term on the
+  day the payment is confirmed (one full interval, billing anchor day reset to
+  that UTC day), whether or not the invoiced term had ended. The paid invoice
+  shows the new dates. Older unpaid renewal invoices are voided with an audit
+  reason; an invoice with a submitted claim is left for an operator. A gym that
+  pays late but is not suspended keeps its original renewal date (SUB-11).
 - The payment page, invoice PDF, emails, operator screens, the claim check and
   the card charge all read the stored `reactivationFeeMinor`. By card the fee
   converts at the fixed rate like any line that is not the list price, then the

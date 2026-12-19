@@ -5,7 +5,7 @@ import type { MutationCtx, QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { domainError, publicOrganizationId, publicUserId, requireBillingActor, requirePlatformAdmin, requireReason, type ActorContext, type RequestArgs } from "./security";
 import { gymMonthlyPriceMinor, termPriceMinor } from "./planCatalogue";
-import { CARD_PAYMENT_LOCKOUT_DAYS, DAY_MS, MANUAL_PAYMENT_ADVANCE_DAYS, PAYMENT_TERM_DAYS, accessEndsAt, cardRenewalFor, quoteCreditStableUntil, samePaidTerm, cardTermsAgreed, fundedSubscriptionValue, renewalBoundaryOf, upgradeActivation, termChange, termEnd, type BillingInterval, type OutgoingTerm } from "./subscriptionTerm";
+import { CARD_PAYMENT_LOCKOUT_DAYS, DAY_MS, MANUAL_PAYMENT_ADVANCE_DAYS, PAYMENT_TERM_DAYS, accessEndsAt, reactivationFeePossible, cardRenewalFor, quoteCreditStableUntil, samePaidTerm, cardTermsAgreed, fundedSubscriptionValue, renewalBoundaryOf, upgradeActivation, termChange, termEnd, type BillingInterval, type OutgoingTerm } from "./subscriptionTerm";
 import { CARD_CHARGE_CURRENCY_CODE, CARD_FOREIGN_CURRENCY_FEE_BASIS_POINTS, cardCheckoutAvailability, cardPaymentsOpenTo, isLiveCardState, polarConfig, type CardUnavailableReason } from "./polarModel";
 import { invoiceCardCharge, loadPlanPrices, recurringCardCharge } from "./renewalInvoice";
 import { pendingOnboardingFee } from "./onboardingBilling";
@@ -473,7 +473,9 @@ async function checkoutView(ctx: ReadContext, actor: ActorContext): Promise<Data
     // the day its access stops if this invoice stays unpaid. For a renewal
     // that counts from the end of the paid term, never from the earlier
     // manual pay-by date.
-    ...(accessEndsAtMs !== undefined && organization.status !== "pending_payment" && organization.status !== "suspended" ? { accessEndsAt: iso(accessEndsAtMs) } : {}),
+    // Only an unpaid renewal of an active or past-due gym can be followed by the
+    // reactivation fee; a first or upgrade invoice never promises one.
+    ...(accessEndsAtMs !== undefined && renewal && invoice && reactivationFeePossible(invoice) && (organization.status === "active" || organization.status === "past_due") ? { accessEndsAt: iso(accessEndsAtMs) } : {}),
     // What the page needs to explain the payment rules in plain words.
     paymentRules: {
       paymentTermDays: PAYMENT_TERM_DAYS,
@@ -1165,6 +1167,8 @@ export async function billingNotice(ctx: ReadContext, organization: Doc<"organiz
   const unpaid = nextUnpaidInvoice(rows);
   if (!unpaid) return undefined;
   const invoice = record(unpaid.data);
+  // The warning names the reactivation fee, so only a renewal that can get one is warned about.
+  if (!reactivationFeePossible(invoice)) return undefined;
   const claim = record(invoice.paymentClaim);
   // One rule for the day access stops (`subscriptionTerm.accessEndsAt`): the card lockout
   // for a card renewal, else never earlier than the end of the paid term plus the suspension window.

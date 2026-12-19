@@ -189,6 +189,8 @@ export interface BriefInput {
   /** The Today queue's own total when it was cut at `BRIEF_QUEUE_LIMIT`. */
   queueTotal?: number;
   sources: readonly BriefSourceInput[];
+  /** False for a caller with no money access: no unpaid section and no cash-difference total. Default true. */
+  includeMoney?: boolean;
 }
 
 const DAY_MS = 86_400_000;
@@ -262,7 +264,7 @@ function sectionFigures(key: BriefSectionKey, items: readonly BriefItem[], input
       return [
         count("Waiting for approval", "approvals", items.filter((item) => item.kind === "approval").length),
         count("Cash differences", "variances", variances.length),
-        { key: "variance_total", label: "Cash difference total", value: { kind: "money", money: { amount: variances.reduce((sum, item) => sum + Math.abs(item.amount?.amount ?? 0), 0), currency: variances.find((item) => item.amount)?.amount?.currency ?? input.currency } } },
+        ...(input.includeMoney === false ? [] : [{ key: "variance_total", label: "Cash difference total", value: { kind: "money" as const, money: { amount: variances.reduce((sum, item) => sum + Math.abs(item.amount?.amount ?? 0), 0), currency: variances.find((item) => item.amount)?.amount?.currency ?? input.currency } } }]),
         count("Entry refused today", "entry", items.filter((item) => item.kind === "access_denial").length),
       ];
     }
@@ -363,7 +365,7 @@ export function buildOperatingBrief(input: BriefInput): OperatingBrief {
   const queue = ordered.items.map((item) => toBriefItem(item, input.today, timezone));
   const itemsBySection = new Map<BriefSectionKey, BriefItem[]>();
   for (const item of queue) itemsBySection.set(item.section, [...(itemsBySection.get(item.section) ?? []), item]);
-  const sections: BriefSection[] = SECTION_ORDER.map((key) => {
+  const sections: BriefSection[] = SECTION_ORDER.filter((key) => input.includeMoney !== false || key !== "collections").map((key) => {
     const items = itemsBySection.get(key) ?? [];
     return { key, label: SECTION_META[key].label, figures: sectionFigures(key, items, input), totalItems: items.length, href: SECTION_META[key].href };
   });

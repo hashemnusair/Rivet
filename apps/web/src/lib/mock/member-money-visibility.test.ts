@@ -30,6 +30,11 @@ describe("the mock hides member money from roles that cannot collect or read fin
     expect(timeline.items.some((event) => event.type === "payment_collected" || event.type === "payment_refunded" || event.type === "payment_voided")).toBe(false);
     await expect(api.getReceipt(receiptId)).rejects.toMatchObject({ code: "FORBIDDEN" });
 
+    // The follow-up context follows the same rule: no balance, no payment events.
+    const context = await api.getMemberFollowUpContext(owed.id);
+    expect(JSON.stringify(context)).not.toMatch(/payment_collected|payment_refunded/);
+    expect(context.renewal?.outstanding.amount ?? 0).toBe(0);
+
     await api.switchDemoRole("receptionist");
     expect((await api.getMember(owed.id)).outstanding.amount).toBe(owed.outstanding.amount);
   });

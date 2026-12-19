@@ -3696,6 +3696,8 @@ export interface GymPublicProfile {
   /** True once any version has been published: later changes are saved as
    * drafts and sent to RIVET support for review instead of self-publishing. */
   publishLocked: boolean;
+  /** True when the gym's page is already public (including a gym from before the flag existed). Only a page going public for the first time needs a picture and a public name. */
+  pageLive?: boolean;
   shortName: string;
   taglineEn: string;
   taglineAr?: string;

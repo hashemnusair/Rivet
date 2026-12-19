@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { convexTest } from "convex-test";
-import { api } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import schema from "./schema";
 
 const modules = import.meta.glob("./**/*.ts");
@@ -96,5 +96,34 @@ describe("public form bot challenge (SEC-01)", () => {
       for (const row of await ctx.db.query("publicRequestIdempotency").collect()) await ctx.db.patch(row._id, { expiresAt: Date.now() - 1 });
     });
     expect(await reasonOf(t.mutation(api.gymApplications.requestDemo, demo(7, { challengeToken: "old" })))).toBe("challenge_failed");
+  });
+
+  it("rate-limits verify before it calls Cloudflare or stores a marker, and the hourly sweep removes expired markers", async () => {
+    vi.stubEnv("TURNSTILE_SECRET_KEY", "test-secret-value");
+    const t = convexTest(schema, modules);
+    const fetchStub = siteverify({ success: true });
+    vi.stubGlobal("fetch", fetchStub);
+    // The same token again and again: three tries, then refused without a fourth Cloudflare call.
+    for (let i = 0; i < 3; i += 1) await t.action(api.publicChallenge.verify, { token: "same-token" });
+    expect(await t.action(api.publicChallenge.verify, { token: "same-token" }).catch((error: { data?: { code?: string } }) => error.data?.code)).toBe("RATE_LIMITED");
+    expect(fetchStub).toHaveBeenCalledTimes(3);
+    expect(await t.run((ctx) => ctx.db.query("publicRequestIdempotency").collect())).toHaveLength(3);
+    // Different tokens: the shared per-minute budget of 20 stops a flood.
+    let refused = 0;
+    for (let i = 0; i < 30; i += 1) {
+      const code = await t.action(api.publicChallenge.verify, { token: `flood-${i}` }).then(() => "ok", (error: { data?: { code?: string } }) => error.data?.code);
+      if (code === "RATE_LIMITED") refused += 1;
+    }
+    expect(refused).toBeGreaterThan(0);
+    expect(fetchStub.mock.calls.length).toBeLessThanOrEqual(20);
+    // A missing or oversize token never reaches the budget, Cloudflare or the table.
+    const before = fetchStub.mock.calls.length;
+    expect(await reasonOf(t.action(api.publicChallenge.verify, {}))).toBe("challenge_failed");
+    expect(await reasonOf(t.action(api.publicChallenge.verify, { token: "x".repeat(3000) }))).toBe("challenge_failed");
+    expect(fetchStub.mock.calls.length).toBe(before);
+    // Expired markers are swept by the existing hourly cleanup.
+    await t.run(async (ctx) => { for (const row of await ctx.db.query("publicRequestIdempotency").collect()) await ctx.db.patch(row._id, { expiresAt: Date.now() - 1 }); });
+    await t.mutation(internal.publicAbuse.cleanupExpired, {});
+    expect(await t.run((ctx) => ctx.db.query("publicRequestIdempotency").collect())).toHaveLength(0);
   });
 });

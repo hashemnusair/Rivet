@@ -2,6 +2,7 @@ import { v } from "convex/values";
 import { action, internalMutation, type MutationCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { domainError } from "./security";
+import { enforcePublicRateLimit, privacyFingerprint } from "./publicAbuse";
 
 /**
  * Bot challenge (Cloudflare Turnstile) for the two public forms that write
@@ -111,14 +112,36 @@ export const recordVerified = internalMutation({
   },
 });
 
+/**
+ * Spent before Cloudflare is called or a marker is stored. Convex gives no
+ * caller address, so the budgets are per token (a replayed token) and shared by
+ * all visitors. Real demo requests are capped at 60 an hour elsewhere, so these
+ * leave room for every genuine visitor and stop a flood.
+ */
+export const spendVerifyBudget = internalMutation({
+  args: { tokenDigest: v.string() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    await enforcePublicRateLimit(ctx, { scope: "challenge_verify_token", fingerprint: await privacyFingerprint({ token: args.tokenDigest }), maxRequests: 3, windowMs: MARKER_TTL_MS });
+    await enforcePublicRateLimit(ctx, { scope: "challenge_verify_minute", fingerprint: "all-visitors", maxRequests: 20, windowMs: 60_000 });
+    await enforcePublicRateLimit(ctx, { scope: "challenge_verify_hour", fingerprint: "all-visitors", maxRequests: 120, windowMs: 3_600_000 });
+    return null;
+  },
+});
+
 /** Public. The browser calls this before the demo request; it returns nothing but success or a refusal. */
 export const verify = action({
   args: { token: v.optional(v.string()) },
   returns: v.null(),
   handler: async (ctx, args): Promise<null> => {
     if (!challengeRequired()) return null;
-    await requireChallenge(args.token);
-    await ctx.runMutation(internal.publicChallenge.recordVerified, { tokenDigest: await tokenDigest(args.token!.trim()) });
+    const value = args.token?.trim();
+    if (!value || value.length > MAX_TOKEN_LENGTH) refuseFailed();
+    const digest = await tokenDigest(value);
+    // Rate limit first: a refused call never reaches Cloudflare or the marker table.
+    await ctx.runMutation(internal.publicChallenge.spendVerifyBudget, { tokenDigest: digest });
+    await requireChallenge(value);
+    await ctx.runMutation(internal.publicChallenge.recordVerified, { tokenDigest: digest });
     return null;
   },
 });

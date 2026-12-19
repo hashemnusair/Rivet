@@ -191,7 +191,7 @@ test("audit questions are shareable and every row opens its evidence", async ({ 
   await signIn(page, "Owner");
   await visit(page, "/audit?category=payments&approval=pending", /^Activity log$/);
   await expect(page.getByRole("combobox", { name: "Category filter" })).toContainText("Payments");
-  await expect(page.getByRole("combobox", { name: "Approval filter" })).toContainText("Waiting for approval");
+  await expect(page.getByRole("combobox", { name: "Approval filter" })).toContainText("Waiting for review");
   const row = page.getByRole("button", { name: /Refunded JOD 40\.000/ });
   await expect(row).toBeVisible();
   await expect(page.getByRole("button", { name: /Voided JOD 40\.000/ })).toHaveCount(0);
