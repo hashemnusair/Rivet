@@ -140,7 +140,8 @@ describe("subscription agreement modal", () => {
   it("holds staff of an unsigned gym on a plain state: the owner has to sign first", async () => {
     await renderWithApp(<SessionGate />, { role: "manager", prepare: async (api) => { api.setBehavior({ agreementUnsigned: true }); } });
     const modal = await screen.findByTestId("agreement-modal");
-    expect(within(modal).getByText("Your gym's owner needs to sign the RIVET agreement first. You can use RIVET after that.")).toBeInTheDocument();
+    // The modal shows a skeleton until the agreement loads, so wait for the text.
+    expect(await within(modal).findByText("Your gym's owner needs to sign the RIVET agreement first. You can use RIVET after that.", undefined, { timeout: 5_000 })).toBeInTheDocument();
     expect(within(modal).queryByRole("button", { name: /sign/i })).not.toBeInTheDocument();
   });
 });
