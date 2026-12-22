@@ -154,6 +154,8 @@ import type {
   PushSubscriptionSummary,
   AutomationMonitoringSummary,
   ExportJob,
+  ExportPart,
+  ExportPartInput,
   ExportRequestInput,
   WorkspaceSearchResult,
   RecentWorkspaceItem,
@@ -846,6 +848,8 @@ export interface PlatformGymDetail {
   /** Complete tenant-scoped directory rows; the detail UI paginates these
    * client-side while retaining access to the full result. */
   members: PlatformData<PlatformGymMember[]>;
+  /** Set when `members` holds only the newest records, not the whole directory. */
+  membersCapped?: boolean;
   staff: PlatformData<PlatformGymStaff[]>;
   owner: PlatformData<PlatformGymOwner>;
   /** The active subscription agreement; not_configured until the owner signs. */
@@ -1682,6 +1686,7 @@ export interface GymOSApi {
   // Data portability
   requestExport(input: ExportRequestInput): Promise<ExportJob>;
   listExportJobs(organizationId?: string): Promise<ExportJob[]>;
+  fetchExportPart(input: ExportPartInput): Promise<ExportPart>;
   requestMemberPersonalDataExport(idempotencyKey: string, locale?: "en" | "ar"): Promise<ExportJob>;
   searchWorkspace(query: string): Promise<WorkspaceSearchResult[]>;
   listRecentWorkspaceItems(): Promise<RecentWorkspaceItem[]>;

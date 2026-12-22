@@ -86,6 +86,7 @@ export const commerce = {
     rejected: {
       title: "We could not match your payment",
       body: "{reason} Check the details and send them again.",
+      resendBy: "Send the new details before {date}. After that, your gym's access can stop.",
     },
     rules: {
       manual: plural({
@@ -322,7 +323,6 @@ export const commerce = {
     rejected: "Payment sent back",
     daysWaiting: "Days waiting: {days}",
     holdingSuspension: "Suspension is on hold because of this payment.",
-    rejectLate: "This gym is already past the day its access stops. If you send the payment back, it can be suspended within the hour.",
     cardReviewTitle: "Card payments to check",
     cardReviewDescription: "A card payment arrived that does not match the invoice. Suspension is on hold until you check it in Polar, record or refund it, and clear it here.",
     cardReviewOrder: "Polar order",

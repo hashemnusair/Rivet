@@ -386,7 +386,10 @@ export async function requireActor(ctx: ReadCtx, args: RequestArgs = {}, options
     domainError("FORBIDDEN", "This gym is not available.");
   }
 
-  if (!options.billing && !options.allowUnsignedAgreement && agreementGateEnforced()) {
+  // A gym that has ended can still take its data out: its owner cannot sign
+  // any more, so the gate would make the export unreachable.
+  const terminationExport = Boolean(options.exports) && !WORKSPACE_STATUSES.includes(organization.status);
+  if (!options.billing && !options.allowUnsignedAgreement && !terminationExport && agreementGateEnforced()) {
     await requireSignedAgreement(ctx, organization._id, args.correlationId);
   }
 

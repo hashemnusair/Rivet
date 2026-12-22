@@ -223,6 +223,7 @@ function Checkout({ checkout, fullAccess, cardReturn }: { checkout: BillingCheck
                 <div role="alert" className="rounded-md border border-danger/30 bg-danger-bg px-4 py-3 text-[13.5px]">
                   <p className="font-semibold text-danger">{t("commerce.checkout.rejected.title")}</p>
                   <p className="mt-1 text-ink-2">{t("commerce.checkout.rejected.body", { reason: claim.rejectionReason ?? "" })}</p>
+                  {checkout.accessEndsAt && !stopPassed ? <p className="mt-1 text-ink-2">{t("commerce.checkout.rejected.resendBy", { date: f.date(checkout.accessEndsAt) })}</p> : null}
                 </div>
               ) : null}
               {upgradeTo ? <RefreshUpgradeQuote plan={upgradeTo} organizationId={checkout.gym.id} /> : null}

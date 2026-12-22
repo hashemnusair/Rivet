@@ -306,3 +306,21 @@ describe("card money for the amount before the fee arrives after suspension", ()
     expect(await audits(t, "invoice.reactivation_fee.waived")).toHaveLength(0);
   });
 });
+
+describe("payment details sent back keep the gym its 3 days (launch review SUB-02)", () => {
+  const claim = { status: "submitted", method: "cliq", reference: "R1", payerName: "A B", paidOn: "2026-09-20", amountMinor: PRO, submittedAt: iso(SUSPEND_AT - 5 * DAY_MS) };
+
+  it("says the day in the email and does not suspend before it", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    vi.setSystemTime(SUSPEND_AT);
+    const t = convexTest(schema, modules);
+    await seedGym(t, { status: "past_due", invoices: [renewalInvoice({ status: "past_due", paymentClaim: claim })] });
+    await t.withIdentity({ subject: "clerk-admin-fee" }).mutation(api.domain.mutate, operation("platform.invoice.payment_reject", { invoiceId: "INV-FEE", reason: "No such transfer." }));
+    const email = (await t.run(async (ctx) => await ctx.db.query("operationalEmailDeliveries").collect())).find((row) => row.kind === "platform_payment_returned")!;
+    // 22 days after 31 August, plus 3 days.
+    expect(email.text).toContain("Send the new details before");
+    expect(email.text).toContain("25 Sept 2026");
+    expect(await t.mutation(internal.subscriptionReconciliation.reconcile, { now: SUSPEND_AT + 3 * DAY_MS - 1 })).toMatchObject({ suspended: 0 });
+    expect(await t.mutation(internal.subscriptionReconciliation.reconcile, { now: SUSPEND_AT + 3 * DAY_MS })).toMatchObject({ suspended: 1 });
+  });
+});

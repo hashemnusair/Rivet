@@ -464,6 +464,7 @@ export const platformFinance: typeof EnPlatformFinance = {
     noActiveBranch: "لا يوجد فرع فعّال",
     memberDirectory: "دليل الأعضاء",
     memberDirectoryDescription: "سجلات الأعضاء الحالية وحالاتهم وتفاصيل اشتراكاتهم.",
+    memberDirectoryNewest: "تظهر أحدث سجلات الأعضاء، وعددها {count}. ويقتصر البحث عليها.",
     searchMemberPlaceholder: "ابحث بالاسم أو الرقم أو نوع الاشتراك أو الفرع",
     memberNumber: "الرقم",
     notRecorded: "غير مسجّل",

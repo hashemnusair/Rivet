@@ -143,3 +143,19 @@ describe("QoL maintenance", () => {
     });
   });
 });
+
+describe("expired notification cleanup", () => {
+  it("deletes only notices whose expiry has passed", async () => {
+    const t = convexTest(schema, modules);
+    await t.run(async (ctx) => {
+      const now = Date.now();
+      const userId = await ctx.db.insert("users", { publicId: "notice-user", authSubject: "clerk-notice", email: "n@example.test", fullName: "Notice", platformAdmin: false, status: "active", createdAt: now, updatedAt: now });
+      for (const [id, expiresAt] of [["expired", now - 1], ["future", now + 60_000], ["no-expiry", undefined]] as const) {
+        await ctx.db.insert("operationalNotifications", { publicId: id, recipientUserId: userId, kind: "renewal_reminder", title: id, body: id, href: "/", dedupeKey: id, expiresAt, createdAt: now });
+      }
+    });
+    expect(await t.mutation(internal.qolMaintenance.purgeExpiredNotifications, {})).toBe(1);
+    const left = await t.run((ctx) => ctx.db.query("operationalNotifications").collect());
+    expect(left.map((row) => row.publicId).sort()).toEqual(["future", "no-expiry"]);
+  });
+});

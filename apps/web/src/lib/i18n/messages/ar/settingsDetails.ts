@@ -332,6 +332,7 @@ export const settingsDetails: typeof English = {
   "ownerContact": "{name} (مالك النادي)",
   "paymentNotMatchedEmail": "لم تتم مطابقة دفعة RIVET",
   "cardPaymentFailedEmail": "فشل الدفع بالبطاقة إلى RIVET",
+  "cardRenewalReminderEmail": "تذكير بتجديد RIVET بالبطاقة",
   "unitDays": "أيام",
   "unitMinutes": "دقائق",
   "unitHours": "ساعات",

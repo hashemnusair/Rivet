@@ -245,6 +245,8 @@ async function contextFor(ctx: QueryCtx, actor: ActorContext, input: JsonObject)
   if (queueCoverage.postedDriftCount > 0) warnings.add(`${queueCoverage.postedDriftCount} posted accounting ${queueCoverage.postedDriftCount === 1 ? "source posting no longer matches" : "source postings no longer match"} the current operational record (amount, currency, or branch changed after posting). Review the source queue and use an owner reversal plus a corrected posting where needed.`);
   if (recognitionStatus === "not_configured") warnings.add("Membership revenue recognition coverage is incomplete; deferred amounts remain unearned until the validated service schedule is posted.");
   if (depreciationStatus === "not_configured") warnings.add("Fixed assets have incomplete depreciation coverage; affected assets remain gross until acquisition, date, cost, useful life, and lifecycle requirements are posted.");
+  // A branch view leaves out entries made for the whole gym; say so.
+  if ((branch || actor.branchScope === "selected") && entries.some((entry) => !entry.branchId && (entry.status === "posted" || entry.status === "reversed") && entry.postingDate <= toDate)) warnings.add("Amounts that do not belong to a branch are not counted in this view.");
   return { branch, branchIdsByPublicId, fromDate, toDate, generatedAt: iso(Date.now()), accounts, sourceCounts, sourceRows, entries, policies, queueCoverage: queueCoverage.status, warnings: [...warnings], lastQueueProjectionAt: queueCoverage.lastQueueProjectionAt, membershipRevenueRecognition: recognitionStatus, depreciationCoverage: depreciationStatus };
 }
 

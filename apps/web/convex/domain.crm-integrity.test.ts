@@ -261,6 +261,9 @@ describe("CRM lead identity and assignment integrity", () => {
     const replay = await owner.mutation(api.domain.mutate, operation("bulk.run", request)) as { id: string };
     expect(first).toMatchObject({ succeededCount: 1, status: "completed" });
     expect(replay.id).toBe(first.id);
+    // A saved result is not handed to someone who may not run the job, or to another person.
+    await expectCode(t.withIdentity({ subject: "clerk-crm-integrity-trainer" }).mutation(api.domain.mutate, operation("bulk.run", request)), "FORBIDDEN");
+    await expectCode(t.withIdentity({ subject: "clerk-crm-integrity-manager" }).mutation(api.domain.mutate, operation("bulk.run", request)), "VALIDATION_ERROR");
     const member = await owner.query(api.domain.query, operation("members.get", { memberId: created.member.id })) as { tags: string[] };
     expect(member.tags).toContain("priority");
     const taggedTimeline = await owner.query(api.domain.query, operation("members.timeline", { memberId: created.member.id, pageSize: 20 })) as { items: Array<{ title: string; titleMessage?: { key: string; params?: Record<string, unknown> } }> };
@@ -328,7 +331,7 @@ describe("CRM lead identity and assignment integrity", () => {
     const sales = t.withIdentity({ subject: "clerk-crm-integrity-sales" });
     const ownerExperience = await owner.query(api.domain.query, operation("onboarding.get", { audience: "owner" })) as { role: string; tasks: Array<{ key: string; category: string; href: string; completionMode: string }> };
     expect(ownerExperience.role).toBe("owner");
-    expect(ownerExperience.tasks).toEqual(expect.arrayContaining([expect.objectContaining({ key: "owner_plan", category: "required" }), expect.objectContaining({ key: "owner_provider", category: "recommended" })]));
+    expect(ownerExperience.tasks).toEqual(expect.arrayContaining([expect.objectContaining({ key: "owner_plan", category: "required" }), expect.objectContaining({ key: "owner_provider", category: "recommended" }), expect.objectContaining({ key: "owner_public_profile", category: "required" })]));
     expect(ownerExperience.tasks).toEqual(expect.arrayContaining([
       expect.objectContaining({ key: "owner_plan", href: "/plans", completionMode: "state" }),
       expect.objectContaining({ key: "owner_staff", href: "/settings?section=users" }),

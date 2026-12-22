@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { convexTest, type TestConvex } from "convex-test";
 import { api } from "./_generated/api";
 import schema from "./schema";
+import { mergeCsvParts } from "../src/lib/exports/csv";
 
 declare global { interface ImportMeta { glob(pattern: string): Record<string, () => Promise<unknown>>; } }
 const modules = import.meta.glob("./**/*.ts");
@@ -179,19 +180,79 @@ describe("tenant data exports", () => {
     await expectCode(owner.mutation(api.domain.mutate, operation("exports.request", { kind: "members", filters: { search: "different" }, idempotencyKey: "export-members-002" })), "CONFLICT");
   });
 
-  it("rejects an oversized export instead of presenting a partial CSV as complete", async () => {
+  type Job = { id: string; inParts?: boolean; status: string; content?: string; rowCount: number };
+  type Part = { content: string; rowCount: number; nextCursor: string | null };
+  const collect = async (owner: ReturnType<TestConvex<typeof schema>["withIdentity"]>, job: Job) => {
+    const pages: Part[] = [];
+    let cursor: string | undefined;
+    do {
+      const part = await owner.query(api.domain.query, operation("exports.page", { jobId: job.id, ...(cursor ? { cursor } : {}) })) as Part;
+      pages.push(part);
+      cursor = part.nextCursor ?? undefined;
+    } while (cursor !== undefined);
+    return { pages, content: mergeCsvParts(pages) };
+  };
+
+  it("collects a payment history larger than one request in bounded parts", async () => {
+    const t = convexTest(schema, modules);
+    await seed(t);
+    await t.run(async (ctx) => {
+      const organization = await ctx.db.query("organizations").withIndex("by_public_id", (q) => q.eq("publicId", "org-export")).unique();
+      const branch = await ctx.db.query("branches").withIndex("by_organization_public_id", (q) => q.eq("organizationId", organization!._id).eq("publicId", "branch-export")).unique();
+      const now = Date.now();
+      for (let index = 0; index < 2_100; index += 1) {
+        await ctx.db.insert("domainRecords", { organizationId: organization!._id, entityType: "payment", publicId: `bulk-${index}`, branchId: branch!._id, memberPublicId: "member-export", createdAt: now, updatedAt: now, data: { id: `bulk-${index}`, memberId: "member-export", branchId: "branch-export", receiptNumber: `BULK-${index}`, type: "payment", status: "completed", amount: { amount: 1_000, currency: "JOD" }, method: "cash", occurredAt: new Date(now).toISOString() } });
+      }
+    });
+    const owner = t.withIdentity({ subject: "clerk-owner-export" });
+    const job = await owner.mutation(api.domain.mutate, operation("exports.request", { kind: "payments", filters: {}, idempotencyKey: "export-payments-large" })) as Job;
+    expect(job).toMatchObject({ status: "completed", inParts: true });
+    expect(job.content).toBeUndefined();
+    const { pages, content } = await collect(owner, job);
+    expect(Math.max(...pages.map((page) => page.rowCount))).toBeLessThanOrEqual(500);
+    const receipts = content.split("\r\n").flatMap((line) => line.match(/BULK-\d+|R-200/g) ?? []);
+    expect(receipts).toHaveLength(2_101);
+    expect(new Set(receipts).size).toBe(2_101);
+    expect(content.match(/Receipt number/g)).toHaveLength(1);
+    expect(content).toContain(",2101\r\n\r\n");
+    // Another person cannot read the file through its id.
+    await expectCode(t.withIdentity({ subject: "clerk-trainer-export" }).query(api.domain.query, operation("exports.page", { jobId: job.id })), "NOT_FOUND");
+  }, 60_000);
+
+  it("returns a member file too large to store whole, instead of refusing it", async () => {
     const t = convexTest(schema, modules);
     await seed(t);
     await t.run(async (ctx) => {
       const organization = await ctx.db.query("organizations").withIndex("by_public_id", (q) => q.eq("publicId", "org-export")).unique();
       const member = organization ? await ctx.db.query("domainRecords").withIndex("by_organization_type_public_id", (q) => q.eq("organizationId", organization._id).eq("entityType", "member").eq("publicId", "member-export")).unique() : null;
       if (!member) throw new Error("Export member fixture missing");
-      await ctx.db.patch(member._id, { data: { ...member.data, notes: "x".repeat(760_000) }, updatedAt: Date.now() });
+      await ctx.db.patch(member._id, { data: { ...member.data, notes: "ملاحظة ".repeat(90_000) }, updatedAt: Date.now() });
     });
+    const owner = t.withIdentity({ subject: "clerk-owner-export" });
+    const job = await owner.mutation(api.domain.mutate, operation("exports.request", { kind: "members", filters: {}, idempotencyKey: "export-members-oversized" })) as Job;
+    expect(job).toMatchObject({ status: "completed", inParts: true });
+    const { content } = await collect(owner, job);
+    expect(content).toContain("M-100");
+    expect(content).toContain("M-200");
+    // Each member still carries their own plan dates and balance.
+    expect(content).toContain("2026-12-31");
+    expect(content).toContain("15.000,JOD");
+  });
 
-    const result = await t.withIdentity({ subject: "clerk-owner-export" }).mutation(api.domain.mutate, operation("exports.request", { kind: "members", filters: {}, idempotencyKey: "export-members-oversized" })) as { status: string; rowCount: number; totalRows: number; content?: string; failureMessage?: string };
-    expect(result).toMatchObject({ status: "failed", rowCount: 0, totalRows: 2, failureMessage: expect.stringContaining("safe single-download limit") });
-    expect(result.content).toBeUndefined();
+  it("serves every dataset page by page", async () => {
+    const t = convexTest(schema, modules);
+    await seed(t);
+    await t.run(async (ctx) => {
+      const organization = await ctx.db.query("organizations").withIndex("by_public_id", (q) => q.eq("publicId", "org-export")).unique();
+      const member = await ctx.db.query("domainRecords").withIndex("by_organization_type_public_id", (q) => q.eq("organizationId", organization!._id).eq("entityType", "member").eq("publicId", "member-export")).unique();
+      await ctx.db.patch(member!._id, { data: { ...member!.data, notes: "x".repeat(760_000) } });
+    });
+    const owner = t.withIdentity({ subject: "clerk-owner-export" });
+    for (const kind of ["members", "leads", "payments", "membership_liabilities", "audit", "personal_training", "operations"]) {
+      const job = await owner.mutation(api.domain.mutate, operation("exports.request", { kind, filters: {}, idempotencyKey: `every-kind-${kind}` })) as Job;
+      if (!job.inParts) expect(job.content, kind).toBeTruthy();
+      else expect((await collect(owner, job)).content, kind).toContain("RIVET export");
+    }
   });
 
   it("keeps personal-training exports inside a selected branch", async () => {

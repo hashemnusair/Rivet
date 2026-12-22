@@ -60,6 +60,16 @@ describe("management reporting projections", () => {
     expect(reversed.netIncome.amount).toBe(-20_000);
   });
 
+  it("says so when a branch view leaves out entries made for the whole gym", async () => {
+    const { owner } = await seeded();
+    const input = { fromDate: "2026-08-01", toDate: "2026-08-31", branchId: "reports-branch-a" };
+    const note = "Amounts that do not belong to a branch are not counted in this view.";
+    expect((await owner.query(api.domain.query, operation("reports.income_statement", input)) as { warnings: string[] }).warnings).not.toContain(note);
+    await owner.mutation(api.domain.mutate, operation("accounting.manual_journal.post", { ...journal("reports-branch-a", "Head office rent", "report-whole-gym", [{ accountId: "acct-5200", debit: 5_000, credit: 0 }, { accountId: "acct-1100", debit: 0, credit: 5_000 }]), scope: "consolidated", branchId: undefined }));
+    expect((await owner.query(api.domain.query, operation("reports.income_statement", input)) as { warnings: string[] }).warnings).toContain(note);
+    expect((await owner.query(api.domain.query, operation("reports.income_statement", { fromDate: input.fromDate, toDate: input.toDate })) as { warnings: string[] }).warnings).not.toContain(note);
+  });
+
   it("enforces reporting module, role, branch, and tenant isolation", async () => {
     const { owner, manager, receptionist, t } = await seeded();
     await owner.mutation(api.domain.mutate, operation("accounting.manual_journal.post", { scope: "consolidated", postingDate: "2026-08-10", memo: "Unattributed consolidated fact", reason: "Controlled consolidated fixture", idempotencyKey: "report-consolidated", lines: [{ accountId: "acct-1100", debit: { amount: 5_000, currency: "JOD" }, credit: { amount: 0, currency: "JOD" } }, { accountId: "acct-4100", debit: { amount: 0, currency: "JOD" }, credit: { amount: 5_000, currency: "JOD" } }] }));

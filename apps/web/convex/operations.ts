@@ -1308,8 +1308,9 @@ async function listStockMovements(ctx: QueryCtx, actor: ActorContext, input: Dat
   const tombstone = requestedProductId ? await productTombstoneByPublicId(ctx, actor, requestedProductId) : null;
   if (requestedProductId && !product && !tombstone) domainError("NOT_FOUND", "Product not found.", { correlationId: actor.correlationId });
   const internalProductId = product?._id ?? (tombstone?.originalProductId as Id<"products"> | undefined);
-  let rows = branch
-    ? await ctx.db.query("stockMovements").withIndex("by_organization", (q) => q.eq("organizationId", actor.organization._id)).collect()
+  // One product's history reads only that product's changes.
+  let rows = internalProductId
+    ? await ctx.db.query("stockMovements").withIndex("by_product_occurred", (q) => q.eq("organizationId", actor.organization._id).eq("productId", internalProductId)).collect()
     : await ctx.db.query("stockMovements").withIndex("by_organization", (q) => q.eq("organizationId", actor.organization._id)).collect();
   rows = rows.filter((row) => (!branch || row.branchId === branch._id) && (!internalProductId || row.productId === internalProductId) && (actor.branchScope === "all" || actor.branchIds.includes(row.branchId))).sort((left, right) => right.occurredAt - left.occurredAt);
   const page = Math.max(1, integer(input.page, 1));

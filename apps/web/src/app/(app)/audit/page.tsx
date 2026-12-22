@@ -125,6 +125,9 @@ function AuditPageInner() {
   const { session } = useApp();
   // The person who did it does not sign it off; an owner has no one above them. The server enforces the same rule.
   const mayDecide = (event: AuditEvent) => session?.roles.includes("owner") || event.actorId !== session?.user.id;
+  // With reviews on, only the chosen role (and the owner) decides. The server enforces the same rule.
+  const reviewSetting = useApiQuery(qk.settings, (api) => api.getOrganizationSettings()).data?.approvalReview;
+  const reviewsHere = !reviewSetting?.required || Boolean(session?.roles.some((role) => role === "owner" || role === reviewSetting.reviewerRole));
   const invalidate = useInvalidate();
   const [review, setReview] = useState<Review | null>(null);
   const [reviewNote, setReviewNote] = useState("");
@@ -228,7 +231,7 @@ function AuditPageInner() {
                 event={event}
                 expanded={expanded === event.id}
                 onToggle={() => setExpanded((x) => (x === event.id ? null : event.id))}
-                canReview={Boolean(REVIEW_PERMISSION[event.action]) && can(REVIEW_PERMISSION[event.action]!) && mayDecide(event)}
+                canReview={Boolean(REVIEW_PERMISSION[event.action]) && can(REVIEW_PERMISSION[event.action]!) && mayDecide(event) && reviewsHere}
                 canReviewCash={event.action === "shift.close_variance" && can("reconciliation.approve_variance")}
                 onReview={(decision) => setReview({ event, decision })}
               />

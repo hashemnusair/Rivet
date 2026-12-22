@@ -190,3 +190,18 @@ describe("membership extension retry (OPS-02, same gap)", () => {
     expect(await memberships()).toBe(count);
   }, 60_000);
 });
+
+describe("member list pages (OPS-13)", () => {
+  it("builds the same rows when only the shown page is read", async () => {
+    const { t } = await gym();
+    const owner = client(t, OWNER);
+    type Listed = { items: Array<{ id: string; fullName: string }>; totalItems: number };
+    // Sorting by balance needs every row, so it is the full reading to compare with.
+    const everyone = await owner.query("members.list", { sort: "outstanding", pageSize: 100 }) as Listed;
+    const first = await owner.query("members.list", { sort: "-fullName", pageSize: 3 }) as Listed;
+
+    const expected = [...everyone.items].sort((left, right) => (left.fullName < right.fullName ? 1 : left.fullName > right.fullName ? -1 : 0)).slice(0, 3);
+    expect(first.totalItems).toBe(everyone.totalItems);
+    expect(first.items).toEqual(expected);
+  }, 60_000);
+});

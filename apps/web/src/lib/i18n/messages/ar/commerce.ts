@@ -87,6 +87,7 @@ export const commerce: typeof EnCommerce = {
     rejected: {
       title: "لم نتمكن من مطابقة دفعتك",
       body: "{reason} راجع البيانات وأرسلها مرة أخرى.",
+      resendBy: "أرسل البيانات الجديدة قبل {date}. بعد ذلك قد يتوقف وصول ناديك.",
     },
     rules: {
       manual: plural({
@@ -334,7 +335,6 @@ export const commerce: typeof EnCommerce = {
     rejected: "تم إرجاع الدفعة",
     daysWaiting: "عدد أيام الانتظار: {days}",
     holdingSuspension: "تم تعليق إيقاف النادي بسبب هذه الدفعة.",
-    rejectLate: "تجاوز هذا النادي اليوم المحدد لإيقاف الدخول. إذا أعدت الدفعة، فقد يتم إيقافه خلال ساعة.",
     cardReviewTitle: "دفعات بالبطاقة تحتاج إلى مراجعة",
     cardReviewDescription: "وصلت دفعة بالبطاقة لا تطابق الفاتورة. تم تعليق الإيقاف إلى أن تراجعها لدى مزوّد الدفع بالبطاقة وتسجّلها أو تعيدها، ثم تنهي المراجعة هنا.",
     cardReviewOrder: "رقم طلب الدفع بالبطاقة",

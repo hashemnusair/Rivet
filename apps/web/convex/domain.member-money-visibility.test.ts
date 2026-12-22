@@ -71,6 +71,22 @@ describe("member money is shown only to callers who can collect payments or read
     await expect(trainer.query(api.domain.query, operation("receipts.get", { receiptId: "mv-receipt" }))).rejects.toMatchObject({ data: expect.objectContaining({ code: "FORBIDDEN" }) });
   });
 
+  it("shows no balance to a trainer on the possible duplicates list", async () => {
+    const t = convexTest(schema, modules);
+    await seed(t);
+    await t.run(async (ctx) => {
+      const member = (await ctx.db.query("domainRecords").withIndex("by_entity_type_public_id", (q) => q.eq("entityType", "member").eq("publicId", "mv-member")).unique())!;
+      const { _id, _creationTime, ...row } = member;
+      await ctx.db.insert("domainRecords", { ...row, publicId: "mv-twin", memberPublicId: "mv-twin", data: { id: "mv-twin", fullName: "Mona Twin", phone: "+962790000001", memberNumber: "MAIN-2", homeBranchId: "mv-branch", status: "active" } });
+    });
+    type Cases = { items: Array<{ primary: { id: string; balance: { amount: number } }; candidate: { id: string; balance: { amount: number } } }> };
+    const balances = async (role: string) => ((await as(t, role).query(api.domain.query, operation("duplicates.list", {}))) as Cases)
+      .items.flatMap((item) => [item.primary, item.candidate]).filter((side) => side.id === "mv-member").map((side) => side.balance.amount);
+
+    expect(await balances("trainer")).toEqual([0]);
+    expect(await balances("receptionist")).toEqual([25_000]);
+  });
+
   it("leaves the numbers unchanged for owner, manager and reception", async () => {
     const t = convexTest(schema, modules);
     await seed(t);

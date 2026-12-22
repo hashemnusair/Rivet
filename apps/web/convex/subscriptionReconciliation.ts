@@ -20,6 +20,7 @@ import {
   PAYMENT_TERM_DAYS,
   SUSPENSION_AFTER_DUE_DAYS,
   CARD_PAYMENT_LOCKOUT_DAYS,
+  CARD_RENEWAL_NOTICE_DAYS,
   DAY_MS,
   cardLockoutAt,
   cardRenewalStage,
@@ -291,6 +292,7 @@ async function reconcileOrganization(ctx: MutationCtx, organization: Doc<"organi
     });
   }
   if (decision.heldForCard) {
+    if (decision.card === "hold") await remindCardRenewal(ctx, organization, decision, now);
     // The card is charged on the renewal date. A day after it with nothing paid
     // is the early sign of a missed webhook or a failed charge, three days
     // before access stops (launch review SUB-05).
@@ -603,6 +605,34 @@ async function keepCardSubscriptionInStep(ctx: MutationCtx, organization: Doc<"o
   if (!organization.polarSubscriptionId) return;
   const plan = await cardSyncPlanFor(ctx, organization, now);
   if (!syncPlanIsEmpty(plan)) await scheduleCardSync(ctx, organization._id);
+}
+
+/**
+ * One email per term, `CARD_RENEWAL_NOTICE_DAYS` before the card is charged,
+ * with the amount and the day (launch review SUB-05). Only while a charge is
+ * really coming: auto-pay scheduled or active, not stopping and not failed.
+ */
+async function remindCardRenewal(ctx: MutationCtx, organization: Doc<"organizations">, decision: ReconciliationDecision, now: number): Promise<void> {
+  if (organization.cardAutoPay !== "scheduled" && organization.cardAutoPay !== "active") return;
+  const amountCents = organization.cardAutoPayPendingAmountCents ?? organization.cardAutoPayAmountCents;
+  if (amountCents === undefined) return;
+  // Polar's whole-day trials put the charge up to a day either side of the renewal date.
+  const provider = organization.cardAutoPayPeriodEndsAt;
+  const chargeAt = provider !== undefined && Math.abs(provider - decision.boundary) <= DAY_MS ? provider : decision.boundary;
+  if (now < chargeAt - CARD_RENEWAL_NOTICE_DAYS * DAY_MS || now >= chargeAt) return;
+  const recipient = await ownerRecipient(ctx, organization._id);
+  if (!recipient) return;
+  await enqueueOperationalEmail(ctx, {
+    organizationId: organization._id,
+    kind: "platform_card_renewal_reminder",
+    templateVersion: "platform-card-renewal-reminder-v1",
+    facts: { type: "card_charge", amountCents, chargeAt: iso(chargeAt) },
+    recipientReference: recipient.reference,
+    recipientEmail: recipient.email,
+    relatedEntityType: "platform_gym",
+    relatedEntityPublicId: publicId(organization),
+    dedupeKey: `platform-card-renewal-reminder:${decision.cycleKey}`,
+  });
 }
 
 /**

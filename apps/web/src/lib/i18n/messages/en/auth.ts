@@ -160,7 +160,7 @@ export const auth = {
       owner: "Income, branches, staff, history",
       manager: "Approvals, cash counts, daily lists",
       salesperson: "Leads, follow-ups, new members",
-      receptionist: "Find members, check-in, payments, renewals",
+      receptionist: "Find and add members, check-in, payments, renewals",
     },
     continueAs: "Continue as",
     memberGroup: "Member account",

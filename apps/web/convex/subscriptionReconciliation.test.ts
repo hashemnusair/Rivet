@@ -270,6 +270,38 @@ describe("subscription reconciliation lifecycle", () => {
     });
   }
 
+  it("tells the owner once, 3 days before the card is charged, the dollar amount and the day (SUB-05)", async () => {
+    const t = convexTest(schema, modules);
+    const day = 86_400_000;
+    const boundary = Date.parse("2026-08-31T12:00:00.000Z");
+    await seed(t, { interval: "monthly", status: "active", boundary, card: { state: "active", periodEndsAt: boundary } });
+    await t.run(async (ctx) => {
+      const organization = (await ctx.db.query("organizations").withIndex("by_public_id", (q) => q.eq("publicId", "org-reconcile")).unique())!;
+      await ctx.db.patch(organization._id, { cardAutoPayAmountCents: 28_050 });
+    });
+    const reminders = async () => (await cardState(t)).emails.filter((row) => row.kind === "platform_card_renewal_reminder");
+    await t.mutation(internal.subscriptionReconciliation.reconcile, { now: boundary - 3 * day - 1 });
+    expect(await reminders()).toHaveLength(0);
+    for (const now of [boundary - 3 * day, boundary - 2 * day, boundary - 1]) await t.mutation(internal.subscriptionReconciliation.reconcile, { now });
+    const sent = await reminders();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.text).toContain("280.50");
+    expect(sent[0]!.text).toContain("31 Aug 2026");
+    expect(sent[0]!.text).toContain("plus any tax");
+  });
+
+  it("sends no card charge reminder when auto-pay is stopping", async () => {
+    const t = convexTest(schema, modules);
+    const boundary = Date.parse("2026-08-31T12:00:00.000Z");
+    await seed(t, { interval: "monthly", status: "active", boundary, card: { state: "ending", periodEndsAt: boundary } });
+    await t.run(async (ctx) => {
+      const organization = (await ctx.db.query("organizations").withIndex("by_public_id", (q) => q.eq("publicId", "org-reconcile")).unique())!;
+      await ctx.db.patch(organization._id, { cardAutoPayAmountCents: 28_050 });
+    });
+    await t.mutation(internal.subscriptionReconciliation.reconcile, { now: boundary - 86_400_000 });
+    expect((await cardState(t)).emails.filter((row) => row.kind === "platform_card_renewal_reminder")).toHaveLength(0);
+  });
+
   it("gives a failed card charge until the lockout day with no reminders or past due, and counts from Polar's charge up to a day late", async () => {
     const t = convexTest(schema, modules);
     const day = 86_400_000;

@@ -8,7 +8,7 @@ Boundaries kept: OPS owns OPS-15 (renewal policy) and desk writes. FIN owns shif
 
 | ID | Status |
 |----|--------|
-| OPS-01 | Safe part done. Policy decision deferred. |
+| OPS-01 | Done (owner decision: the default Reception role adds and edits members). |
 | OPS-02 | Done (PT refund key; optional extend key; plan change already guarded). |
 | OPS-03 | Done. |
 | OPS-04 | Done. |
@@ -20,7 +20,7 @@ Boundaries kept: OPS owns OPS-15 (renewal policy) and desk writes. FIN owns shif
 | OPS-10 | Done (narrowed). |
 | OPS-11 | Done (owner decision, 19 Dec 2026): review is a gym setting, off by default. |
 | OPS-12 | Done. |
-| OPS-13 | Partly done. List below. |
+| OPS-13 | Done for desk paths. Two items left that need a redesign. |
 | OPS-14 | Done (shift part was already done by FIN). |
 | OPS-15 | Done. Leftovers listed. Owner decision 19 Dec 2026: keep the leftover retired-channel code, marked dormant. |
 
@@ -29,7 +29,10 @@ Boundaries kept: OPS owns OPS-15 (renewal policy) and desk writes. FIN owns shif
 ### OPS-01 — Receptionist cannot register a new member
 - **Changed:** the reception lookup no longer shows nothing when there is no match and the user cannot add members. It now says "Ask a manager to add this member." (AR: "يرجى طلب إضافة هذا العضو من المدير."). Files: `src/app/(app)/reception/page.tsx`, EN/AR `deskCompletion.reception.lookup.askManagerToAdd`.
 - **Tests:** `reception.test.tsx` — a receptionist who cannot register people sees the manager message.
-- **Open decision (owner):** should RECEPTIONIST get `members.write`? Left unchanged. No permission added, no `PERMISSION_CATALOG_VERSION` bump.
+- **Owner decision (later):** yes. The default Reception role has `members.write`: add a member, edit contact details, add a photo. No money, archive, delete, merge, date or discount permission was added.
+- **Existing gyms:** role rows are stored per gym. `PERMISSION_CATALOG_VERSION` is 3 and rows saved earlier get `members.write` for Reception when read, so no data migration. This includes a gym that had trimmed its Reception role before; a removal saved from now on stays. Versions are applied one by one, so a manager's version-2 omissions are not restored.
+- **Also needed:** member CSV import writes past dates and opening balances, so it now also needs `payments.discount` or `memberships.override_dates` (server, mock, members page, import page, command palette). Sales, Manager and Owner keep it. The Combine button on duplicates shows only with `members.archive`.
+- **Tests:** `domain.reception-members.test.ts` (4), mock test in `MockGymOSApi.follow-up-loop.test.ts`, reception page tests.
 
 ### OPS-02 — Repeat-safe money writes
 - **Changed (`convex/domain.ts`):**
@@ -104,7 +107,8 @@ Boundaries kept: OPS owns OPS-15 (renewal policy) and desk writes. FIN owns shif
 - **Done:**
   - `paymentRecord` reads the given charge by id, otherwise the member's records in scope.
   - New `chargeRecordOfMembership` replaces whole-gym charge scans in `toMembership`, `toMembershipSummary`, `toMembershipDetail`, and the `memberships.cancel` future-charge lookup.
-- **Not done (listed for a later pass):** bulk `toMembershipSummaries`, `members.list`, and the hourly `membershipJobs` scan.
+- **Later pass:** `members.list` sorted by name or member number with no plan or membership filter (the default) builds only the shown page. Reception lookup candidates read only those members. The sale and renewal overlap check reads only that member's memberships, including old rows without a member key.
+- **Left (needs a redesign):** other `members.list` filters and sorts, `memberships.list` and renewal/retention lists (`toMembershipSummaries`), the duplicate and search reads of the whole member list, `toPlan` subscriber counts, and the hourly reminder job running every gym in one mutation (each gym already reads only terms that have not ended).
 - **Tests:** payment-history, pt-lifecycle, and membership suites pass. Existing behaviour tests cover the changed reads. No new test for the read paths.
 
 ### OPS-14 — Money amount validation
@@ -122,7 +126,16 @@ Boundaries kept: OPS owns OPS-15 (renewal policy) and desk writes. FIN owns shif
 - **Freeze fee blocks entry:** read-only review, no change. The fee is due on the effective start date. A frozen member is blocked as frozen anyway. An unpaid fee afterwards follows the outstanding-balance policy, which is intended.
 - **Freeze request on a non-active membership:** fixed (OPS-04).
 - **Waitlist promotion eligibility:** fixed (OPS-08).
-- **Marketplace and Discover pages:** not checked.
+- **Marketplace and Discover pages:** checked, not a defect. Discover is a deliberate member tab and landing section, listing only gyms that published a profile (docs/09 says gym pages are public).
+- **Hourly lifecycle job reads all memberships:** no longer true, it reads by end date from today. See OPS-13.
+- **`members.list` builds every summary:** fixed for the default view (OPS-13).
+
+## Review of the trainer money rule and approval review (later pass)
+- Fixed: the possible duplicates list showed balances to a trainer (server and mock).
+- Fixed: a trainer saw "Payment" and "Nothing" owed on the memberships page, a zero balance on the reception check-in card, and balance filters on the members page. These are now hidden.
+- Fixed: with approval review on, any manager could decide a discount or refund. Now only the chosen role or the owner can (server, mock, activity log buttons, EN/AR error).
+- Checked, no defect: with review off nothing new is left waiting; older pending requests can still be closed; receipts, timeline, PT orders and follow-up context are gated.
+- Left as is (owner's call): a trainer still sees the "unpaid amount due" entry warning (no amount); a custom role with `pt.reports.read` sees PT package sales; a custom role with `memberships.freeze` sees freeze fees it approves.
 
 ## Tests run
 All run with `CI=1 --testTimeout=120000` because the machine was heavily loaded.

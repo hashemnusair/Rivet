@@ -106,6 +106,17 @@ async function recordsInRange(ctx: ReadContext, actor: ActorContext, entityType:
     .collect();
 }
 
+/**
+ * Payments by their business date, as the Dashboard and ledger count them: a
+ * payment whose date was corrected is found where it now belongs.
+ */
+async function paymentsInRange(ctx: ReadContext, actor: ActorContext, range: LocalDateRange): Promise<Array<Doc<"domainRecords">>> {
+  return await ctx.db
+    .query("domainRecords")
+    .withIndex("by_organization_type_occurred", (q) => q.eq("organizationId", actor.organization._id).eq("entityType", "payment").gte("data.occurredAt", addDays(range.from, -2)).lt("data.occurredAt", addDays(range.to, 3)))
+    .collect();
+}
+
 async function allRecords(ctx: ReadContext, actor: ActorContext, entityType: string): Promise<Array<Doc<"domainRecords">>> {
   return await ctx.db.query("domainRecords").withIndex("by_organization_type", (q) => q.eq("organizationId", actor.organization._id).eq("entityType", entityType)).collect();
 }
@@ -218,9 +229,12 @@ export async function analyticsQuery(ctx: ReadContext, actor: ActorContext, oper
         const value = data(row.data);
         return [str(value.id), { name: str(value.name, "—"), priceMinor: amountMinor(value.basePrice) }] as const;
       }));
-      // A cancelled membership keeps its end date. It is not due to renew, and
+      // Only terms ending today or later can be due, or replace one that is, so
+      // older terms are not read. A cancelled membership keeps its end date. It is not due to renew, and
       // it must not hide the member's live membership either.
-      const memberships = (await allRecords(ctx, actor, "membership"))
+      const memberships = (await ctx.db.query("domainRecords")
+        .withIndex("by_organization_type_end", (q) => q.eq("organizationId", actor.organization._id).eq("entityType", "membership").gte("data.endDate", todayIn(timezone)))
+        .collect())
         .map((row) => data(row.data))
         .filter((value) => !value.cancelledAt && branchVisible(scope, branchByMember.get(str(value.memberId))))
         .map((value) => ({ id: str(value.id), memberId: str(value.memberId), planId: str(value.planId) || undefined, startDate: str(value.startDate), endDate: str(value.endDate) }));
@@ -232,13 +246,19 @@ export async function analyticsQuery(ctx: ReadContext, actor: ActorContext, oper
       const { branchByMember } = await memberBranchIndex(ctx, actor);
       const chargeVisible = (row: Doc<"domainRecords">, value: Data) =>
         branchVisible(scope, rowBranchPublicId(scope, row) ?? branchByMember.get(str(value.memberId)));
+      // Money owed uses the Dashboard's rule: the charge is in the person's own
+      // branches, and a chosen branch means the member's home branch.
+      const requestedBranch = str(input.branchId) || undefined;
+      const owedVisible = (row: Doc<"domainRecords">, value: Data) =>
+        (actor.branchScope === "all" || !row.branchId || actor.branchIds.includes(row.branchId))
+        && (!requestedBranch || branchByMember.get(str(value.memberId)) === requestedBranch);
       // Outstanding-now needs every open charge; period activity is bounded.
       const chargeRows = await allRecords(ctx, actor, "charge");
       const charges = chargeRows
-        .map((row) => ({ row, value: data(row.data) }))
-        .filter(({ row, value }) => chargeVisible(row, value))
-        .map(({ value }) => ({ createdAt: str(value.createdAt), issueDate: str(value.issueDate) || undefined, dueDate: str(value.dueDate) || undefined, status: str(value.status) || undefined, totalMinor: amountMinor(value.total), outstandingMinor: amountMinor(value.outstandingAmount) }));
-      const payments = (await recordsInRange(ctx, actor, "payment", range))
+        .map((row) => ({ row, value: data(row.data), countsCharged: chargeVisible(row, data(row.data)), countsOwed: owedVisible(row, data(row.data)) }))
+        .filter(({ countsCharged, countsOwed }) => countsCharged || countsOwed)
+        .map(({ value, countsCharged, countsOwed }) => ({ countsCharged, countsOwed, createdAt: str(value.createdAt), issueDate: str(value.issueDate) || undefined, dueDate: str(value.dueDate) || undefined, status: str(value.status) || undefined, totalMinor: amountMinor(value.total), outstandingMinor: amountMinor(value.outstandingAmount) }));
+      const payments = (await paymentsInRange(ctx, actor, range))
         .map((row) => ({ row, value: data(row.data) }))
         .filter(({ row, value }) => branchVisible(scope, rowBranchPublicId(scope, row) ?? (str(value.branchId) || undefined)))
         .map(({ value }) => ({ occurredAt: str(value.occurredAt), type: str(value.type, "payment"), status: str(value.status, "completed"), amountMinor: amountMinor(value.amount) }));
@@ -253,7 +273,11 @@ export async function analyticsQuery(ctx: ReadContext, actor: ActorContext, oper
         .filter((value) => branchVisible(scope, str(value.branchId) || undefined))
         .map((value) => ({ id: str(value.id), createdAt: str(value.createdAt), convertedMemberId: str(value.convertedMemberId) || undefined }));
       const leadIds = new Set(leads.map((lead) => lead.id));
-      const activities = (await allRecords(ctx, actor, "timeline"))
+      // Only events tied to a lead can count; the member timeline is most of the gym's history.
+      const activities = (await ctx.db.query("domainRecords")
+        .withIndex("by_organization_lead_type", (q) => q.eq("organizationId", actor.organization._id).gt("leadPublicId", ""))
+        .collect())
+        .filter((row) => row.entityType === "timeline")
         .map((row) => data(row.data))
         .filter((value) => leadIds.has(str(value.leadId)))
         .map((value) => ({ leadId: str(value.leadId) || undefined, type: str(value.type), occurredAt: str(value.occurredAt), outcome: str(data(value.meta).outcome) || undefined }));
@@ -276,7 +300,7 @@ export async function analyticsQuery(ctx: ReadContext, actor: ActorContext, oper
         .filter((event) => branchVisible(scope, event.branchId ? scope.publicById.get(event.branchId) : undefined) || !event.branchId)
         .map((event) => ({ id: event.publicId, action: event.action, occurredAt: new Date(event.occurredAt).toISOString(), summary: event.summary, actorName: event.actorName, reason: event.reason, entityPublicId: event.entityPublicId }));
       const { branchByMember } = await memberBranchIndex(ctx, actor);
-      const payments: CollectionsInputPayment[] = (await recordsInRange(ctx, actor, "payment", range))
+      const payments: CollectionsInputPayment[] = (await paymentsInRange(ctx, actor, range))
         .map((row) => ({ row, value: data(row.data) }))
         .filter(({ row, value }) => branchVisible(scope, rowBranchPublicId(scope, row) ?? (str(value.branchId) || undefined)))
         .map(({ value }) => ({ occurredAt: str(value.occurredAt), type: str(value.type, "payment"), status: str(value.status, "completed"), amountMinor: amountMinor(value.amount) }));

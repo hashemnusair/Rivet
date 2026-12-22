@@ -497,3 +497,55 @@ describe("what the production switch does to these notices", () => {
     expect(mail.filter((row) => row.recipientEmail && known.has(row.recipientEmail))).toEqual([]);
   });
 });
+
+describe("a first invoice still unpaid 14 days after approval (ONB-09)", () => {
+  async function approvedDaysAgo(t: T, world: World, slug: "alpha" | "bravo", days: number, language?: "ar") {
+    await t.run(async (ctx) => {
+      const application = (await ctx.db.query("gymApplications").collect()).find((row) => row.publicId === `app-${slug}`)!;
+      await ctx.db.patch(application._id, { provisioningStatus: "completed", provisionedOrganizationId: `org-${slug}`, reviewedAt: Date.now() - days * 86_400_000, ...(language ? { language } : {}) });
+    });
+  }
+  const run = (t: T) => t.mutation(internal.gymApplications.alertUnprovisionedApprovals, {});
+  const reminders = async (t: T) => byKind(await deliveries(t), "platform_invoice_reminder");
+
+  it("reminds the applicant once in their language and alerts the operators once", async () => {
+    vi.stubEnv("RIVET_EMAIL_MODE", "live");
+    vi.stubEnv("RESEND_API_KEY", "re_test");
+    vi.stubEnv("RESEND_FROM_EMAIL", "RIVET <noreply@rivet.test>");
+    const t = convexTest(schema, modules);
+    const world = await seedWorld(t);
+    await approvedDaysAgo(t, world, "alpha", 15, "ar");
+    await approvedDaysAgo(t, world, "bravo", 13);
+
+    await run(t);
+    await run(t);
+
+    const sent = await reminders(t);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ recipientEmail: "owner@alpha.jo", language: "ar", status: "queued" });
+    expect(sent[0]!.text).toContain("فاتورتكم الأولى في RIVET لم تُدفع بعد");
+    expect(byKind(await deliveries(t), "platform_first_invoice_unpaid_internal")).toHaveLength(1);
+    const alerts = byKind(await bells(t), "platform_first_invoice_unpaid");
+    expect(alerts.map((row) => row.recipientUserId).sort()).toEqual([...world.operatorIds].sort());
+    // Nothing is cancelled or released.
+    const invoice = await t.run(async (ctx) => (await ctx.db.query("domainRecords").withIndex("by_entity_type_public_id", (q) => q.eq("entityType", "platformInvoice").eq("publicId", world.gymA.invoiceId)).unique())!.data as Record<string, unknown>);
+    expect(invoice.status).toBe("open");
+  });
+
+  it("says nothing for a paid gym, and waits while a payment is being checked", async () => {
+    const t = convexTest(schema, modules);
+    const world = await seedWorld(t);
+    await approvedDaysAgo(t, world, "alpha", 20);
+    await approvedDaysAgo(t, world, "bravo", 20);
+    await t.run((ctx) => ctx.db.patch(world.gymA.organizationId, { status: "active" }));
+    const owner = t.withIdentity({ subject: world.gymB.owner });
+    await owner.mutation(api.domain.mutate, operation("billing.payment.submit", paymentInput(world.gymB.invoiceId)));
+
+    await run(t);
+
+    expect(await reminders(t)).toEqual([]);
+    expect(byKind(await bells(t), "platform_first_invoice_unpaid")).toEqual([]);
+    const marks = await t.run(async (ctx) => (await ctx.db.query("gymApplications").collect()).map((row) => [row.publicId, row.firstInvoiceFollowUpAt !== undefined]).sort());
+    expect(marks).toEqual([["app-alpha", true], ["app-bravo", false]]);
+  });
+});

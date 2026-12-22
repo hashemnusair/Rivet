@@ -108,6 +108,13 @@ describe("day passes", () => {
     expect(notices).toContain("New day-pass request");
   });
 
+  it("refuses a second open request from the same person at the same gym", async () => {
+    const t = convexTest(schema, modules);
+    const { visitor } = await seed(t);
+    await bookDayPass(visitor, { preferredTime: "18:00", goal: "Strength" });
+    await expectCode(bookDayPass(visitor, { preferredTime: "19:00", goal: "Strength" }), "CONFLICT");
+  });
+
   it("keeps free trials as they were when the gym offers no day pass", async () => {
     const t = convexTest(schema, modules);
     const { visitor } = await seed(t);

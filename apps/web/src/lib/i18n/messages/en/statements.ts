@@ -16,6 +16,7 @@ export const statements = {
   membershipWarning: "Some membership income may be missing. Money paid in advance counts as earned only after its monthly schedule is added to the books.",
   equipmentWarning: "Some equipment is missing details, so its value is not reduced over time. Add the purchase date, cost and useful life.",
   disclaimer: "These figures are for running the gym. They are not for tax or official accounts.",
+  wholeGymWarning: "Money recorded for the whole gym, not for one branch, is not counted here.",
   cashCoverageWarning: "The cash numbers add up, but some sales or costs may not be in the books yet. Refresh the list in Bookkeeping first.",
   cashMismatchWarning: "The cash that moved does not match the cash in your cash accounts on the end date. Ask your accountant to check.",
   cashPolicy: "Cash in the drawer and card and bank transfer money count as cash. Equipment purchases and sales count as investing. Money the owner puts in or takes out, and loans, count as financing. Everything else counts as operating. Moving money between your own cash accounts is left out.",

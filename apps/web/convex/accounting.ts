@@ -1526,26 +1526,36 @@ export async function discoverSourceCandidates(ctx: ReadContext, actor: ActorCon
       if (timestampInDateRange(record.createdAt, actor.organization.timezone, dateRange)) add(sourceType, record.publicId, await sourceRecordBranchId(ctx, actor, record));
     }
   }
+  // Only terms posted under a deferred (v1) policy carry a recognition
+  // schedule. Unposted sales have nothing to earn yet (the sale row is the
+  // actionable item), and immediate-revenue sales never will. Reading the
+  // posted sales once, not one lookup per membership, keeps this within one
+  // request, and a gym with no deferred sale reads no memberships at all.
+  const deferredOriginals = new Map<string, SourcePosting>();
   if (allowed.has("membership_revenue_recognition")) {
+    for (const originalType of ["membership_sale", "membership_renewal"] as const) {
+      const postings = await ctx.db.query("accountingSourcePostings").withIndex("by_organization_source", (q) => q.eq("organizationId", actor.organization._id).eq("sourceType", originalType)).collect();
+      for (const posting of postings) {
+        if (posting.status === "posted" && (policyDefinition(posting.policyCode ?? "")?.recognition ?? "deferred") === "deferred") deferredOriginals.set(`${originalType}:${posting.sourcePublicId}`, posting);
+      }
+    }
+  }
+  if (deferredOriginals.size > 0) {
     const records = await ctx.db.query("domainRecords").withIndex("by_organization_type", (q) => q.eq("organizationId", actor.organization._id).eq("entityType", "membership")).collect();
     const serviceRange = serviceDateRangeThroughToday(actor.organization.timezone, dateRange);
     for (const record of records) {
-      const branchId = await sourceRecordBranchId(ctx, actor, record);
       const value = objectValue(record.data);
+      const originalType: AccountingSourceType = optionalText(value.previousMembershipId) ? "membership_renewal" : "membership_sale";
+      const originalSource = deferredOriginals.get(`${originalType}:${record.publicId}`);
+      if (!originalSource) continue;
+      const branchId = await sourceRecordBranchId(ctx, actor, record);
       const startDate = validCalendarDate(value.startDate);
       const endDate = validCalendarDate(value.endDate);
       const sale = amountObject(value.salePrice);
       const discount = amountObject(value.discount);
       const netAmount = sale.amount !== undefined && Number.isSafeInteger(sale.amount - (discount.amount ?? 0)) ? sale.amount - (discount.amount ?? 0) : undefined;
-      const originalType: AccountingSourceType = optionalText(value.previousMembershipId) ? "membership_renewal" : "membership_sale";
-      const originalSource = await sourcePostingByIdentity(ctx, actor, originalType, record.publicId);
-      // Only terms posted under a deferred (v1) policy carry a recognition
-      // schedule. Unposted sales have nothing to earn yet (the sale row is
-      // the actionable item), and immediate-revenue sales never will.
-      const originalRecognition = originalSource?.status === "posted" ? policyDefinition(originalSource.policyCode ?? "")?.recognition ?? "deferred" : undefined;
-      if (originalRecognition !== "deferred") continue;
-      const recognitionBase = originalSource!.amountMinor !== undefined && Number.isSafeInteger(originalSource!.amountMinor) && originalSource!.amountMinor > 0 && netAmount !== undefined
-        ? Math.min(netAmount, originalSource!.amountMinor)
+      const recognitionBase = originalSource.amountMinor !== undefined && Number.isSafeInteger(originalSource.amountMinor) && originalSource.amountMinor > 0 && netAmount !== undefined
+        ? Math.min(netAmount, originalSource.amountMinor)
         : netAmount;
       const cancellation = cancellationLocalDate(value.cancelledAt, actor.organization.timezone);
       const cancellationDate = cancellation.date && supersededByImmediatePlanChange(value) ? previousCalendarDay(cancellation.date) : cancellation.date;

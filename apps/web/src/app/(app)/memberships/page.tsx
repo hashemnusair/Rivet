@@ -49,6 +49,8 @@ function MembershipsWorkspace() {
   const page = pageFromParams(params);
   const unpaidRenewals = params.get("unpaidRenewals") === "1";
   const { can } = usePermissions();
+  // The server sends no payment state and zero balances to roles that may not see money.
+  const canSeeMoney = can("payments.collect") || can("reports.financial.read");
   const settings = useApiQuery(qk.settings, (api) => api.getOrganizationSettings(), { enabled: unpaidRenewals });
   const loadInvoice = useApiMutation(async (api, term: MembershipSummary) => {
     const branchId = session?.activeBranchId ?? term.homeBranchId;
@@ -114,10 +116,10 @@ function MembershipsWorkspace() {
             data-touch-target
           />
         </div>
-        <Button variant={unpaidRenewals ? "signal" : "secondary"} aria-pressed={unpaidRenewals}
+        {canSeeMoney ? <Button variant={unpaidRenewals ? "signal" : "secondary"} aria-pressed={unpaidRenewals}
           onClick={() => replaceParams({ unpaidRenewals: unpaidRenewals ? undefined : "1", status: undefined, payment: undefined, page: undefined })}>
           {t("memberEnrollment.unpaidRenewals")}
-        </Button>
+        </Button> : null}
         <Select value={status} onValueChange={(v) => replaceParams({ status: v === "all" ? undefined : v })}>
           <SelectTrigger sizeVariant="sm" className="w-full lg:w-40" aria-label={t("memberEnrollment.statusFilter")} data-touch-target>
             <SelectValue />
@@ -133,7 +135,7 @@ function MembershipsWorkspace() {
             <SelectItem value="scheduled">{t("renewFlow.adjust.membershipStatus.scheduled")}</SelectItem>
           </SelectContent>
         </Select>
-        <Select value={paymentStatus} onValueChange={(v) => replaceParams({ payment: v === "all" ? undefined : v })}>
+        {canSeeMoney ? <Select value={paymentStatus} onValueChange={(v) => replaceParams({ payment: v === "all" ? undefined : v })}>
           <SelectTrigger sizeVariant="sm" className="w-full lg:w-36" aria-label={t("memberEnrollment.paymentFilter")} data-touch-target>
             <SelectValue />
           </SelectTrigger>
@@ -144,7 +146,7 @@ function MembershipsWorkspace() {
             <SelectItem value="unpaid">{t("domain.paymentStatus.unpaid")}</SelectItem>
             <SelectItem value="refunded">{t("memberProfile.pt.orderStatus.refunded")}</SelectItem>
           </SelectContent>
-        </Select>
+        </Select> : null}
         {filtersActive ? <Button variant="ghost" size="sm" className="justify-self-start lg:ms-1" onClick={clearFilters}>{t("common.action.clearFilters")}</Button> : null}
         {data ? <span className="justify-self-end text-[12px] text-ink-3 tabular lg:ms-auto">{data.totalItems} {data.totalItems === 1 ? "membership" : t("dashboard.owner.memberships")}</span> : null}
       </div>
@@ -167,7 +169,7 @@ function MembershipsWorkspace() {
         ) : (
           <>
           <ul className="divide-y divide-line lg:hidden" aria-label={t("memberProfile.tabs.memberships")}>
-            {data.items.map((membership) => <MembershipCompactRow key={membership.id} membership={membership} action={collect(membership)} />)}
+            {data.items.map((membership) => <MembershipCompactRow key={membership.id} membership={membership} action={collect(membership)} canSeeMoney={canSeeMoney} />)}
           </ul>
           <Table className="hidden lg:table">
             <TableHeader>
@@ -176,8 +178,8 @@ function MembershipsWorkspace() {
                 <TableHead>{t("renewFlow.adjust.planChange.rowPlan")}</TableHead>
                 <TableHead>{t("renewFlow.sale.rowDates")}</TableHead>
                 <TableHead>{t("common.label.status")}</TableHead>
-                <TableHead>{t("members.tabs.membershipColumns.payment")}</TableHead>
-                <TableHead className="text-end">{t("members.list.columns.balance")}</TableHead>
+                {canSeeMoney ? <TableHead>{t("members.tabs.membershipColumns.payment")}</TableHead> : null}
+                {canSeeMoney ? <TableHead className="text-end">{t("members.list.columns.balance")}</TableHead> : null}
                 <TableHead>{t("common.label.branch")}</TableHead>
               </TableRow>
             </TableHeader>
@@ -205,10 +207,10 @@ function MembershipsWorkspace() {
                   <TableCell>
                     <MembershipStatusChip status={m.status} />
                   </TableCell>
-                  <TableCell>
+                  {canSeeMoney ? <TableCell>
                     <PaymentStatusChip status={m.paymentStatus} />
-                  </TableCell>
-                  <TableCell className="text-end">
+                  </TableCell> : null}
+                  {canSeeMoney ? <TableCell className="text-end">
                     {m.outstanding.amount > 0 ? (
                       <MoneyText money={m.outstanding} className="text-warning-deep" />
                     ) : (m.upcomingAmount?.amount ?? 0) > 0 ? (
@@ -217,7 +219,7 @@ function MembershipsWorkspace() {
                       <span className="text-[12px] tabular text-ink-4">—</span>
                     )}
                     {collect(m)}
-                  </TableCell>
+                  </TableCell> : null}
                   <TableCell className="text-[12.5px] text-ink-2">{m.branchName.split("— ")[1] ?? m.branchName}</TableCell>
                 </TableRow>
               ))}
@@ -232,7 +234,7 @@ function MembershipsWorkspace() {
   );
 }
 
-function MembershipCompactRow({ membership, action }: { membership: MembershipSummary; action: React.ReactNode }) {
+function MembershipCompactRow({ membership, action, canSeeMoney }: { membership: MembershipSummary; action: React.ReactNode; canSeeMoney: boolean }) {
   const { t, isolate } = useLocale();
   const f = useFormat();
   return (
@@ -247,9 +249,9 @@ function MembershipCompactRow({ membership, action }: { membership: MembershipSu
         </div>
         <div className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 border-t border-line pt-3 text-[12.5px]">
           <div><p className="text-ink-3">{t("renewFlow.adjust.planChange.rowPlan")}</p><p className="mt-0.5 font-medium text-ink">{membership.planName}</p></div>
-          <div><p className="text-ink-3">{t("members.tabs.membershipColumns.payment")}</p><div className="mt-0.5"><PaymentStatusChip status={membership.paymentStatus} /></div></div>
+          {canSeeMoney ? <div><p className="text-ink-3">{t("members.tabs.membershipColumns.payment")}</p><div className="mt-0.5"><PaymentStatusChip status={membership.paymentStatus} /></div></div> : null}
           <div><p className="text-ink-3">{t("renewFlow.sale.rowDates")}</p><p className="mt-0.5 tabular text-ink">{t("memberEnrollment.dateRange", { start: isolate(f.date(membership.startDate)), end: isolate(f.date(membership.endDate)) })}</p><DaysUntilText date={membership.endDate} className="mt-0.5 block text-[12px]" /></div>
-          <div><p className="text-ink-3">{t("members.list.columns.balance")}</p><p className={`mt-0.5 font-medium ${membership.outstanding.amount > 0 ? "text-warning-deep" : "text-ink-3"}`}>{membership.outstanding.amount > 0 ? <MoneyText money={membership.outstanding} /> : membership.upcomingAmount?.amount ? t("memberEnrollment.dueOn", { amount: isolate(f.money(membership.upcomingAmount)), date: isolate(f.date(membership.startDate)) }) : t("memberEnrollment.nothing")}</p></div>
+          {canSeeMoney ? <div><p className="text-ink-3">{t("members.list.columns.balance")}</p><p className={`mt-0.5 font-medium ${membership.outstanding.amount > 0 ? "text-warning-deep" : "text-ink-3"}`}>{membership.outstanding.amount > 0 ? <MoneyText money={membership.outstanding} /> : membership.upcomingAmount?.amount ? t("memberEnrollment.dueOn", { amount: isolate(f.money(membership.upcomingAmount)), date: isolate(f.date(membership.startDate)) }) : t("memberEnrollment.nothing")}</p></div> : null}
         </div>
       </Link>
       {action}

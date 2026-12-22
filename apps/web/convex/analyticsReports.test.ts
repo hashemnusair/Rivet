@@ -110,6 +110,20 @@ describe("operational analytics queries", () => {
     expect(retention.cohorts.length).toBeGreaterThan(0);
   });
 
+  it("builds the CRM funnel from the period's lead activity", async () => {
+    const t = convexTest(schema, modules);
+    await seed(t);
+    await t.run(async (ctx) => {
+      const organization = await ctx.db.query("organizations").withIndex("by_public_id", (q) => q.eq("publicId", "org-analytics")).unique();
+      const now = Date.now();
+      const at = new Date(now - 3_600_000).toISOString();
+      await ctx.db.insert("domainRecords", { organizationId: organization!._id, entityType: "lead", publicId: "funnel-lead", leadPublicId: "funnel-lead", createdAt: now, updatedAt: now, data: { id: "funnel-lead", branchId: "branch-a", createdAt: at } });
+      await ctx.db.insert("domainRecords", { organizationId: organization!._id, entityType: "timeline", publicId: "funnel-call", leadPublicId: "funnel-lead", createdAt: now, updatedAt: now, data: { id: "funnel-call", leadId: "funnel-lead", type: "call_attempt", occurredAt: at, meta: { outcome: "answered_interested" } } });
+    });
+    const report = await t.withIdentity({ subject: "clerk-owner-analytics" }).query(api.domain.query, operation("analytics.crm_funnel", { ...range() }));
+    expect(JSON.stringify(report)).toContain('"leadsContacted":1');
+  });
+
   it("reports dated class utilization from branch-scoped occurrences without writing", async () => {
     const t = convexTest(schema, modules);
     await seed(t);

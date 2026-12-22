@@ -6,17 +6,17 @@ Several agents edit this checkout at the same time. Edits in shared files (`conv
 
 | Finding | Outcome |
 |---|---|
-| SEC-01 | Implemented. Platform-wide caps are in. Turnstile bot check added on 19 December 2026 (owner said yes); off until the keys are set (see the runbook). |
+| SEC-01 | Implemented. Platform-wide caps are in. Turnstile bot check added on 19 December 2026 (owner said yes); off until the keys are set (see the runbook). Round 3 added an operator alert when the check cannot verify. |
 | SEC-02 | Implemented. |
 | SEC-03 | Implemented (includes FIN-12). |
-| SEC-04 | Implemented for the main console snapshot. Some whole-table reads remain, listed below. |
+| SEC-04 | Implemented for the console snapshot, support cases and the gym page (round 3). The reads left are listed below with reasons. |
 | SEC-05 | Implemented (restore, archived list, safe lock-out). |
 | SEC-06 | Owner decision. Optional second lock implemented. |
 | SEC-07 | Implemented. |
 | SEC-08 | Implemented. |
 | SEC-09 | Owner decision only. |
-| SEC-10 | Runbook written below. No console buttons from this pass. |
-| SEC-11 | Partly implemented. Two items left on purpose. |
+| SEC-10 | Runbook moved to docs/12 "Operator tasks" and checked against the console. |
+| SEC-11 | Partly implemented. Remaining items re-checked in round 3 and kept. |
 
 ## SEC-01 Public forms: flood and mail abuse
 
@@ -63,10 +63,18 @@ ONB-05's reads (`notificationDelivery.ts`, `platformProspects.ts`, the applicati
 - `convex/qolMaintenance.ts` `recountMemberCounts` and `recountMemberPage`: an hourly job that counts each gym's active members page by page and stores the number on the organization. `convex/crons.ts` runs it every hour.
 - `convex/domain.ts` `platform.snapshot`: members are no longer read. The console and `public.marketplace` show the stored count. Applications are the newest `PLATFORM_APPLICATION_LIST_LIMIT` rows. Audit events are the newest 100, and the console's own "view" records are left out. `convex/platformOverview.ts` accepts the counts.
 
-**Still whole-table (not changed, listed so nobody assumes otherwise)**
-- `platform.gym.detail` reads one gym's full members, payments and memberships (the page returns those lists).
-- The snapshot still collects invoices, support cases, trial bookings, organizations, branches and memberships across the platform.
-- `convex/planCapacity.ts` and the audit export still read whole history. These belong to FIN-11 and FIN-15.
+**Round 3 (22 December 2026)**
+- Support cases: the console reads the newest 500 plus every case that is not resolved (up to 500 on each side of "resolved" in the `by_message_due` index). Resolved cases older than the newest 500 are no longer listed, and the page does not say so. Messages are read once per gym. Support reply, resolve, reopen and assign find the case by index.
+- Gym page: the newest 500 members, with a line saying so and no number on the tab. Memberships are read for listed members only. The total is the stored count past 500. Payment records are counted up to 4000 and shown as unavailable above that. The activity list reads the newest 500 rows per source.
+- Tests: `convex/platform.console-reads.test.ts` (two new). No schema change. The Arabic line `memberDirectoryNewest` needs founder review.
+
+**Still whole-table (not changed)**
+- Snapshot invoices: the money totals and the billing list need every invoice. A limit would show wrong totals. It needs stored running totals first.
+- Snapshot trial bookings: the trial and conversion totals are all-time. Same reason.
+- Snapshot organizations, branches, staff memberships, entitlements and gym listings: these are the gym directory itself, a few small rows per gym.
+- One gym's staff, branches, invoices and automation rules on its page: small per gym.
+- `platform.marketingMigration.preview` reads all profiles and members. No screen calls it.
+- `convex/planCapacity.ts` and the audit export belong to FIN-11 and FIN-15.
 
 **Rollout note**: until the first hourly recount runs after deploy, the count falls back to a bounded live count (up to 500). To fill the counts straight away, the owner can run `qolMaintenance:recountMemberCounts` once with `convex run`. The deploy itself is not part of this change.
 
@@ -121,18 +129,9 @@ ONB-05's reads (`notificationDelivery.ts`, `platformProspects.ts`, the applicati
 
 No code change. This is the owner's decision: is the Convex plan upgraded, are scheduled backups on, and who restores from a backup. Take a manual `convex export` just before the first real gym goes live and before each schema change. Overlaps REL-01.
 
-## SEC-10 Operator tasks that need a developer (runbook)
+## SEC-10 Operator tasks that need a developer
 
-The runbook lives here and not in docs/12, because shared handoff documents were out of scope. Move it into docs/12 when that file is next updated. Follow the secret-safe rules in AGENTS.md for every command: use `pnpm convex:deploy` for deploys, never print environment values, never pass `--verbose`.
-
-| Task | How | Who | Audit step |
-|---|---|---|---|
-| Delete a gym on request | Use the purge functions in `convex/tenantPurge.ts` from the CLI. The destructive step is run by the owner, not by an agent. First archive the gym in the console and take a `convex export`. | Developer with the owner present | Archive reason in the activity log, plus the saved export. |
-| Correct a wrong owner email | The console now has resend and correct for a pending owner invitation (ONB-04, owned by the onboarding agent). The internal repair is `accessMaintenance.repairApprovedOwnerMembership`. | Operator; developer only if the console cannot do it | Audit event on the application. |
-| Give or remove operator access | `seed.grantPlatformAdmin` and its remove counterpart, internal, via `convex run`. Then set the person's second factor in Clerk, and update `RIVET_OPERATOR_EMAILS` if used. | Developer with the owner's approval | Note who and when in the owner handoff. |
-| Export one gym's data when it cannot sign in | A gym owner can export from the app. Otherwise take a deployment `convex export` and filter by that organization offline. | Developer | Record who received the file. |
-
-No new console buttons were added for these. The owner-email button belongs to the onboarding pass. Dry-run each step on a staging deployment before relying on it.
+The runbook is now in [docs/12, Operator tasks](../../12_SYSTEM_MAPS_AND_RELEASE_RUNBOOK.md#operator-tasks). Resend or correct an owner invitation, archive and restore, waive a reactivation fee and clear a card review all have console actions. Deleting a gym, operator access, exporting for a gym whose owner cannot sign in and the owner-membership repair still need a developer. No button was added: the only one the finding proposed (owner email) exists.
 
 ## SEC-11 Retired and dead surface
 
@@ -144,18 +143,27 @@ No new console buttons were added for these. The owner-email button belongs to t
 - The two 15-minute backfill crons (`backfillCustomerMembershipIdentity`, `backfillMemberVisits`) are still in `convex/crons.ts`. Each stops doing work once its `maintenanceState` row says `completed`, so the cost after that is one small read. Removing them is safe only after those rows are confirmed completed on Production, which cannot be seen from here. After that, delete the two lines.
 - Arabic room removal is scheduled for after the Arabic lock is final. The `marketplaceGym` rename is skipped, as the finding said, until those records are touched for another reason.
 
+**Round 3**: nothing removed. The repo cannot show that both backfills finished on Production, and a new deployment marks the visit summaries ready only through the cron. The Arabic room is still used (route, proxy rules, tests) and its removal date is open. `marketplaceGym` is live data.
+
 **Open decision**: confirm the two backfills have finished on Production.
 
-## Unverified leads
+## Unverified leads (checked in round 3)
 
-No code change in this pass. Checks for the owner or an ops person:
-- Storage ids and member photo URLs are capability-style. Decide if that is acceptable.
-- Clerk dashboard: bot protection and sign-up restrictions on.
-- Vercel: Preview deployment protection on, and no Production Convex URL in the Preview scope.
-- Someone reads Convex logs or a log drain is added before paying gyms depend on it.
-- `requireMember` refuses people with an active staff membership. Product decision.
-- `bulk.run` looks up the idempotency key before checking permission (`convex/domain.ts`, same gym only). Not changed here.
-- CSP `unsafe-inline` waits on nonce rendering.
+- Storage ids: not a defect. Only the upload answer to the uploading gym carries a `_storage` id; views return URLs.
+- Member photo URLs: capability URLs, as the lead says. Owner's call to accept.
+- Open sign-up: Clerk dashboard check. It no longer affects read limits (SEC-03).
+- `requireMember` refuses active staff: a product rule, not a defect.
+- `bulk.run`: real. Permission is now checked before the replay lookup, and only the person who ran the job gets the saved result. Test in `convex/domain.crm-integrity.test.ts`.
+- Preview deployments: no server-side exposure (every Convex function still authenticates). The Vercel protection and Preview variables are a dashboard check.
+- CSP `unsafe-inline`: unchanged, waits on nonce rendering.
+- Error alerting: REL-02, open.
+
+## Round 3 security read
+
+- Bot check: with no secret the forms work as before; with it, both are refused on the server without a valid token, and one token gives at most one submission. New: when Cloudflare cannot verify, operators get one console notification an hour (`publicChallenge.reportUnavailable`, test added).
+- Doubts left: `gymApplications.submit` has no budget of its own before the Cloudflare call (junk tokens cost one call each; a shared budget would let a script block real applicants). A flood of 60 demo requests still closes that form for the hour when the check is off.
+- `health.jobs` and `/api/health/jobs`: states, times and counts only, all reads indexed and capped.
+- Approval review and member-money reads take the gym from the signed-in membership. Cross-gym test added to `convex/domain.approval-review.test.ts`.
 
 ## Tests run
 

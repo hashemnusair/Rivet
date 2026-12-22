@@ -462,6 +462,8 @@ export default defineSchema({
     createdByUserId: v.id("users"),
   })
     .index("by_organization", ["organizationId"])
+    // Stock received, without reading every sale's movement.
+    .index("by_organization_type", ["organizationId", "type"])
     .index("by_branch_product_occurred", ["organizationId", "branchId", "productId", "occurredAt"])
     .index("by_product_occurred", ["organizationId", "productId", "occurredAt"])
     .index("by_idempotency", ["organizationId", "idempotencyKey"])
@@ -1238,7 +1240,9 @@ export default defineSchema({
   })
     .index("by_public_id", ["publicId"])
     .index("by_recipient_created", ["recipientUserId", "createdAt"])
-    .index("by_recipient_dedupe", ["recipientUserId", "dedupeKey"]),
+    .index("by_recipient_dedupe", ["recipientUserId", "dedupeKey"])
+    // Expired notices are already hidden; the daily cleanup removes them.
+    .index("by_expiry", ["expiresAt"]),
 
   // Consumer profiles are global authenticated identities, not tenant-owned
   // staff/member records. Gym memberships and trial bookings may reference
@@ -1312,6 +1316,8 @@ export default defineSchema({
     copyVersion: v.optional(v.string()),
     recipientReference: v.string(),
     recipientEmail: v.optional(v.string()),
+    /** Member mail only: the gym's own contact email, so a reply reaches the gym. Unset means RIVET's address. */
+    replyTo: v.optional(v.string()),
     relatedEntityType: v.optional(v.string()),
     relatedEntityPublicId: v.optional(v.string()),
     subject: v.optional(v.string()),
@@ -1606,6 +1612,9 @@ export default defineSchema({
     // Only the originating browser can amend a pending application.
     editSessionHash: v.optional(v.string()),
     lastSetupAlertDay: v.optional(v.number()),
+    // Set when the unpaid-first-invoice follow-up is finished for this
+    // application: reminded, or nothing left to remind (paid, closed).
+    firstInvoiceFollowUpAt: v.optional(v.number()),
     ownerInviteLease: v.optional(v.object({ id: v.string(), startedAt: v.number() })),
     gymName: v.string(),
     // The applicant's language for their own copies; absent on older rows (English).
@@ -1660,6 +1669,7 @@ export default defineSchema({
     .index("by_application_key", ["applicationKey"])
     .index("by_provisioned_gym", ["provisionedOrganizationId"])
     .index("by_setup_alert", ["status", "provisioningStatus", "lastSetupAlertDay", "reviewedAt"])
+    .index("by_first_invoice_follow_up", ["status", "provisioningStatus", "firstInvoiceFollowUpAt", "reviewedAt"])
     .index("by_status", ["status"])
     .index("by_email", ["email"])
     .index("by_public_id", ["publicId"]),
@@ -2046,6 +2056,8 @@ export default defineSchema({
     // timeline read only the slice they show. Records without an ISO
     // `data.occurredAt` index under undefined and sort first.
     .index("by_organization_type_occurred", ["organizationId", "entityType", "data.occurredAt"])
+    // Terms still running or ahead, for the renewal forecast.
+    .index("by_organization_type_end", ["organizationId", "entityType", "data.endDate"])
     // Nested keys also cover older shifts and payments without rewriting them.
     .index("by_org_type_shift", ["organizationId", "entityType", "data.shiftId"])
     .index("by_org_type_status_branch", ["organizationId", "entityType", "data.status", "data.branchId"])
@@ -2053,6 +2065,12 @@ export default defineSchema({
     // business time when looking up the last admitted visit before it finishes.
     .index("by_org_type_member_occurred", ["organizationId", "entityType", "data.memberId", "data.occurredAt"])
     .index("by_type_customer_user", ["entityType", "customerUserPublicId"])
+    // One customer's records of a kind that keeps the id only in `data`
+    // (trial bookings), so their open request is found without reading all gyms'.
+    .index("by_type_data_customer_user", ["entityType", "data.customerUserId"])
+    // Membership terms by end date: the hourly reminder job reads only terms
+    // that have not ended, not a gym's whole history.
+    .index("by_org_type_end_date", ["organizationId", "entityType", "data.endDate"])
     .index("by_type_customer_profile", ["entityType", "customerProfilePublicId"])
     .index("by_type_export_expiry", ["entityType", "exportExpiresAt"])
     .index("by_message_due", ["entityType", "data.status", "data.channel", "data.nextAttemptAt"])

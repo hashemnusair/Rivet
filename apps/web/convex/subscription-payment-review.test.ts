@@ -7,7 +7,7 @@ afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); });
 const payment = (invoiceId: string) => op("billing.payment.submit", { invoiceId, method: "cliq", reference: "BANK-PAID", payerName: "Owner", paidOn: "2026-10-10" });
 
 describe("overdue submitted payment review", () => {
-  it.each(["monthly", "annual"] as const)("preserves %s clocks, routes review daily, and enforces returned payments without a new grace period", async billingInterval => {
+  it.each(["monthly", "annual"] as const)("preserves %s clocks, routes review daily, and gives returned payments 3 days to resend", async billingInterval => {
     const gym = await auditGym({ billingInterval, currentPeriodEndsAt: NOW });
     await gym.t.mutation(internal.subscriptionReconciliation.reconcile, { now: NOW });
     const row = (await gym.state()).records.find(row => row.entityType === "platformInvoice")!;
@@ -37,9 +37,13 @@ describe("overdue submitted payment review", () => {
     // A corrected submission still has the same due/enforcement clock.
     await gym.owner.mutation(api.domain.mutate, payment(row.publicId));
     expect((await gym.t.mutation(internal.subscriptionReconciliation.reconcile, { now: threshold + 3 * DAY_MS })).suspended).toBe(0);
+    vi.setSystemTime(threshold + 3 * DAY_MS);
     await gym.admin.mutation(api.domain.mutate, op("platform.invoice.payment_reject", { invoiceId: row.publicId, reason: "Still no transfer" }));
-    expect((await gym.t.query(internal.subscriptionReconciliation.preview, { now: threshold })).organizationsToSuspend).toBe(1);
-    expect((await gym.t.mutation(internal.subscriptionReconciliation.reconcile, { now: threshold })).suspended).toBe(1);
+    // Sent back after the stop date: 3 days to send the details again, then access stops.
+    const protectedUntil = threshold + 6 * DAY_MS;
+    expect((await gym.t.mutation(internal.subscriptionReconciliation.reconcile, { now: protectedUntil - 1 })).suspended).toBe(0);
+    expect((await gym.t.query(internal.subscriptionReconciliation.preview, { now: protectedUntil })).organizationsToSuspend).toBe(1);
+    expect((await gym.t.mutation(internal.subscriptionReconciliation.reconcile, { now: protectedUntil })).suspended).toBe(1);
     expect((await gym.state()).records.find(item => item._id === row._id)!.data.dueAt).toBe(invoice.dueAt);
   });
   it("keeps ordinary unpaid enforcement at the exact deadline", async () => {

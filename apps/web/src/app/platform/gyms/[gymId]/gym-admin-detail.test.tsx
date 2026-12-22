@@ -178,6 +178,15 @@ describe("Gym admin detail (informational record)", () => {
     expect(screen.getByText("Member 22")).toBeInTheDocument();
   });
 
+  it("says so when only the newest members are listed", () => {
+    state.query.data = { ...detail(), membersCapped: true };
+    render(<GymAdminDetail gymId="gym-1" />);
+
+    openTab(/Members/);
+    expect(screen.getByText("Showing the newest 22 members. Search looks only in these.")).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /Members/ }).textContent).toBe("Members");
+  });
+
   it("renders the canonical logo and keeps initials as the missing-logo fallback", () => {
     render(<GymAdminDetail gymId="gym-1" />);
 

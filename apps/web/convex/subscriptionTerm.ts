@@ -99,15 +99,14 @@ export const RENEWAL_REMINDER_DAYS = [7, 3, 1] as const;
  * not been reviewed by counsel (docs/19).
  */
 export const CARD_PAYMENT_LOCKOUT_DAYS = 3;
+/** Days before a card renewal charge on which the gym owner is told the amount and the date (launch review SUB-05). */
+export const CARD_RENEWAL_NOTICE_DAYS = 3;
 
 /**
- * OWNER DECISION PENDING (launch review SUB-02): how many days a gym has to
- * send payment details again after RIVET sent them back. Suspension is withheld
- * until that many days after the claim was returned. 0 keeps today's rule: a
- * returned claim is enforceable on the next run and never gives new time.
- * Proposed by the review: 3.
+ * Owner decision (launch review SUB-02): a gym has 3 days to send payment
+ * details again after RIVET sent them back, before it can be suspended.
  */
-export const RETURNED_CLAIM_GRACE_DAYS = 0;
+export const RETURNED_CLAIM_GRACE_DAYS = 3;
 /**
  * OWNER DECISION PENDING (launch review SUB-03): the most days a submitted
  * payment claim (or a card payment flagged for review) may hold suspension
@@ -146,9 +145,17 @@ export function enforcementHold(
     policy.holdMaxDays !== undefined && since !== undefined && now >= since + policy.holdMaxDays * DAY_MS ? "expired" : "review";
   if (claim.status === "submitted") return held(stamp(claim.submittedAt));
   if (review) return held(stamp(review.at));
-  const rejectedAt = claim.status === "rejected" ? stamp(claim.rejectedAt) : undefined;
-  if (rejectedAt !== undefined && policy.returnedGraceDays > 0 && now < rejectedAt + policy.returnedGraceDays * DAY_MS) return "returned_grace";
+  const resendBy = returnedClaimDeadline(invoice, policy.returnedGraceDays);
+  if (resendBy !== undefined && now < resendBy) return "returned_grace";
   return "none";
+}
+
+/** The day until which payment details RIVET sent back protect the gym from suspension, if they were sent back. */
+export function returnedClaimDeadline(invoice: { paymentClaim?: unknown }, graceDays: number = RETURNED_CLAIM_GRACE_DAYS): number | undefined {
+  const claim = invoice.paymentClaim && typeof invoice.paymentClaim === "object" ? invoice.paymentClaim as Record<string, unknown> : {};
+  if (claim.status !== "rejected" || typeof claim.rejectedAt !== "string" || graceDays <= 0) return undefined;
+  const rejectedAt = Date.parse(claim.rejectedAt);
+  return Number.isFinite(rejectedAt) ? rejectedAt + graceDays * DAY_MS : undefined;
 }
 
 /** Is it time to raise the renewal invoice for a term that starts at `boundary`? */
@@ -193,9 +200,19 @@ export function renewalSuspensionAt(input: { boundary: number; dueAt: number }):
  * told. A renewal invoice (cycle key `subscription:`) counts from the later
  * of its term start and its due date; any other invoice from its due date. A
  * renewal raised after a failed card charge, or flagged for card review, is a
- * card renewal: access stops 3 days after the renewal date instead.
+ * card renewal: access stops 3 days after the renewal date instead. Payment
+ * details RIVET sent back never leave less than the protected days.
  */
-export function invoiceAccessEndsAt(invoice: { dueAt?: unknown; periodStart?: unknown; cycleKey?: unknown; issuedBy?: unknown; cardReview?: unknown }, fallbackBoundary?: number): number | undefined {
+export function invoiceAccessEndsAt(invoice: { dueAt?: unknown; periodStart?: unknown; cycleKey?: unknown; issuedBy?: unknown; cardReview?: unknown; paymentClaim?: unknown }, fallbackBoundary?: number): number | undefined {
+  return notBeforeResendDeadline(scheduledAccessEndsAt(invoice, fallbackBoundary), invoice);
+}
+
+function notBeforeResendDeadline(at: number | undefined, invoice: { paymentClaim?: unknown }): number | undefined {
+  const resendBy = returnedClaimDeadline(invoice);
+  return at === undefined || resendBy === undefined ? at : Math.max(at, resendBy);
+}
+
+function scheduledAccessEndsAt(invoice: { dueAt?: unknown; periodStart?: unknown; cycleKey?: unknown; issuedBy?: unknown; cardReview?: unknown }, fallbackBoundary?: number): number | undefined {
   const dueAt = typeof invoice.dueAt === "string" ? Date.parse(invoice.dueAt) : Number.NaN;
   const start = typeof invoice.periodStart === "string" ? Date.parse(invoice.periodStart) : Number.NaN;
   const renewal = typeof invoice.cycleKey === "string" && invoice.cycleKey.startsWith("subscription:");
@@ -308,7 +325,7 @@ export function cardRenewalFor(organization: AccessOrganization, now: number): {
  */
 export function accessEndsAt(input: {
   organization: AccessOrganization;
-  invoice: { dueAt?: unknown; periodStart?: unknown; cycleKey?: unknown; issuedBy?: unknown; cardReview?: unknown };
+  invoice: { dueAt?: unknown; periodStart?: unknown; cycleKey?: unknown; issuedBy?: unknown; cardReview?: unknown; paymentClaim?: unknown };
   now: number;
   /** Used when the invoice has no dates of its own. */
   fallbackBoundary?: number;
@@ -317,7 +334,7 @@ export function accessEndsAt(input: {
   const boundary = renewalBoundaryOf(input.organization);
   const isCardTerm = card.lockoutAt !== undefined && boundary !== undefined && input.invoice.periodStart === new Date(boundary).toISOString()
     && typeof input.invoice.cycleKey === "string" && input.invoice.cycleKey.startsWith("subscription:");
-  return { at: isCardTerm ? card.lockoutAt : invoiceAccessEndsAt(input.invoice, input.fallbackBoundary), stage: card.stage };
+  return { at: isCardTerm ? notBeforeResendDeadline(card.lockoutAt, input.invoice) : invoiceAccessEndsAt(input.invoice, input.fallbackBoundary), stage: card.stage };
 }
 
 /**

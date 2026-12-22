@@ -377,6 +377,7 @@ export const staffTools = {
     },
     downloadCsv: "Download CSV",
     downloads: "Downloads",
+    largeFile: "Large file",
     contentLanguage: "File content: {language}",
     languageEnglish: "English",
     languageArabic: "Arabic",

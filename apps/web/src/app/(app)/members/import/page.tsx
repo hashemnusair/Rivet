@@ -228,7 +228,7 @@ export default function MemberImportPage() {
     }
   };
 
-  if (!can("members.write")) return <EmptyState title={t("memberMigration.importDenied")} description={t("memberMigration.askAccess")} />;
+  if (!can("members.write") || !(can("memberships.override_dates") || can("payments.discount"))) return <EmptyState title={t("memberMigration.importDenied")} description={t("memberMigration.askAccess")} />;
 
   return <div className="space-y-5">
     <Breadcrumbs items={[{ label: t("palette.groups.members"), href: "/members" }, { label: t("common.action.import") }]} />

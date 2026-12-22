@@ -11,6 +11,7 @@ export const apiErrors = {
   refundRenewalFirst: "Refund the advance payment before cancelling this scheduled renewal.",
   gymRulesInvalid: "Check the membership and refund settings.",
   reviewerRoleInvalid: "Choose a role that can review discounts and refunds.",
+  reviewedByAnotherRole: "Another role reviews discounts and refunds at this gym.",
   clearBalanceFirst: "Record the unpaid amount before cancelling this membership.",
   planCapacity: "The {plan} plan limit ({limit}) has been reached. Upgrade the plan, ask RIVET support to add more room, or free capacity before continuing.",
   paymentSettingsPartial: "Some payment settings could not be saved.",
@@ -1242,7 +1243,8 @@ export const apiErrors = {
   "challengeFailed": "We could not confirm you are a person. Please try again.",
   "challengeUnavailable": "The security check is not available right now. Please try again or email RIVET.",
   "noPaymentsAccess": "You do not have permission to see payments.",
-  "approvalReviewChoice": "Choose whether discounts and refunds need a review."
+  "approvalReviewChoice": "Choose whether discounts and refunds need a review.",
+  "thisDownloadIsNoLongerAvailable": "This download is no longer available."
 };
 
 // Older clients and servers exchange these exact strings. Keep them separate

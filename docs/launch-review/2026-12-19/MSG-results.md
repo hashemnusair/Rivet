@@ -11,7 +11,7 @@ Ownership: renewal policy is OPS-owned, so `renewalPolicy`, `renewalJobs` and `f
 | ID | Status |
 | --- | --- |
 | MSG-01 | Done as option B. Owner decision still open: default-on or opt-in. Nothing is opted in silently. |
-| MSG-02 | Partly done: the gym's phone is now in member email. Reply-to and the RIVET footer wait for the owner. |
+| MSG-02 | Done. Owner decision: replies go to the gym, and member mail shows the gym's details, not RIVET's. |
 | MSG-03 | Done. |
 | MSG-04 | Done. |
 | MSG-05 | Done. |
@@ -21,7 +21,7 @@ Ownership: renewal policy is OPS-owned, so `renewalPolicy`, `renewalJobs` and `f
 | MSG-09 | Owner decision 19 Dec 2026: keep the scaffolding, mark it dormant. Nothing deleted. |
 | MSG-10 | "Check facts" line done. The launch-availability decision is the owner's. |
 | MSG-11 | Search entry hidden. The daily-screen decision is the owner's. |
-| MSG-12 | Quiet-hours default fixed. The scale items are deferred with reasons. |
+| MSG-12 | Done: quiet-hours default, the three scale items. `templateVersion` left as is. |
 
 ## MSG-01: member email setup is discoverable, and held reminders are released
 
@@ -42,15 +42,15 @@ Open owner decisions
 - Default-on (insert settings with all kinds on at provisioning, owner accepts during onboarding) or keep opt-in.
 - Held receipts, PT confirmations and other non-reminder mail are not re-sent after the owner confirms (the moment has passed). Say if you want them re-sent.
 
-## MSG-02: gym contact in member email (partly done)
+## MSG-02: a member's reply and footer go to their gym
 
 Changes
-- Member-audience email gets a line "Questions about your membership? Contact `<gym>` on `<phone>`." from the branch phone (`convex/operationalEmail.ts`, in English and Arabic; `communicationCompletion.email.gymContact`). It is omitted when the gym has no phone, and for mail that is not for a member.
+- Member-audience mail sets Reply-To to the gym's published public-page contact email, stored on the delivery (`replyTo`) so retries and resends match. A gym with none keeps the previous address (`RESEND_REPLY_TO_EMAIL`, else RIVET's).
+- The footer of member mail shows the gym's name, phone (branch, else public page) and contact email in place of RIVET's city, phone, WhatsApp, Instagram and hours. "Sent by RIVET for {gym}" stays.
+- RIVET's mail to gym owners, operators and applicants is unchanged.
+- Only the published profile is used: an unpublished draft email is not.
 
-Tests: `operationalEmail.launch-review.test.ts` (content and queue-time branch phone lookup).
-
-Deferred (owner decision)
-- Reply-to the gym, and the RIVET phone/WhatsApp footer on member mail, are untouched. Whether replies should go to the gym (needs a verified gym email) or stay with RIVET is a business choice.
+Tests: `operationalEmail.launch-review.test.ts` (gym with and without a contact email; RIVET mail to a gym unchanged).
 
 ## MSG-03: reminders state a date
 
@@ -128,17 +128,19 @@ Done: the Automations search and palette entries are gone (MSG-06). Deferred: wh
 
 ## MSG-12: smaller items
 
-- Done: the settings screen quiet-hours end default changed from `07:00` to `08:00` (matches the server).
-- Deferred, with reasons: the hourly membership scan and the `trialBooking` lookup need index and backfill work (bookings lack a top-level customer id); the operational-notifications cleanup cron needs an index on `expiresAt` and a retention decision. Both are schema changes, fine at launch scale. The `notifyPlatformAdmins` full scan was already fixed by another agent.
-- Templates: `templateVersion` is still not used for content selection; the content now varies by facts (MSG-03).
+- Done: the settings screen quiet-hours end default changed from `07:00` to `08:00`.
+- Done: the hourly reminder job reads only terms that have not ended (index `by_org_type_end_date`).
+- Done: the open trial request check reads only that person's bookings (index `by_type_data_customer_user`; uses the existing `data.customerUserId`, no backfill).
+- Done: hourly `qolMaintenance.purgeExpiredNotifications` deletes notices past `expiresAt` (already hidden). Notices without an expiry are kept; a retention period for those is the owner's choice.
+- Left: the member portal and platform console still read all trial bookings in two places (`domain.ts`); the member one also matches older rows by profile id and needs a second index.
+- `notifyPlatformAdmins` was already fixed. `templateVersion` is still not used for content; content varies by facts (MSG-03).
 
-## Unverified leads (left for owners)
+## Unverified leads (checked 22 December 2026)
 
-- The Resend webhook secret on Production.
-- Whether walk-in members (no RIVET account) can reach the member portal; the reminder button is now left out for them, but the portal question remains.
-- Existing Production `automationRule` rows and queued `messageDelivery` rows (MSG-07).
-- The write path in `ai.ts`.
-- Operation emails sent by platform operations.
+- Resend webhook secret, existing Production `automationRule` / queued rows, and the reconciliation flag: Production configuration and data, not code. Still to check by the owner.
+- Walk-in members and the portal: not a defect. Signing up with the same verified email links the gym's member record (`customer.account` projection in `domain.ts`).
+- `ai.ts` write paths: not a defect. `ai.ts` operations check permissions, and prepared tasks, class booking and shift review run through the normal operations (`tasks.create`, `classes.occurrence.roster.add`, `shifts.review`) with their own checks.
+- Platform emails to gym owners: not traced further; they are mandatory kinds with their own tests.
 
 ## Assumptions and compromises
 

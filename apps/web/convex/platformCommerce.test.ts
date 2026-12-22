@@ -425,6 +425,17 @@ describe("renewal warnings", () => {
     expect(await notice(Date.parse("2026-11-03T08:00:00Z"))).toBeFalsy();
   });
 
+  it("still warns about the unpaid renewal when an older plan-change invoice is also open", async () => {
+    const t = convexTest(schema, modules);
+    const end = Date.parse("2026-11-01T21:00:00Z");
+    const organizationId = await activeGym(t, end);
+    await t.run(async (ctx) => {
+      await ctx.db.insert("domainRecords", { organizationId, entityType: "platformInvoice", publicId: "INV-change", createdAt: 1, updatedAt: 1, data: { status: "open", amountMinor: 20_000, currency: "JOD", cycleKey: "change:org-renew:1", dueAt: "2026-10-05T21:00:00.000Z", periodEnd: "2026-11-01T21:00:00.000Z" } });
+      await ctx.db.insert("domainRecords", { organizationId, entityType: "platformInvoice", publicId: "INV-renew", createdAt: 2, updatedAt: 2, data: { status: "open", amountMinor: 39_000, currency: "JOD", cycleKey: "subscription:org-renew:monthly:renew", dueAt: "2026-11-01T21:00:00.000Z", periodEnd: "2026-12-01T21:00:00.000Z" } });
+    });
+    expect(await t.run(async (ctx) => billingNotice(ctx, (await ctx.db.get(organizationId))!, Date.parse("2026-11-03T08:00:00Z")))).toMatchObject({ state: "overdue", invoiceId: "INV-renew" });
+  });
+
   it("sends one reminder at 7, 3 and 1 days before the term ends", async () => {
     expect(renewalReminderDay(10 * DAY_MS, 0)).toBeUndefined();
     expect(renewalReminderDay(10 * DAY_MS, 3 * DAY_MS)).toBe(7);

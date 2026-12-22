@@ -113,6 +113,21 @@ describe("review of large discounts and refunds is a gym setting", () => {
     expect(await manager.query(api.domain.query, operation("approvals.list"))).toEqual([]);
   });
 
+  it("when on, only the chosen role or the owner can decide", async () => {
+    const t = convexTest(schema, modules);
+    await seed(t);
+    const owner = t.withIdentity({ subject: "clerk-owner-r" });
+    const manager = t.withIdentity({ subject: "clerk-manager-r" });
+    const sales = t.withIdentity({ subject: "clerk-sales-r" });
+    await owner.mutation(api.domain.mutate, operation("settings.approvalReview", { required: true, reviewerRole: "owner" }));
+    await sales.mutation(api.domain.mutate, operation("memberships.sale", { memberId: "member-1", planId: "plan-r", startDate: today, discount: money(15_000), discountReason: "Walk-in promise" }));
+    const [request] = await manager.query(api.domain.query, operation("approvals.list")) as Array<{ id: string }>;
+    const decide = { auditEventId: request!.id, decision: "approved", note: "Checked" };
+    await expectCode(manager.mutation(api.domain.mutate, operation("approvals.review", decide)), "FORBIDDEN");
+    await owner.mutation(api.domain.mutate, operation("approvals.review", decide));
+    expect(await owner.query(api.domain.query, operation("approvals.list"))).toEqual([]);
+  });
+
   it("only the settings permission can change it, and the reviewer must be a role that can review", async () => {
     const t = convexTest(schema, modules);
     await seed(t);
@@ -126,5 +141,27 @@ describe("review of large discounts and refunds is a gym setting", () => {
     const unchanged = await owner.query(api.domain.query, operation("settings.get")) as { approvalReview: { required: boolean } };
     expect(unchanged.approvalReview.required).toBe(false);
     expect((await facts(t)).audits.filter((event) => event.action === "settings.approval_review")).toHaveLength(0);
+  });
+
+  it("another gym can neither read nor decide a request, nor see this gym's setting", async () => {
+    const t = convexTest(schema, modules);
+    await seed(t);
+    await t.run(async (ctx) => {
+      const now = Date.now();
+      const other = await ctx.db.insert("organizations", { publicId: "org-other", name: "Other Gym", slug: "org-other", status: "active", subscriptionPlan: "Pro", timezone: "UTC", currency: "JOD", createdAt: now, updatedAt: now });
+      const branch = await ctx.db.insert("branches", { organizationId: other, publicId: "branch-other", name: "Other", code: "O1", active: true, status: "active", createdAt: now, updatedAt: now });
+      const userId = await ctx.db.insert("users", { publicId: "owner-other", authSubject: "clerk-owner-other", email: "owner-other@example.test", fullName: "Other Owner", platformAdmin: false, status: "active", createdAt: now, updatedAt: now });
+      await ctx.db.insert("organizationMemberships", { organizationId: other, userId, role: "owner", branchIds: [branch], branchScope: "all", active: true, createdAt: now, updatedAt: now });
+    });
+    const owner = t.withIdentity({ subject: "clerk-owner-r" });
+    const stranger = t.withIdentity({ subject: "clerk-owner-other" });
+    await owner.mutation(api.domain.mutate, operation("settings.approvalReview", { required: true, reviewerRole: "owner" }));
+    await t.withIdentity({ subject: "clerk-sales-r" }).mutation(api.domain.mutate, operation("memberships.sale", { memberId: "member-1", planId: "plan-r", startDate: today, discount: money(15_000), discountReason: "Walk-in promise", payment: { amount: money(35_000), method: "card", externalReference: "POS-1" } }));
+    const [request] = await owner.query(api.domain.query, operation("approvals.list")) as Array<{ id: string }>;
+    expect(request).toBeDefined();
+    expect(await stranger.query(api.domain.query, operation("approvals.list"))).toEqual([]);
+    await expectCode(stranger.mutation(api.domain.mutate, operation("approvals.review", { auditEventId: request!.id, decision: "approved", note: "Not my gym" })), "NOT_FOUND");
+    const settings = await stranger.query(api.domain.query, operation("settings.get")) as { approvalReview: { required: boolean } };
+    expect(settings.approvalReview.required).toBe(false);
   });
 });

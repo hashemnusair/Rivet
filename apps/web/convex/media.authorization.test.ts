@@ -73,7 +73,7 @@ describe("media authorization boundary", () => {
     await expect(ownerA.mutation(internal.media.authorizeFinalize, { ...request, correlationId: "cor-media-gym", ownerType: "gym_cover", ownerPublicId: "media-org-a", altText: "Members training in the gym", storageId: storageIds.gym })).resolves.toMatchObject({ visibility: "public" });
     await expect(ownerA.mutation(internal.media.authorizeFinalize, { ...request, correlationId: "cor-media-trainer", ownerType: "trainer_photo", ownerPublicId: "media-trainer-a", altText: "Trainer A portrait", storageId: storageIds.trainer })).resolves.toMatchObject({ visibility: "public" });
 
-    await expectCode(receptionA.mutation(internal.media.authorizeFinalize, { ...request, correlationId: "cor-media-member", ownerType: "member_photo", ownerPublicId: "media-member-a", storageId: storageIds.member }), "FORBIDDEN");
+    await expectCode(t.withIdentity({ subject: "clerk-media-trainer-a" }).mutation(internal.media.authorizeFinalize, { ...request, correlationId: "cor-media-member", ownerType: "member_photo", ownerPublicId: "media-member-a", storageId: storageIds.member }), "FORBIDDEN");
     await expectCode(ownerA.mutation(internal.media.authorizeFinalize, { ...request, correlationId: "cor-media-gym", ownerType: "gym_cover", ownerPublicId: "media-org-a", storageId: storageIds.gym }), "VALIDATION_ERROR");
     await t.run(async (ctx) => {
       const now = Date.now();

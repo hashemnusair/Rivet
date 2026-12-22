@@ -194,6 +194,15 @@ describe("supplier payables and supplier payments", () => {
     expect(refreshed.items.find((item) => item.sourceType === "supplier_payment_reversal" && item.sourceId === cash.id)).toMatchObject({ status: "excluded" });
   });
 
+  it("lists stock received without an order, and no sale or order movement, for reconciliation", async () => {
+    const { owner } = await seeded();
+    const { product } = await seededPayable(owner);
+    await owner.mutation(api.domain.mutate, operation("operations.stock_movement.record", { branchId: "payables-branch-a", productId: product.id, type: "receive", quantity: 2, unitCost: JOD(1_500), idempotencyKey: "loose-receive" }));
+    await owner.mutation(api.domain.mutate, operation("operations.stock_movement.record", { branchId: "payables-branch-a", productId: product.id, type: "adjustment", quantity: 1, reason: "Count correction", idempotencyKey: "loose-damage" }));
+    const result = await owner.query(api.domain.query, operation("operations.payables.reconciliation")) as { items: Array<{ sourceType: string; amount: { amount: number } }> };
+    expect(result.items.filter((item) => item.sourceType === "stock_receive")).toEqual([expect.objectContaining({ amount: JOD(3_000) })]);
+  });
+
   it("blocks a cash reversal without an open shift and reports the day's supplier cash in reconciliation", async () => {
     const { owner } = await seeded();
     const { supplier, payableId } = await seededPayable(owner);

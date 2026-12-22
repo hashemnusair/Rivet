@@ -51,6 +51,7 @@ export function OperationalEmailSection() {
   platform_invoice_past_due: t("settingsDetails.text194"),
   platform_payment_returned: t("settingsDetails.paymentNotMatchedEmail"),
   platform_card_payment_failed: t("settingsDetails.cardPaymentFailedEmail"),
+  platform_card_renewal_reminder: t("settingsDetails.cardRenewalReminderEmail"),
   platform_subscription_suspended: t("settingsDetails.text195"),
   platform_subscription_cancelled: t("settingsDetails.text196"),
 };

@@ -43,11 +43,12 @@ export const PERMISSIONS = [
 export type Permission = (typeof PERMISSIONS)[number];
 
 /**
- * Increment when a permission is added to the server-owned catalogue. Stored
+ * Increment when a permission is added to the server-owned catalogue or to a
+ * role's defaults (and list the addition below). Stored
  * role definitions may omit this field because they predate the catalogue
  * versioning boundary; those rows are handled by effectiveRolePermissions.
  */
-export const PERMISSION_CATALOG_VERSION = 2;
+export const PERMISSION_CATALOG_VERSION = 3;
 
 const ALL = [...PERMISSIONS] as Permission[];
 const MANAGER = ALL.filter((permission) => permission !== "users.manage" && permission !== "settings.manage");
@@ -63,6 +64,7 @@ const SALESPERSON: Permission[] = [
 ];
 const RECEPTIONIST: Permission[] = [
   "members.read",
+  "members.write",
   "memberships.sell",
   "payments.collect",
   "reconciliation.open_shift",
@@ -93,7 +95,7 @@ export const DEFAULT_ROLE_DEFINITIONS: Record<OrganizationRole, { label: string;
   },
   receptionist: {
     label: "Reception",
-    description: "Front desk: lookup, check-in, collect, open/close own shift.",
+    description: "Front desk: lookup, add members, check-in, collect, open/close own shift.",
     permissions: RECEPTIONIST,
     discountLimitMinor: 0,
   },
@@ -105,16 +107,24 @@ export const DEFAULT_ROLE_DEFINITIONS: Record<OrganizationRole, { label: string;
   },
 };
 
-const LEGACY_COMPATIBILITY_PERMISSIONS: Partial<Record<OrganizationRole, Permission[]>> = {
-  // Before catalog versioning, stored definitions could not express the
-  // operations/accounting or PT capabilities introduced later. Restore only
-  // those product-owned additions for legacy rows; once an owner saves the
-  // current catalog version, deliberate omissions remain authoritative.
-  manager: ["operations.manage", "accounting.post", "pt.manage", "pt.book_for_member", "pt.schedule.self", "pt.outcome.self", "pt.refund", "pt.reports.read"],
-  sales: ["pt.book_for_member"],
-  receptionist: ["pt.book_for_member"],
-  trainer: ["pt.schedule.self", "pt.outcome.self"],
-};
+// Each entry restores product-owned additions for rows saved before that
+// version. Once an owner saves the role at the current version, deliberate
+// omissions remain authoritative.
+const COMPATIBILITY_ADDITIONS: Array<{ version: number; roles: Partial<Record<OrganizationRole, Permission[]>> }> = [
+  {
+    // Before catalog versioning, stored definitions could not express the
+    // operations/accounting or PT capabilities introduced later.
+    version: 2,
+    roles: {
+      manager: ["operations.manage", "accounting.post", "pt.manage", "pt.book_for_member", "pt.schedule.self", "pt.outcome.self", "pt.refund", "pt.reports.read"],
+      sales: ["pt.book_for_member"],
+      receptionist: ["pt.book_for_member"],
+      trainer: ["pt.schedule.self", "pt.outcome.self"],
+    },
+  },
+  // Reception registers walk-ins, edits contact details and adds photos.
+  { version: 3, roles: { receptionist: ["members.write"] } },
+];
 
 export function effectiveRolePermissions(role: StoredOrganizationRole, configured?: string[], catalogVersion?: number): string[] {
   // The retired auditor role keeps no capabilities; its rows only exist as history.
@@ -125,10 +135,9 @@ export function effectiveRolePermissions(role: StoredOrganizationRole, configure
   const base = configured
     ? configured.filter((permission): permission is Permission => PERMISSIONS.includes(permission as Permission))
     : DEFAULT_ROLE_DEFINITIONS[role].permissions;
-  if (configured && (catalogVersion ?? 0) < PERMISSION_CATALOG_VERSION) {
-    return [...new Set([...base, ...(LEGACY_COMPATIBILITY_PERMISSIONS[role] ?? [])])];
-  }
-  return base;
+  if (!configured) return base;
+  const additions = COMPATIBILITY_ADDITIONS.filter((entry) => (catalogVersion ?? 0) < entry.version).flatMap((entry) => entry.roles[role] ?? []);
+  return additions.length ? [...new Set([...base, ...additions])] : base;
 }
 
 /** Backwards-compatible name used by existing server callers and tests. */

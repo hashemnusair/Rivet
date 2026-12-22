@@ -331,6 +331,7 @@ export const settingsDetails = {
   "ownerContact": "{name} (owner)",
   "paymentNotMatchedEmail": "RIVET payment not matched",
   "cardPaymentFailedEmail": "RIVET card payment failed",
+  "cardRenewalReminderEmail": "RIVET card renewal reminder",
   "unitDays": "days",
   "unitMinutes": "minutes",
   "unitHours": "hours",

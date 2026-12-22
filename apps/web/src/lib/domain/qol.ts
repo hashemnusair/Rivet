@@ -164,6 +164,8 @@ export interface ExportJob {
   locale?: "en" | "ar";
   failureMessageKey?: "exports.tooLarge";
   failureMessageParams?: { count: number };
+  /** A large file: no stored content, collected in parts when downloaded. */
+  inParts?: boolean;
   id: UUID;
   kind: ExportKind;
   status: JobStatus;
@@ -182,6 +184,19 @@ export interface ExportJob {
   createdAt: ISODateTime;
   completedAt?: ISODateTime;
   expiresAt?: ISODateTime;
+}
+
+/** One part of a large download. `nextCursor` is null on the last part. */
+export interface ExportPart {
+  content: string;
+  rowCount: number;
+  nextCursor: string | null;
+}
+
+export interface ExportPartInput {
+  organizationId?: string;
+  jobId: UUID;
+  cursor?: string;
 }
 
 export interface ExportRequestInput {

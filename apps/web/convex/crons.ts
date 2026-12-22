@@ -14,6 +14,7 @@ crons.daily("clean expired profile media", { hourUTC: 2, minuteUTC: 20 }, intern
 crons.interval("clean public request controls", { hours: 1 }, internal.publicAbuse.cleanupExpired, {});
 crons.interval("flag approved gyms with no workspace", { hours: 1 }, internal.gymApplications.alertUnprovisionedApprovals, {});
 crons.interval("purge expired export files", { hours: 1 }, internal.qolMaintenance.purgeExpiredExports, {});
+crons.interval("delete expired notifications", { hours: 1 }, internal.qolMaintenance.purgeExpiredNotifications, {});
 crons.interval("recount active members per gym", { hours: 1 }, internal.qolMaintenance.recountMemberCounts, {});
 crons.interval("backfill customer membership identity", { minutes: 15 }, internal.qolMaintenance.backfillCustomerMembershipIdentity, {});
 crons.interval("backfill member visit summaries", { minutes: 15 }, internal.qolMaintenance.backfillMemberVisits, {});

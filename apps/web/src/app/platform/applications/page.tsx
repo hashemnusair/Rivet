@@ -232,7 +232,7 @@ export default function PlatformApplicationsPage() {
     window.requestAnimationFrame(() => panelRef.current?.scrollIntoView?.({ block: "start" }));
   };
 
-  const review = async (decision: ReviewGymApplicationInput["decision"]) => {
+  const review = async (decision: ReviewGymApplicationInput["decision"]): Promise<PlatformGymApplication | undefined> => {
     if (!selected) return;
     if (decision === "rejected" && !note.trim()) {
       setError(t("platformConsole.applications.rejectionNeedsReason"));
@@ -262,6 +262,7 @@ export default function PlatformApplicationsPage() {
       setFeedback(decision === "under_review" ? t("platformConsole.applications.movedToReview") : decision === "approved"
         ? t("platformConsole.applications.approvalNotification", { notification })
         : t("platformConsole.applications.rejectionNotification", { notification }));
+      return updated;
     } catch (cause) {
       const message = localizeApiError(cause, locale).message || t("platformConsole.applications.saveFailed");
       // A second operator may have finalized the application while this page
@@ -274,7 +275,8 @@ export default function PlatformApplicationsPage() {
     }
   };
 
-  const provision = async (input: ProvisionGymInput) => {
+  /** Returns why set-up did not finish, or nothing when the workspace exists. */
+  const provision = async (input: ProvisionGymInput): Promise<string | undefined> => {
     setBusyProvisioning(true);
     setError(undefined);
     setFeedback(undefined);
@@ -310,10 +312,26 @@ export default function PlatformApplicationsPage() {
         setFeedback(t("platformConsole.applications.workspaceCreatedForOwner", { gym: isolate(authoritative.gymName), email: isolate(authoritative.email) }));
       } else {
         setError(message);
+        return message;
       }
     } finally {
       setBusyProvisioning(false);
     }
+  };
+
+  // One click for the two steps the operator almost always does together. The
+  // same two operations run, with their own checks and audit rows. If set-up
+  // fails the application stays approved and waiting, and the set-up button on
+  // the Workspace tab is the retry.
+  const approveAndSetUp = async () => {
+    const approved = await review("approved");
+    if (approved?.status !== "approved") return;
+    setChosenTab("workspace");
+    setSelectedId(approved.id);
+    setFilter("all");
+    setParams({ application: approved.id, tab: "workspace", status: undefined });
+    const failure = await provision({ applicationId: approved.id });
+    if (failure) setError(`${t("platformConsole.applications.approvedSetUpFailed")} ${failure}`);
   };
 
   const saveNote = async () => {
@@ -391,7 +409,8 @@ export default function PlatformApplicationsPage() {
                   busyNote={busyNote}
                   busyProvisioning={busyProvisioning}
                   refreshing={refreshing}
-                  onReview={review}
+                  onReview={async (decision) => { await review(decision); }}
+                  onApproveAndSetUp={() => void approveAndSetUp()}
                   onSaveNote={saveNote}
                   onProvision={() => void provision({ applicationId: selected.id })}
                   onRefresh={() => void loadApplications(true)}
@@ -412,7 +431,7 @@ export default function PlatformApplicationsPage() {
  * without scrolling: who applied, the decision, and (once approved) the
  * gym's workspace. Every tab stays mounted, only hidden.
  */
-function ApplicationDetail({ application, allApplications, tab, onTabChange, onBack, note, setNote, quote, setQuote, busyDecision, busyNote, busyProvisioning, refreshing, onReview, onSaveNote, onProvision, onRefresh, onFeedback, onError }: { application: PlatformGymApplication; allApplications: readonly PlatformGymApplication[]; tab: ApplicationTab; onTabChange: (tab: ApplicationTab) => void; onBack: () => void; note: string; setNote: (value: string) => void; quote: string; setQuote: (value: string) => void; busyDecision?: ReviewGymApplicationInput["decision"]; busyNote: boolean; busyProvisioning: boolean; refreshing: boolean; onReview: (decision: ReviewGymApplicationInput["decision"]) => Promise<void>; onSaveNote: () => Promise<void>; onProvision: () => void; onRefresh: () => void; onFeedback: (message: string) => void; onError: (message: string) => void }) {
+function ApplicationDetail({ application, allApplications, tab, onTabChange, onBack, note, setNote, quote, setQuote, busyDecision, busyNote, busyProvisioning, refreshing, onReview, onApproveAndSetUp, onSaveNote, onProvision, onRefresh, onFeedback, onError }: { application: PlatformGymApplication; allApplications: readonly PlatformGymApplication[]; tab: ApplicationTab; onTabChange: (tab: ApplicationTab) => void; onBack: () => void; note: string; setNote: (value: string) => void; quote: string; setQuote: (value: string) => void; busyDecision?: ReviewGymApplicationInput["decision"]; busyNote: boolean; busyProvisioning: boolean; refreshing: boolean; onReview: (decision: ReviewGymApplicationInput["decision"]) => Promise<void>; onApproveAndSetUp: () => void; onSaveNote: () => Promise<void>; onProvision: () => void; onRefresh: () => void; onFeedback: (message: string) => void; onError: (message: string) => void }) {
   const t = useT();
   const f = useFormat();
   const { isolate } = useLocale();
@@ -488,7 +507,7 @@ function ApplicationDetail({ application, allApplications, tab, onTabChange, onB
                   </Field>
                 ) : null}
                 <div className="flex flex-wrap gap-2">
-                  {!provisioningDeadEnd ? <><Button onClick={() => void onReview("approved")} loading={busyDecision === "approved"} disabled={Boolean(busyDecision)}><Check />{t("platformConsole.applications.approve")}</Button><Button variant="secondary" onClick={() => void onReview("under_review")} loading={busyDecision === "under_review"} disabled={Boolean(busyDecision) || application.status === "under_review"}><Clock3 />{t("platformConsole.applications.markUnderReview")}</Button></> : null}
+                  {!provisioningDeadEnd ? <><Button onClick={onApproveAndSetUp} loading={busyDecision === "approved" || busyProvisioning} disabled={Boolean(busyDecision) || busyProvisioning}><Check />{t("platformConsole.applications.approveAndSetUp")}</Button><Button variant="secondary" onClick={() => void onReview("approved")} disabled={Boolean(busyDecision) || busyProvisioning}><Check />{t("platformConsole.applications.approve")}</Button><Button variant="secondary" onClick={() => void onReview("under_review")} loading={busyDecision === "under_review"} disabled={Boolean(busyDecision) || application.status === "under_review"}><Clock3 />{t("platformConsole.applications.markUnderReview")}</Button></> : null}
                   <Button variant="danger" onClick={() => void onReview("rejected")} loading={busyDecision === "rejected"} disabled={Boolean(busyDecision)}><X />{t("platformConsole.applications.reject")}</Button>
                 </div>
                 {!provisioningDeadEnd ? <p className="mt-4 text-[12.5px] leading-relaxed text-ink-3">{t("platformConsole.applications.provisioningExplainer")}</p> : null}

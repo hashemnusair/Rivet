@@ -4,6 +4,7 @@ import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
 import { operationalEmailContent } from "./operationalEmail";
+import { BRAND_CONTACT } from "./brandTokens";
 
 declare global { interface ImportMeta { glob(pattern: string): Record<string, () => Promise<unknown>>; } }
 const modules = import.meta.glob("./**/*.ts");
@@ -288,5 +289,53 @@ describe("MSG-01: held reminders are released once the owner chooses, and only t
     await t.run(async (ctx) => { await ctx.db.insert("operationalEmailSettings", { organizationId, enabledKinds: ["payment_receipt"], updatedByUserId: ownerId, reason: "", ownerConfirmedAt: today, ownerConfirmedByUserId: ownerId, createdAt: today, updatedAt: today }); });
     await t.mutation(internal.membershipJobs.queueLifecycleReminders, { now: today + 86_400_000 });
     expect((await t.run((ctx) => ctx.db.query("operationalEmailDeliveries").collect()))[0]?.status).toBe("suppressed");
+  });
+});
+
+describe("MSG-02: a member's reply and footer go to their gym", () => {
+  async function sendOne(contactEmail: string | undefined, kind: "payment_receipt" | "platform_invoice_issued") {
+    enableLiveWorker();
+    const bodies: Array<{ reply_to: string; text: string; html: string }> = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: { body: string }) => {
+      bodies.push(JSON.parse(init.body));
+      return new Response(JSON.stringify({ id: "provider-1" }), { status: 200 });
+    }));
+    const { t, organizationId, branchId, ownerId } = await seedFreshGym();
+    await t.run(async (ctx) => {
+      const now = Date.now();
+      await ctx.db.insert("operationalEmailSettings", { organizationId, enabledKinds: ["payment_receipt"], ownerConfirmedAt: now, ownerConfirmedByUserId: ownerId, updatedByUserId: ownerId, reason: "test", createdAt: now, updatedAt: now });
+      await ctx.db.insert("domainRecords", { organizationId, entityType: "marketplaceGym", publicId: "msg-listing", createdAt: now, updatedAt: now, data: { contactEmail } });
+    });
+    await t.mutation(internal.operationalEmail.enqueue, { organizationId, branchId, kind, templateVersion: `${kind}-v1`, recipientReference: "someone", recipientEmail: "someone@example.test", dedupeKey: `reply-${kind}` });
+    await t.action(internal.operationalEmail.processDue, {});
+    expect(bodies).toHaveLength(1);
+    return bodies[0]!;
+  }
+
+  it("replies to the gym's contact email and shows the gym's details, not RIVET's", async () => {
+    const sent = await sendOne("Hello@Fresh.example", "payment_receipt");
+    expect(sent.reply_to).toBe("hello@fresh.example");
+    for (const body of [sent.text, sent.html]) {
+      expect(body).toContain("Fresh Gym");
+      expect(body).toContain("+962 6 555 0100 · hello@fresh.example");
+      expect(body).not.toContain(BRAND_CONTACT.phone);
+      expect(body).not.toContain(BRAND_CONTACT.whatsapp);
+      expect(body).not.toContain(BRAND_CONTACT.email);
+      expect(body).toContain("Sent by RIVET for Fresh Gym");
+    }
+  });
+
+  it("keeps RIVET's reply address when the gym has no contact email", async () => {
+    const sent = await sendOne(undefined, "payment_receipt");
+    expect(sent.reply_to).toBe(process.env.RESEND_REPLY_TO_EMAIL?.trim() || BRAND_CONTACT.email);
+    expect(sent.text).toContain("+962 6 555 0100");
+    expect(sent.text).not.toContain(BRAND_CONTACT.phone);
+  });
+
+  it("leaves RIVET's own mail to a gym with RIVET's details and reply address", async () => {
+    const sent = await sendOne("hello@fresh.example", "platform_invoice_issued");
+    expect(sent.reply_to).toBe(process.env.RESEND_REPLY_TO_EMAIL?.trim() || BRAND_CONTACT.email);
+    expect(sent.text).toContain(BRAND_CONTACT.phone);
+    expect(sent.text).not.toContain("hello@fresh.example");
   });
 });

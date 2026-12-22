@@ -876,6 +876,7 @@ export class ConvexGymOSApi implements GymOSApi {
   subscribeOperationalEmailDeliveries(query: T.ListQuery, onValue: (page: T.Page<T.OperationalEmailDelivery>) => void, onError?: (error: unknown) => void): Promise<() => void> { return this.subscribeQuery("operationalEmails.list", query, onValue, onError); }
   requestExport(input: import("@/lib/domain/qol").ExportRequestInput): Promise<import("@/lib/domain/qol").ExportJob> { return this.mutate("exports.request", input); }
   listExportJobs(organizationId?: string): Promise<import("@/lib/domain/qol").ExportJob[]> { return this.query("exports.list", organizationId ? { organizationId } : {}); }
+  fetchExportPart(input: import("@/lib/domain/qol").ExportPartInput): Promise<import("@/lib/domain/qol").ExportPart> { return this.query("exports.page", input); }
   requestMemberPersonalDataExport(idempotencyKey: string, locale?: "en" | "ar"): Promise<import("@/lib/domain/qol").ExportJob> { return this.mutate("exports.member_personal_data", { idempotencyKey, locale }); }
   searchWorkspace(search: string): Promise<import("@/lib/domain/qol").WorkspaceSearchResult[]> { return this.query("workspace.search", { search }); }
   listRecentWorkspaceItems(): Promise<import("@/lib/domain/qol").RecentWorkspaceItem[]> { return this.query("workspace.recents"); }

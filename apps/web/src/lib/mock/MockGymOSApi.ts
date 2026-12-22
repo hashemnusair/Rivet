@@ -130,7 +130,7 @@ import { buildMemberFollowUpContext, followUpHandoffDraft, type FollowUpMembersh
 import { BRIEF_QUEUE_LIMIT, buildOperatingBrief, type BriefQueueItem, type BriefSourceInput, type BriefSourceKey } from "../../../convex/operatingBrief";
 import { feeLabel, findPlan, gymMonthlyPriceMinor, isQuotedPlan, termPriceMinor, validQuotedPriceMinor } from "../../../convex/planCatalogue";
 import { DEFAULT_WEBSITE_PLACES, DEFAULT_WEBSITE_PRICE_MINOR, firstPaymentQuote, normalizePromoCode, paymentNoteReference, PROMO_TARGETS, validPromoCodeShape, type PromoCheck } from "../../../convex/firstPayment";
-import { addCalendarMonths, CARD_PAYMENT_LOCKOUT_DAYS, DAY_MS, MANUAL_PAYMENT_ADVANCE_DAYS, PAYMENT_TERM_DAYS, SUSPENSION_AFTER_DUE_DAYS, cardLockoutAt, cardRenewalStage, invoiceAccessEndsAt, manualRenewalDueAt, renewalEnforcementFrom, renewalInvoiceDue, renewalReminderDay, renewalSuspensionAt, termChange, termEnd, fundedSubscriptionValue, quoteCreditStableUntil, reactivationFeePossible, samePaidTerm, upgradeActivation, withReactivationFee, withoutReactivationFee, type CardAutoPayState, type OutgoingTerm } from "../../../convex/subscriptionTerm";
+import { addCalendarMonths, CARD_PAYMENT_LOCKOUT_DAYS, DAY_MS, MANUAL_PAYMENT_ADVANCE_DAYS, PAYMENT_TERM_DAYS, SUSPENSION_AFTER_DUE_DAYS, cardLockoutAt, cardRenewalStage, enforcementHold, invoiceAccessEndsAt, manualRenewalDueAt, renewalEnforcementFrom, renewalInvoiceDue, renewalReminderDay, renewalSuspensionAt, termChange, termEnd, fundedSubscriptionValue, quoteCreditStableUntil, reactivationFeePossible, samePaidTerm, upgradeActivation, withReactivationFee, withoutReactivationFee, type CardAutoPayState, type OutgoingTerm } from "../../../convex/subscriptionTerm";
 import { CARD_CHARGE_CURRENCY_CODE, CARD_FOREIGN_CURRENCY_FEE_BASIS_POINTS, cardChargeFor, cardCheckoutAvailability, type CardCharge } from "../../../convex/polarModel";
 import { MESSAGE_TEMPLATE_CATALOGUE_VERSION } from "../../../convex/messagingTemplates";
 import { AGREEMENT_COPY_RECIPIENTS, AGREEMENT_PLANS, CARD_PAYMENT_TERMS_VERSION, MAX_SIGNATURE_IMAGE_LENGTH, MAX_SIGNATURE_PRINT_IMAGE_LENGTH, SUBSCRIPTION_AGREEMENT_VERSION, SUBSCRIPTION_AGREEMENT_VERSION_AR, agreementIncludesCardTerms, agreementVersionForLanguage, agreementLanguageForVersion, agreementSectionsForVersion, agreementReference, canonicalAgreementText, maskIdNumber, sha256Hex, validCalendarDate, validNationalId, validPassportNumber } from "../../../convex/legalAgreementText";
@@ -2101,7 +2101,7 @@ export class MockGymOSApi implements GymOSApi {
       const right = byId.get(candidate.candidateId)!;
       const id = candidate.id;
       const resolution = this.duplicateResolutions.get(id);
-      const summary = (member: MemberRecord): import("@/lib/domain/qol").DuplicateMemberSummary => ({ id: member.id, memberNumber: member.memberNumber, fullName: member.fullName, phone: member.phone, email: member.email, homeBranchId: member.homeBranchId, status: member.mergedIntoMemberId ? "merged" : member.status, balance: money(this.db.charges.filter((charge) => charge.memberId === member.id).reduce((sum, charge) => sum + charge.outstandingAmount.amount, 0)), membershipCount: this.db.memberships.filter((membership) => membership.memberId === member.id).length, visitCount: this.db.checkIns.filter((visit) => visit.memberId === member.id && visit.decision !== "blocked").length, timelineCount: this.db.activities.filter((activity) => activity.memberId === member.id).length, mergedIntoMemberId: member.mergedIntoMemberId, version: member.updatedAt ?? member.createdAt });
+      const summary = (member: MemberRecord): import("@/lib/domain/qol").DuplicateMemberSummary => ({ id: member.id, memberNumber: member.memberNumber, fullName: member.fullName, phone: member.phone, email: member.email, homeBranchId: member.homeBranchId, status: member.mergedIntoMemberId ? "merged" : member.status, balance: money(this.canSeeMemberMoney() ? this.db.charges.filter((charge) => charge.memberId === member.id).reduce((sum, charge) => sum + charge.outstandingAmount.amount, 0) : 0), membershipCount: this.db.memberships.filter((membership) => membership.memberId === member.id).length, visitCount: this.db.checkIns.filter((visit) => visit.memberId === member.id && visit.decision !== "blocked").length, timelineCount: this.db.activities.filter((activity) => activity.memberId === member.id).length, mergedIntoMemberId: member.mergedIntoMemberId, version: member.updatedAt ?? member.createdAt });
       cases.push({ id, status: resolution?.status ?? "open", reasons: candidate.reasons, confidence: candidate.confidence, primary: summary(left), candidate: summary(right), createdAt: new Date(candidate.createdAt).toISOString(), updatedAt: resolution?.updatedAt ?? new Date(candidate.updatedAt).toISOString(), resolutionReason: resolution?.reason, survivingMemberId: resolution?.survivingMemberId });
     }
     return cases;
@@ -2151,7 +2151,7 @@ export class MockGymOSApi implements GymOSApi {
         { key: "owner_staff", title: "Invite your team", description: "Add staff with the right scope.", href: "/settings?section=users", category: "required", complete: this.db.users.length > 1, completionMode },
         { key: "owner_members", title: "Add or import members", description: "Create the first live member.", href: "/members/import", category: "required", complete: this.db.members.length > 0, completionMode },
         { key: "owner_reception", title: "Prepare reception", description: "Open a first shift and verify the front desk.", href: "/reception", category: "required", complete: this.db.shifts.length > 0, completionMode },
-        { key: "owner_public_profile", title: "Set up your public page", description: "Your gym is not shown to the public until you publish this page.", href: "/onboarding/public-page", category: "recommended", complete: this.gymPublicProfile.status === "published", completionMode },
+        { key: "owner_public_profile", title: "Set up your public page", description: "Your gym is not shown to the public until you publish this page.", href: "/onboarding/public-page", category: "required", complete: this.gymPublicProfile.status === "published", completionMode },
       ] : audience === "member" ? [
         { key: "member_profile", title: "Complete your profile", description: "Add your contact and emergency details.", href: "/customer/profile", category: "required", complete: true, completionMode },
         ...(INITIAL_CUSTOMER_MEMBERSHIPS.length > 0 ? [
@@ -2517,7 +2517,7 @@ export class MockGymOSApi implements GymOSApi {
 
   previewMemberImport(input: MemberImportPreviewInput): Promise<MemberImportPreview> {
     return this.respond(() => {
-      this.require("members.write");
+      this.requireMemberImport();
       const branch = this.db.branches.find((item) => item.id === input.branchId && item.status === "active");
       if (!branch || !this.branchIsVisible(branch.id)) throw ApiError.of(ERR.NOT_FOUND, "Branch not found.");
       if (!input.csv.trim()) throw ApiError.of(ERR.VALIDATION, "CSV content is required.");
@@ -2609,7 +2609,7 @@ export class MockGymOSApi implements GymOSApi {
 
   commitMemberImport(input: MemberImportCommitInput): Promise<MemberImportCommitResult> {
     return this.respond(() => {
-      this.require("members.write");
+      this.requireMemberImport();
       const cursor = input.cursor ?? 0;
       const chunkSize = Math.min(100, Math.max(1, input.chunkSize ?? 25));
       const signature = JSON.stringify({ importId: input.importId, cursor, chunkSize });
@@ -2930,6 +2930,8 @@ export class MockGymOSApi implements GymOSApi {
       gym.subscriptionStatusReason = organization.subscriptionStatusReason;
     }
     if (now < (lockoutAt ?? renewalSuspensionAt({ boundary, dueAt })) || ["paid", "void"].includes(invoice.status)) return { processed: 1, invoicesCreated, markedPastDue, suspended: 0 };
+    // Parity with Convex: details sent back keep the gym its protected days.
+    if (enforcementHold(invoice, now) === "returned_grace") return { processed: 1, invoicesCreated, markedPastDue, suspended: 0 };
     if (submittedPayment(invoice)) {
       if (!this.platformAuditEvents.some(event => event.action === "subscription.payment_review_required" && event.entityPublicId === invoice.id)) this.recordPlatformAudit({ action: "subscription.payment_review_required", entityType: "platform_invoice", entityPublicId: invoice.id, entityLabel: invoice.id, summary: "Automatic suspension withheld: submitted payment requires operator review.", reason: "Original due date and enforcement clock retained." });
       return { processed: 1, invoicesCreated, markedPastDue, suspended: 0 };
@@ -3658,10 +3660,10 @@ export class MockGymOSApi implements GymOSApi {
     const day = (ms: number) => new Intl.DateTimeFormat("en-CA", { timeZone: org.timezone || "Asia/Amman", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(ms));
     const lastDay = now < end && day(now) === day(end - 1);
     if (!lastDay && now < end) return undefined;
-    const unpaid = invoices.filter((invoice) => !invoice.planChange && ["open", "past_due", "failed"].includes(invoice.status)).sort((left, right) => (left.dueAt ?? "").localeCompare(right.dueAt ?? ""))[0];
+    // Parity with Convex: the warning names the reactivation fee, so only a renewal that can get one is picked.
+    const unpaid = invoices.filter((invoice) => !invoice.planChange && ["open", "past_due", "failed"].includes(invoice.status) && reactivationFeePossible(invoice)).sort((left, right) => (left.dueAt ?? "").localeCompare(right.dueAt ?? ""))[0];
     // No invoice, nothing to pay: the gym is not late until RIVET has billed it.
-    // Parity with Convex: the warning names the reactivation fee, so only a renewal that can get one is warned about.
-    if (!unpaid || !reactivationFeePossible(unpaid)) return undefined;
+    if (!unpaid) return undefined;
     return {
       state: unpaid.paymentClaim?.status === "submitted" ? "payment_sent" : lastDay ? "last_day" : "overdue",
       periodEndsAt: new Date(end).toISOString(),
@@ -5354,6 +5356,12 @@ export class MockGymOSApi implements GymOSApi {
     }
   }
 
+  /** An import writes membership dates, prices and opening balances, as on the server. */
+  private requireMemberImport() {
+    this.require("members.write");
+    if (!permissionsFor(this.db, currentRole(this.db)).includes("memberships.override_dates")) this.require("payments.discount");
+  }
+
   /** What a member paid or owes is shown only to roles that may collect payments or read finance, as on the server. */
   private canSeeMemberMoney(): boolean {
     const perms = permissionsFor(this.db, currentRole(this.db));
@@ -6221,7 +6229,8 @@ export class MockGymOSApi implements GymOSApi {
             revenueCollected: money(collected),
             newSales: sold.filter((m) => !m.previousMembershipId && !m.migration).length,
             renewals: sold.filter((m) => m.previousMembershipId).length,
-            leadsConverted: leads.filter((lead) => lead.ownerId === u.id && progressFactsByLead.get(lead.id)?.hasConversion).length,
+            // This month, like the other columns and the server.
+            leadsConverted: leads.filter((lead) => lead.ownerId === u.id && progressFactsByLead.get(lead.id)?.hasConversion && dayOf(this.db.activities.find((event) => event.leadId === lead.id && event.type === "lead_converted")?.occurredAt ?? lead.updatedAt) >= monthStart).length,
             followUpsCompleted: this.db.tasks.filter((t) => t.ownerId === u.id && t.status === "completed" && dayOf(t.completedAt ?? t.createdAt) >= monthStart).length,
             overdueFollowUps: 0,
           };
@@ -10387,6 +10396,12 @@ export class MockGymOSApi implements GymOSApi {
     return Boolean(this.db.paymentMethods.find((item) => item.key === method)?.affectsCashDrawer);
   }
 
+  /** Same rule as the server: each collected charge's discount once, none for refunds. */
+  private discountsOfCollections(payments: Array<T.Payment | T.RetailPayment>): number {
+    const chargeIds = new Set(payments.filter((p) => p.type === "payment" || p.type === "retail_sale").flatMap((p) => ("chargeId" in p && p.chargeId ? [p.chargeId] : [])));
+    return [...chargeIds].reduce((sum, id) => sum + (this.db.charges.find((c) => c.id === id)?.discount.amount ?? 0), 0);
+  }
+
   private shiftTotals(shift: T.CashShift): T.ShiftTotals {
     const inShift: Array<T.Payment | T.RetailPayment> = [...this.db.payments, ...this.db.retailSales.map((sale) => this.retailPaymentProjection(sale))].filter((p) => p.shiftId === shift.id && p.status !== "voided");
     const isCollection = (p: T.Payment | T.RetailPayment) => p.type === "payment" || p.type === "retail_sale";
@@ -10399,11 +10414,7 @@ export class MockGymOSApi implements GymOSApi {
       otherPayments: money(sum((p) => p.method === "other" && isCollection(p)), this.db.organization.currency),
       paymentCount: inShift.filter(isCollection).length,
       refundCount: inShift.filter((p) => p.type === "refund").length,
-      discountsTotal: money(
-        inShift
-          .map((p) => ("chargeId" in p ? this.db.charges.find((c) => c.id === p.chargeId)?.discount.amount ?? 0 : 0))
-          .reduce((s, d) => s + d, 0),
-      ),
+      discountsTotal: money(this.discountsOfCollections(inShift)),
       // Supplier cash leaves the drawer during the shift that funded it and
       // comes back during the shift that recorded the reversal, so both sides
       // stay truthful even when they happen in different shifts.
@@ -10507,10 +10518,7 @@ export class MockGymOSApi implements GymOSApi {
           };
         })
         .filter((row) => row.count > 0);
-      const discountsTotal = dayPayments
-        .filter(isCollection)
-        .map((p) => ("chargeId" in p ? this.db.charges.find((c) => c.id === p.chargeId)?.discount.amount ?? 0 : 0))
-        .reduce((s, d) => s + d, 0);
+      const discountsTotal = this.discountsOfCollections(dayPayments);
       const shifts = this.db.shifts.filter(
         (s) => s.branchId === query.branchId && todayISODate(TZ, new Date(s.openedAt)) === query.date,
       );
@@ -10625,6 +10633,7 @@ export class MockGymOSApi implements GymOSApi {
     if (queueCoverage.postedDriftCount > 0) warnings.add(`${queueCoverage.postedDriftCount} posted accounting ${queueCoverage.postedDriftCount === 1 ? "source posting no longer matches" : "source postings no longer match"} the current operational record (amount, currency, or branch changed after posting). Review the source queue and use an owner reversal plus a corrected posting where needed.`);
     if (membershipRevenueRecognition === "not_configured") warnings.add("Membership revenue recognition coverage is incomplete; deferred amounts remain unearned until the validated service schedule is posted.");
     if (depreciationCoverage === "not_configured") warnings.add("Fixed assets have incomplete depreciation coverage; affected assets remain gross until acquisition, date, cost, useful life, and lifecycle requirements are posted.");
+    if (range.branchId && this.accountingEntries.some((entry) => !entry.branchId && (entry.status === "posted" || entry.status === "reversed") && entry.postingDate <= range.toDate)) warnings.add("Amounts that do not belong to a branch are not counted in this view.");
     const policyVersions = [...new Map(this.accountingEntries
       .filter((entry) => (entry.status === "posted" || entry.status === "reversed") && entry.postingDate >= range.fromDate && entry.postingDate <= range.toDate && this.managementBranchVisible(entry.branchId, range.branchId) && entry.policyCode && entry.policyVersion)
       .map((entry) => [`${entry.policyCode}:${entry.policyVersion}`, { code: entry.policyCode!, version: entry.policyVersion! }])).values()];
@@ -11737,6 +11746,18 @@ export class MockGymOSApi implements GymOSApi {
     return this.respond(() => { this.requireExportAccess(organizationId); return this.exportJobs.map((job) => ({ ...job, content: Date.parse(job.expiresAt ?? "") > Date.now() ? job.content : undefined })); });
   }
 
+  fetchExportPart(input: import("@/lib/domain/qol").ExportPartInput): Promise<import("@/lib/domain/qol").ExportPart> {
+    const preview = this.previewExportTenant(input.organizationId);
+    if (preview) return preview.fetchExportPart(input);
+    // The preview keeps every file whole, so a part is the whole file.
+    return this.respond(() => {
+      this.requireExportAccess(input.organizationId);
+      const job = this.exportJobs.find((candidate) => candidate.id === input.jobId);
+      if (!job?.content) throw ApiError.of(ERR.NOT_FOUND, "This download is no longer available.");
+      return { content: job.content, rowCount: job.rowCount ?? 0, nextCursor: null };
+    });
+  }
+
   requestMemberPersonalDataExport(idempotencyKey: string, locale: "en" | "ar" = "en"): Promise<import("@/lib/domain/qol").ExportJob> {
     return this.respond(() => {
       const copy = makeExportCopy(locale);
@@ -11905,6 +11926,8 @@ export class MockGymOSApi implements GymOSApi {
       else if (event.action === "payment.refund") this.require("payments.refund");
       else if (event.action === "shift.close_variance") this.require("reconciliation.approve_variance");
       else throw ApiError.of(ERR.VALIDATION, "This audit event does not support approval review.");
+      const reviewSetting = this.approvalReviewSetting();
+      if (event.action !== "shift.close_variance" && reviewSetting.required && currentRole(this.db) !== "owner" && currentRole(this.db) !== reviewSetting.reviewerRole) throw ApiError.of(ERR.FORBIDDEN, "Another role reviews discounts and refunds at this gym.", { message: { key: "apiErrors.reviewedByAnotherRole" } });
       this.requireReason(input.note, "note");
       const before = { ...event.before, approvalStatus: "pending" as const };
       const after = { ...event.after, approvalStatus: input.decision };

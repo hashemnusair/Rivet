@@ -18,7 +18,7 @@ const ENGLISH = createTranslator("en");
 
 export function exportJobPresentation(job: ExportJob, now = Date.now(), t: TFunction = ENGLISH): ExportJobPresentation {
   const expired = job.expiresAt ? Date.parse(job.expiresAt) <= now : false;
-  const downloadable = Boolean(job.content) && !expired;
+  const downloadable = Boolean(job.content || job.inParts) && !expired;
   switch (job.status) {
     case "queued":
       return { label: t("staffTools.exports.status.queued"), variant: "neutral", download: "pending" };

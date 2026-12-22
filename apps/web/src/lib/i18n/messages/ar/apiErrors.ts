@@ -13,6 +13,7 @@ export const apiErrors: typeof EnApiErrors = {
   refundRenewalFirst: "ردّ الدفعة المقدمة قبل إلغاء هذا التجديد المجدول.",
   gymRulesInvalid: "يرجى التحقق من إعدادات الاشتراكات والاسترداد.",
   reviewerRoleInvalid: "يرجى اختيار دور يمكنه مراجعة الخصومات واسترداد المبالغ.",
+  reviewedByAnotherRole: "مراجعة الخصومات واسترداد المبالغ في هذا النادي مخصصة لدور آخر.",
   clearBalanceFirst: "يرجى تسجيل دفعة بالمبلغ المتبقي قبل إلغاء الاشتراك.",
   planCapacity: "تم الوصول إلى الحد المتاح في باقة {plan} ({limit}). اختر باقة أعلى أو اطلب من دعم RIVET زيادة السعة أو وفّر سعة متاحة للمتابعة.",
   paymentSettingsPartial: "تعذّر حفظ بعض إعدادات الدفعات.",
@@ -1244,5 +1245,6 @@ export const apiErrors: typeof EnApiErrors = {
   "challengeFailed": "تعذّر التأكد من أنك شخص حقيقي. يرجى الانتظار قليلًا ثم المحاولة مجددًا.",
   "challengeUnavailable": "تعذّر إجراء التحقق الأمني. يرجى المحاولة بعد دقيقة أو مراسلة RIVET عبر البريد الإلكتروني.",
   "noPaymentsAccess": "ليس لديك صلاحية لعرض المدفوعات.",
-  "approvalReviewChoice": "اختر ما إذا كانت الخصومات واسترداد المبالغ تحتاج إلى مراجعة."
+  "approvalReviewChoice": "اختر ما إذا كانت الخصومات واسترداد المبالغ تحتاج إلى مراجعة.",
+  "thisDownloadIsNoLongerAvailable": "هذا التنزيل لم يعد متاحًا."
 };

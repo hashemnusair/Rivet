@@ -1,11 +1,11 @@
 import { v, type Infer } from "convex/values";
-import { action, internalMutation, mutation, query } from "./_generated/server";
+import { action, internalMutation, mutation, query, type MutationCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { domainError, publicUserId, requirePlatformAdmin } from "./security";
 import { notifyPlatformAdmins } from "./notificationDelivery";
 import { enqueueOperationalEmail, queueOperatorAlert } from "./operationalEmail";
-import { applicantReceivedEmail, applicantReviewEmail, applicationInternalEmail, demoRequestInternalEmail, demoRequestReceivedEmail } from "./gymApplicationEmail";
+import { applicantFirstInvoiceReminderEmail, applicantReceivedEmail, applicantReviewEmail, applicationInternalEmail, demoRequestInternalEmail, demoRequestReceivedEmail } from "./gymApplicationEmail";
 import { systemMessage } from "../src/lib/i18n/system-messages";
 import { enforcePublicRateLimit, privacyFingerprint, tryPromoCheckBudget, tryPublicRateLimit } from "./publicAbuse";
 import { checkPromo } from "./platformCommerce";
@@ -638,6 +638,99 @@ const UNPROVISIONED_APPROVAL_ALERT_MS = 4 * 60 * 60 * 1000;
 /** Most applications one hourly pass may alert about, so a backlog cannot flood the inbox. */
 const UNPROVISIONED_APPROVAL_ALERTS_PER_RUN = 20;
 
+/** A first invoice still unpaid this long after approval gets one reminder. */
+const FIRST_INVOICE_REMINDER_MS = 14 * 24 * 60 * 60 * 1000;
+/** Most applications one hourly pass looks at. */
+const FIRST_INVOICE_CHECKS_PER_RUN = 25;
+
+/**
+ * Owner decision (ONB-09): 14 days after approval, a gym whose first invoice
+ * is still unpaid gets one reminder email, and the operators one alert. Nothing
+ * is cancelled, deleted or released. A payment waiting for RIVET to check it is
+ * looked at again later. An application is marked once nothing is left to do,
+ * so each pass reads only the ones still open.
+ */
+async function remindUnpaidFirstInvoices(ctx: MutationCtx, now: number): Promise<void> {
+  const candidates = await ctx.db.query("gymApplications").withIndex("by_first_invoice_follow_up", (q) =>
+    q.eq("status", "approved").eq("provisioningStatus", "completed").eq("firstInvoiceFollowUpAt", undefined).lte("reviewedAt", now - FIRST_INVOICE_REMINDER_MS))
+    .take(FIRST_INVOICE_CHECKS_PER_RUN);
+  for (const application of candidates) {
+    const organization = application.provisionedOrganizationId
+      ? await ctx.db.query("organizations").withIndex("by_public_id", (q) => q.eq("publicId", application.provisionedOrganizationId!)).unique()
+      : null;
+    const done = () => ctx.db.patch(application._id, { firstInvoiceFollowUpAt: now });
+    if (!organization || organization.status !== "pending_payment" || organization.archivedAt !== undefined) { await done(); continue; }
+    const rows = await ctx.db.query("domainRecords").withIndex("by_organization_type", (q) => q.eq("organizationId", organization._id).eq("entityType", "platformInvoice")).take(50);
+    const invoice = rows.find((row) => {
+      const value = row.data as Record<string, unknown>;
+      return value.firstPayment === true && value.status !== "void";
+    });
+    if (!invoice) continue;
+    const value = invoice.data as Record<string, unknown>;
+    if (!["open", "past_due", "failed"].includes(String(value.status))) { await done(); continue; }
+    // The owner says they paid and RIVET has not answered: not their turn.
+    if ((value.paymentClaim as { status?: unknown } | undefined)?.status === "submitted") continue;
+
+    const email = applicantFirstInvoiceReminderEmail({
+      gymName: application.gymName,
+      ownerName: application.ownerName,
+      invoiceNumber: invoice.publicId,
+      amountMinor: typeof value.amountMinor === "number" ? value.amountMinor : 0,
+      currency: typeof value.currency === "string" ? value.currency : organization.currency,
+      dueAt: typeof value.dueAt === "string" ? value.dueAt : undefined,
+      siteUrl: process.env.RIVET_SITE_URL,
+      timeZone: organization.timezone,
+    }, application.language ?? "en");
+    // The invoice-reminder kind is required mail, so it does not wait for the
+    // gym's own email settings.
+    await enqueueOperationalEmail(ctx, {
+      organizationId: organization._id,
+      kind: "platform_invoice_reminder",
+      templateVersion: "first-invoice-reminder-v1",
+      language: application.language ?? "en",
+      recipientReference: application.publicId,
+      recipientEmail: application.email,
+      relatedEntityType: "platform_invoice",
+      relatedEntityPublicId: invoice.publicId,
+      subject: email.subject,
+      html: email.html,
+      text: email.text,
+      dedupeKey: `first-invoice-reminder:${application.publicId}`,
+    });
+    await notifyPlatformAdmins(ctx, {
+      organizationId: organization._id,
+      kind: "platform_first_invoice_unpaid",
+      title: "A new gym has not paid its first invoice",
+      body: `${application.gymName} · ${invoice.publicId}`,
+      titleMessage: systemMessage("communicationCompletion.notifications.firstInvoiceUnpaidTitle"),
+      bodyMessage: systemMessage("communicationCompletion.notifications.facts2", { a: application.gymName, b: invoice.publicId }),
+      href: `/platform/billing?invoice=${invoice.publicId}`,
+      dedupeKey: `first-invoice-unpaid:${application.publicId}`,
+    });
+    await queueOperatorAlert(ctx, {
+      kind: "platform_first_invoice_unpaid_internal",
+      dedupeKey: `first-invoice-unpaid-internal:${application.publicId}`,
+      subject: `First invoice not paid · ${application.gymName}`,
+      headline: "A new gym has not paid its first invoice",
+      paragraphs: [
+        `${application.gymName} was approved more than 14 days ago and the first invoice is still unpaid. The owner was sent one reminder.`,
+        "Nothing is cancelled or released. Contact the owner if needed.",
+      ],
+      rows: [
+        { label: "Gym", value: application.gymName, strong: true },
+        { label: "Owner email", value: application.email, mono: true },
+        { label: "Phone", value: application.contactNumber, mono: true },
+        { label: "Invoice", value: invoice.publicId, mono: true },
+      ],
+      consolePath: `/platform/billing?invoice=${invoice.publicId}`,
+      buttonLabel: "Open the invoice",
+      relatedEntityType: "platform_invoice",
+      relatedEntityPublicId: invoice.publicId,
+    });
+    await done();
+  }
+}
+
 /**
  * Approving an application only sends the applicant "approved"; the operator
  * sets the gym up in a separate step (a documented choice, docs/05). Nothing
@@ -692,6 +785,8 @@ export const alertUnprovisionedApprovals = internalMutation({
         relatedEntityPublicId: row.publicId,
       });
     }
+    // The same hourly pass follows up first invoices left unpaid.
+    await remindUnpaidFirstInvoices(ctx, now);
     return { alerted: stale.length };
   },
 });
@@ -736,7 +831,7 @@ export const submit = action({
       return { applicationId: crypto.randomUUID(), status: "pending", notificationStatus: "pending", submittedAt: new Date().toISOString(), duplicate: false };
     }
     // Mandatory when TURNSTILE_SECRET_KEY is set; nothing happens otherwise.
-    await requireChallenge(challengeToken);
+    await requireChallenge(ctx, challengeToken);
     const created = await ctx.runMutation(internal.gymApplications.create, args);
     if ("platformBusy" in created) {
       // The form shows "temporarily unavailable, email RIVET".

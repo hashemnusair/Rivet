@@ -15,12 +15,42 @@ As of 19 December 2026 this is the go/no-go list. The [review](launch-review/202
 - [ ] **Billing owner, before enabling cards** · Exercise Polar sandbox renewal timing, plan changes, failures and duplicate handling. Confirm a single authorized pilot payment reconciles before broad rollout. [Billing review](launch-review/2026-12-19/SUB.md)
 - [ ] **Product owner, before enabling AI** · Approve budgets and complete live acceptance. Keep disabled pending sign-off. [AI backlog](13_PRODUCT_AND_OPERATIONS_TODO.md)
 
+## Release order (current rule)
+
+This is the one current statement of the rule. Older dated sections below are history.
+
+1. **The Convex backend is released first, the frontend second.** The backend is released by hand with `pnpm convex:deploy -- --yes` (review the guarded dry run first). Release it before the commit that needs it reaches `main`.
+2. **A push to `main` deploys the frontend to Production** (since 29 October 2026). It does not wait for CI and it does not deploy Convex.
+3. **After the deploy, run `pnpm --filter web check:live`.** It checks the main live pages for server errors and asks `/api/health` whether the backend is the one this web build expects. It fails on `backend_behind`.
+
+The order check only works if a commit whose web app needs a new Convex function or field also raises `BACKEND_VERSION` in `apps/web/src/lib/release/backend-version.ts`.
+
+## Operator tasks
+
+**In the console, no developer needed:**
+
+| Task | Where |
+|---|---|
+| Resend the owner invitation, or correct a wrong owner email, while it is still pending | Applications, open the application |
+| Archive a gym (locks it out) and restore it | Gyms, open the gym. Archived gyms are listed at the bottom of Gyms |
+| Waive the reactivation fee on an unpaid invoice | Billing, the invoice's menu |
+| Clear a card payment marked for checking | Billing, the card payments to check |
+
+**Still needs a developer.** Follow the secret-safe rules in `AGENTS.md` for every command. Try each step on a non-Production deployment first.
+
+| Task | How | Who | Record |
+|---|---|---|---|
+| Delete a gym on request | `apps/web/convex/tenantPurge.ts`, using the [purge procedure](#fresh-start-removing-the-production-test-gyms-14-september-2026). Archive the gym and take a `convex export` first. The owner runs the destructive step, never an agent. | Developer with the owner present | Archive reason in the activity log, and the saved export |
+| Give or remove operator access | Internal function `seed:grantPlatformAdmin` from the Convex dashboard (`platformAdmin: false` removes it). Then set the person's second factor in Clerk, and update `RIVET_OPERATOR_EMAILS` if it is used. | Developer with the owner's approval | Who and when, in the owner handoff |
+| Export one gym's data when its owner cannot sign in | A gym owner who can sign in exports from the app. Otherwise take a `convex export` and filter it by that organization offline. | Developer | Who received the file |
+| Repair an owner membership the console cannot | Internal function `accessMaintenance:repairApprovedOwnerMembership` | Developer | Audit event on the application |
+
 ## Verifying the December launch changes
 
 These steps apply to the new build. They do not certify the currently deployed release.
 
 1. After the backup check, confirm the intended revision passed CI and review the guarded Convex dry run for schema and index changes. Release the backend first. Wait for indexes to finish building before switching traffic to a client that needs them. On the web release, check `/api/health` for `deployOrder: in_step`. A healthy HTTP response with `backend_behind` still requires a release correction.
-2. In the provider dashboard, preserve the existing approved operational email kinds. Confirm that `RIVET_OPERATIONAL_EMAIL_GLOBAL_TYPES` includes `demo_request_internal`, `demo_request_received_applicant`, `platform_payment_submitted_internal`, `platform_provisioning_failed_internal` and `platform_approval_unprovisioned_internal` for the corresponding notifications. `demo_request_received_applicant` is limited in code: at most one acknowledgement per inbox per day and 40 a day in total (the constant `DEMO_ACKNOWLEDGEMENTS_PER_DAY` in `convex/gymApplications.ts`, which the owner may change). Past a limit the demo request is still saved and the operator is still notified; only the visitor's email is skipped. Review the monitored `RIVET_APPLICATION_RECIPIENTS` inbox and the optional `RIVET_PAYMENT_RECIPIENTS` override. The override routes all three operator alerts. A queued record marked suppressed does not reach an inbox. Check configuration **names only** from the CLI using `pnpm convex:env:names -- --prod`.
+2. In the provider dashboard, preserve the existing approved operational email kinds. Confirm that `RIVET_OPERATIONAL_EMAIL_GLOBAL_TYPES` includes `demo_request_internal`, `demo_request_received_applicant`, `platform_payment_submitted_internal`, `platform_provisioning_failed_internal`, `platform_approval_unprovisioned_internal` and `platform_first_invoice_unpaid_internal` for the corresponding notifications. `demo_request_received_applicant` is limited in code: at most one acknowledgement per inbox per day and 40 a day in total (the constant `DEMO_ACKNOWLEDGEMENTS_PER_DAY` in `convex/gymApplications.ts`, which the owner may change). Past a limit the demo request is still saved and the operator is still notified; only the visitor's email is skipped. Review the monitored `RIVET_APPLICATION_RECIPIENTS` inbox and the optional `RIVET_PAYMENT_RECIPIENTS` override. The override routes all four operator alerts. A queued record marked suppressed does not reach an inbox. Check configuration **names only** from the CLI using `pnpm convex:env:names -- --prod`.
 3. In an isolated environment, verify one demo confirmation, its internal copy, a payment notice, and a provisioning failure alert with controlled inboxes. Retry each request and check for duplicate mail and notifications. Confirm approved templates, language, actual delivery and callback status. In the original signup tab, amend a pending plan. In a fresh session, confirm the same contact details cannot change it or disclose its plan.
 4. Add a second uptime monitor for `/api/health/jobs` and send a test alert to both designated responders. Confirm that billing has run at least once and email delivery is enabled where expected. A deliberately disabled job can report HTTP 200. Investigate `never_run` or `stale` in the billing cron, `failing` in the platform audit under `subscription.reconcile.failed`, and `backlog` in the operational email queue. Check the next scheduled run after resolving the cause. Never replay a payment to clear an alert.
 5. Verify webhook delivery and suppression in the provider dashboard separately. The queue check cannot establish that callbacks are arriving. Decide on an error reporting service, confirm redaction with a synthetic event and record the responder, alert time and acknowledgement in [CURRENT_STATE](../CURRENT_STATE.md).
@@ -39,7 +69,7 @@ Steps for the owner:
 2. Set `NEXT_PUBLIC_TURNSTILE_SITE_KEY` in Vercel (Production). Set the site key first, so the widget is never missing while the check is on.
 3. Set `TURNSTILE_SECRET_KEY` in the Convex Production dashboard. Never through chat, a shell command or a file in the repository. Check with `pnpm convex:env:names -- --prod` (names only).
 4. Redeploy the frontend, and the backend if it has not been released since this change (`pnpm convex:deploy -- --yes`).
-5. Submit one test application and one demo request on the live site. Both should succeed. If the check cannot be reached, the forms refuse with "try again or email RIVET" (they fail closed).
+5. Submit one test application and one demo request on the live site. Both should succeed. If the check cannot be reached, the forms refuse with "try again or email RIVET" (they fail closed). When the server cannot verify with Cloudflare, operators get a console notification (at most one an hour) and the Convex log shows `[rivet.public_challenge]`. A widget that never loads in the visitor's browser raises no alert; the visitor is told to reload or email RIVET. To switch the check off in an incident, remove `TURNSTILE_SECRET_KEY` in the Convex dashboard.
 
 The secret is read only inside `convex/publicChallenge.ts` and sent only to Cloudflare. The browser token is the only visitor data sent. The Content-Security-Policy already allows `https://challenges.cloudflare.com`.
 

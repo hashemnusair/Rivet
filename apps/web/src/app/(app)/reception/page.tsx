@@ -877,6 +877,9 @@ function VerdictPanel({
   const Icon = verdict.icon;
   const visiting = "entryOnly" in member;
   const outstanding = visiting ? undefined : member.outstanding;
+  // The server sends zero to roles that may not see money; a zero balance would read as "nothing owed".
+  const { can } = usePermissions();
+  const canSeeMoney = can("payments.collect") || can("reports.financial.read");
   const hasBalance = (outstanding?.amount ?? 0) > 0;
   const meaningfulCodes = reasonCodes.filter((c) => c !== "OK" && !(duplicateScan && c === "DUPLICATE_SCAN"));
   const shownMessage = duplicateScan && lastAcceptedCheckIn
@@ -935,12 +938,12 @@ function VerdictPanel({
             mono
             muted={membership?.remainingVisits == null}
           />
-          <Cell
+          {canSeeMoney ? <Cell
             label={t("members.list.columns.balance")}
             value={f.money(outstanding)}
             mono
             tone={hasBalance ? "warn" : undefined}
-          />
+          /> : null}
         </dl> : null}
       </div>
 

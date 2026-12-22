@@ -92,6 +92,33 @@ export function buildSectionedCsvDocument(input: {
   return `${UTF8_BOM}${csvRows(rows, input.locale)}\r\n`;
 }
 
+/**
+ * Joins the parts of one large download into a single file: the first part's
+ * opening lines and headings, then every part's rows. Each part is a complete
+ * CSV document whose opening lines end with an empty line.
+ */
+export function mergeCsvParts(parts: ReadonlyArray<{ content: string; rowCount: number }>): string {
+  const [first] = parts;
+  if (!first) return "";
+  const total = parts.reduce((sum, part) => sum + part.rowCount, 0);
+  if (total === 0) return first.content;
+  const rowsStart = (content: string) => content.indexOf("\r\n", content.indexOf("\r\n\r\n") + 4) + 2;
+  const head = first.content.slice(0, rowsStart(first.content)).replace(`,${first.rowCount}\r\n\r\n`, `,${total}\r\n\r\n`);
+  return head + parts.filter((part) => part.rowCount > 0).map((part) => part.content.slice(rowsStart(part.content))).join("");
+}
+
+/** Asks for one part after another until the last, then joins them. */
+export async function collectCsvParts(fetchPart: (cursor: string | undefined) => Promise<{ content: string; rowCount: number; nextCursor: string | null }>): Promise<{ content: string; rowCount: number }> {
+  const parts: Array<{ content: string; rowCount: number }> = [];
+  let cursor: string | undefined;
+  do {
+    const part = await fetchPart(cursor);
+    parts.push(part);
+    cursor = part.nextCursor ?? undefined;
+  } while (cursor !== undefined);
+  return { content: mergeCsvParts(parts), rowCount: parts.reduce((sum, part) => sum + part.rowCount, 0) };
+}
+
 export function formatExportDateTime(value: string | number | Date | undefined, timeZone: string, locale: Locale = "en"): string {
   if (value === undefined || value === "") return "";
   if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)) return value;

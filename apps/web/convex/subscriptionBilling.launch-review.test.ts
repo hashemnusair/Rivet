@@ -248,6 +248,14 @@ describe("a gym suspended through whole terms starts a new term when it pays (SU
     expect((await invoices(t)).get("INV-OLD-C")).toMatchObject({ status: "open" });
   });
 
+  it("leaves an older renewal invoice whose card charge waits for review alone", async () => {
+    const t = convexTest(schema, modules);
+    const boundary = Date.now() - 10 * DAY_MS;
+    await seedGym(t, { status: "suspended", plan: "Pro", boundary, invoices: [renewal("INV-OLD-R", boundary - 30 * DAY_MS, boundary, { cardReview: { orderId: "o1", amountMinor: 100, currency: "USD", reason: "amount_mismatch", at: iso(boundary) } }), renewal("INV-NEW", boundary, boundary + 30 * DAY_MS)] });
+    await t.withIdentity({ subject: "clerk-admin-sub" }).mutation(api.domain.mutate, operation("platform.invoice.payment", { invoiceId: "INV-NEW", reference: "BANK-5", reason: "Checked bank transfer" }));
+    expect((await invoices(t)).get("INV-OLD-R")).toMatchObject({ status: "open" });
+  });
+
   it("card payment reactivates the same way", async () => {
     const t = convexTest(schema, modules);
     vi.stubEnv("RIVET_CARD_PAYMENTS_ENABLED", "1");

@@ -50,6 +50,24 @@ export async function memberVisitsReady(ctx: QueryCtx | MutationCtx): Promise<bo
 }
 
 /**
+ * Deletes in-app notices whose expiry has passed. They are already hidden from
+ * their reader; notices without an expiry are kept. One batch per run.
+ */
+export const purgeExpiredNotifications = internalMutation({
+  args: {},
+  returns: v.number(),
+  handler: async (ctx) => {
+    const now = Date.now();
+    const rows = await ctx.db.query("operationalNotifications")
+      .withIndex("by_expiry", (q) => q.gt("expiresAt", 0).lte("expiresAt", now))
+      .take(BATCH_SIZE);
+    for (const row of rows) await ctx.db.delete(row._id);
+    if (rows.length === BATCH_SIZE) await ctx.scheduler.runAfter(0, internal.qolMaintenance.purgeExpiredNotifications, {});
+    return rows.length;
+  },
+});
+
+/**
  * Removes expired downloadable CSV bodies while retaining export metadata for
  * the operator's history. The body is the sensitive and potentially large
  * portion; the audit-safe status, filters, counts and filename remain.

@@ -28,6 +28,8 @@ it("mock routes submitted renewals to review and retains enforcement clocks on r
   expect((await api.reconcilePlatformSubscriptions(threshold + DAY_MS)).suspended).toBe(0);
   expect((await api.getPlatformSnapshot()).auditEvents.filter(event => event.action === "subscription.payment_review_required")).toHaveLength(1);
   await api.rejectPlatformInvoicePayment({ invoiceId: invoice.id, reason: "No transfer" });
-  expect((await api.reconcilePlatformSubscriptions(threshold)).suspended).toBe(1);
+  // Sent back after the stop date (day 40): 3 days to send the details again.
+  expect((await api.reconcilePlatformSubscriptions(now + 43 * DAY_MS - 1)).suspended).toBe(0);
+  expect((await api.reconcilePlatformSubscriptions(now + 43 * DAY_MS)).suspended).toBe(1);
   expect(invoice.dueAt).toBe(dueAt);
 });

@@ -83,7 +83,7 @@ export const PERMISSION_LABELS: Record<Permission, { label: string; hint: string
   "pt.reports.read": { label: "View PT reports", hint: "See PT sales and delivery reports" },
 };
 
-export const PERMISSION_CATALOG_VERSION = 2;
+export const PERMISSION_CATALOG_VERSION = 3;
 
 const ALL: Permission[] = [...PERMISSIONS];
 
@@ -104,6 +104,7 @@ const SALESPERSON: Permission[] = [
 
 const RECEPTIONIST: Permission[] = [
   "members.read",
+  "members.write",
   "memberships.sell",
   "payments.collect",
   "reconciliation.open_shift",
@@ -114,12 +115,19 @@ const RECEPTIONIST: Permission[] = [
 
 const TRAINER: Permission[] = ["members.read", "pt.schedule.self", "pt.outcome.self"];
 
-const LEGACY_COMPATIBILITY_PERMISSIONS: Partial<Record<RoleKey, Permission[]>> = {
-  manager: ["operations.manage", "accounting.post", "pt.manage", "pt.book_for_member", "pt.schedule.self", "pt.outcome.self", "pt.refund", "pt.reports.read"],
-  salesperson: ["pt.book_for_member"],
-  receptionist: ["pt.book_for_member"],
-  trainer: ["pt.schedule.self", "pt.outcome.self"],
-};
+/** Additions restored for role rows saved before each version. Same list on the server. */
+const COMPATIBILITY_ADDITIONS: Array<{ version: number; roles: Partial<Record<RoleKey, Permission[]>> }> = [
+  {
+    version: 2,
+    roles: {
+      manager: ["operations.manage", "accounting.post", "pt.manage", "pt.book_for_member", "pt.schedule.self", "pt.outcome.self", "pt.refund", "pt.reports.read"],
+      salesperson: ["pt.book_for_member"],
+      receptionist: ["pt.book_for_member"],
+      trainer: ["pt.schedule.self", "pt.outcome.self"],
+    },
+  },
+  { version: 3, roles: { receptionist: ["members.write"] } },
+];
 
 export const ROLE_LABELS: Record<RoleKey, string> = {
   owner: "Owner",
@@ -143,7 +151,7 @@ export function defaultRoleDefinitions(): RoleDefinition[] {
     ["owner", "Owner", "Full access to every branch, setting and report.", ALL],
     ["manager", "Manager", "Operational control: sales, finance, reconciliation, audit.", MANAGER],
     ["salesperson", "Sales", "Leads, pipeline, member sales and collections within limits.", SALESPERSON],
-    ["receptionist", "Reception", "Front desk: lookup, check-in, collect, open/close own shift.", RECEPTIONIST],
+    ["receptionist", "Reception", "Front desk: lookup, add members, check-in, collect, open/close own shift.", RECEPTIONIST],
     ["trainer", "Trainer", "Read-only member directory for coaching context.", TRAINER],
   ];
   return defs.map(([key, label, description, permissions]) => ({
@@ -162,10 +170,9 @@ export function effectiveRolePermissions(role: RoleKey, configured?: string[], c
   const base = configured
     ? configured.filter((permission): permission is Permission => PERMISSIONS.includes(permission as Permission))
     : (defaultRoleDefinitions().find((definition) => definition.key === role)?.permissions ?? []);
-  if (configured && (catalogVersion ?? 0) < PERMISSION_CATALOG_VERSION) {
-    return [...new Set([...base, ...(LEGACY_COMPATIBILITY_PERMISSIONS[role] ?? [])])];
-  }
-  return base;
+  if (!configured) return base;
+  const additions = COMPATIBILITY_ADDITIONS.filter((entry) => (catalogVersion ?? 0) < entry.version).flatMap((entry) => entry.roles[role] ?? []);
+  return additions.length ? [...new Set([...base, ...additions])] : base;
 }
 
 export function hasPermission(userPermissions: string[], permission: Permission): boolean {

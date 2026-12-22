@@ -16,6 +16,11 @@ describe("exportJobPresentation", () => {
     expect(exportJobPresentation(job({}), NOW)).toEqual({ label: "Expired", variant: "outline", download: "expired" });
   });
 
+  it("offers a large file collected in parts until it expires", () => {
+    expect(exportJobPresentation(job({ inParts: true, expiresAt: "2026-09-06T05:00:00.000Z" }), NOW).download).toBe("ready");
+    expect(exportJobPresentation(job({ inParts: true, expiresAt: "2026-09-05T05:00:00.000Z" }), NOW).download).toBe("expired");
+  });
+
   it("distinguishes pending, partial, failed and cancelled work", () => {
     expect(exportJobPresentation(job({ status: "queued" }), NOW)).toMatchObject({ label: "Waiting", download: "pending" });
     expect(exportJobPresentation(job({ status: "running" }), NOW)).toMatchObject({ label: "Preparing", download: "pending" });

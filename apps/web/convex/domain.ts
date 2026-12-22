@@ -148,6 +148,12 @@ const PLATFORM_APPLICATION_WORKLOAD_CAP = 2000;
 const PLATFORM_VIEW_ENTITY_TYPE = "platform_gym_view";
 const PLATFORM_VIEW_DEDUPE_MS = 10 * 60_000;
 const PLATFORM_AUDIT_SCAN_LIMIT = 1000;
+/** The newest support cases the console lists. Cases that are not resolved are read separately, whatever their age. */
+export const PLATFORM_SUPPORT_CASE_LIST_LIMIT = 500;
+/** The newest members one gym's operator page lists, and the most payment rows it counts. */
+export const PLATFORM_GYM_MEMBER_LIST_LIMIT = 500;
+export const PLATFORM_GYM_PAYMENT_COUNT_LIMIT = 4000;
+const PLATFORM_GYM_ACTIVITY_LIMIT = 500;
 const PLATFORM_AUDIT_PAGE_SIZE = 50;
 const TZ_FALLBACK = "Asia/Amman";
 const JOD = "JOD";
@@ -296,7 +302,7 @@ const GYM_CONTROLLED_OPERATIONAL_EMAIL_KINDS = ["trial_request_confirmation", "t
 function isGymControlledEmailKind(kind: string): boolean {
   return (GYM_CONTROLLED_OPERATIONAL_EMAIL_KINDS as readonly string[]).includes(kind);
 }
-const MANDATORY_PLATFORM_EMAIL_KINDS = ["support_acknowledgement", "support_reply", "support_resolved", "platform_invoice_issued", "platform_invoice_reminder", "platform_invoice_paid", "platform_invoice_past_due", "platform_payment_returned", "platform_card_payment_failed", "platform_subscription_suspended", "platform_subscription_cancelled", "subscription_agreement_signed", "subscription_agreement_countersigned", "subscription_agreement_copy"] as const;
+const MANDATORY_PLATFORM_EMAIL_KINDS = ["support_acknowledgement", "support_reply", "support_resolved", "platform_invoice_issued", "platform_invoice_reminder", "platform_invoice_paid", "platform_invoice_past_due", "platform_payment_returned", "platform_card_payment_failed", "platform_card_renewal_reminder", "platform_subscription_suspended", "platform_subscription_cancelled", "subscription_agreement_signed", "subscription_agreement_countersigned", "subscription_agreement_copy"] as const;
 
 function data(value: unknown): Data {
   return value && typeof value === "object" && !Array.isArray(value) ? (value as Data) : {};
@@ -775,12 +781,32 @@ function platformSubscriptionSnapshot(
   };
 }
 
-async function supportCaseView(ctx: ReadContext, record: DomainRecord): Promise<Data> {
-  const value = data(record.data);
-  const messages = (await ctx.db
+async function supportMessageRows(ctx: ReadContext, organizationId: Id<"organizations">): Promise<DomainRecord[]> {
+  return await ctx.db
     .query("domainRecords")
-    .withIndex("by_organization_type", (q) => q.eq("organizationId", record.organizationId).eq("entityType", "supportMessage"))
-    .collect())
+    .withIndex("by_organization_type", (q) => q.eq("organizationId", organizationId).eq("entityType", "supportMessage"))
+    .collect();
+}
+
+/**
+ * The console's support list: the newest cases, plus every case that is not
+ * resolved however old it is. The status ranges are the two sides of
+ * "resolved" in the index, so no status is missed.
+ */
+async function platformSupportCaseRows(ctx: ReadContext): Promise<DomainRecord[]> {
+  const [before, after, newest] = await Promise.all([
+    ctx.db.query("domainRecords").withIndex("by_message_due", (q) => q.eq("entityType", "supportCase").lt("data.status", "resolved")).take(PLATFORM_SUPPORT_CASE_LIST_LIMIT),
+    ctx.db.query("domainRecords").withIndex("by_message_due", (q) => q.eq("entityType", "supportCase").gt("data.status", "resolved")).take(PLATFORM_SUPPORT_CASE_LIST_LIMIT),
+    ctx.db.query("domainRecords").withIndex("by_entity_type", (q) => q.eq("entityType", "supportCase")).order("desc").take(PLATFORM_SUPPORT_CASE_LIST_LIMIT),
+  ]);
+  return [...new Map([...before, ...after, ...newest].map((row) => [row._id, row])).values()]
+    .sort((left, right) => left._creationTime - right._creationTime);
+}
+
+/** `rows` are the gym's support messages when the caller already read them. */
+async function supportCaseView(ctx: ReadContext, record: DomainRecord, rows?: DomainRecord[]): Promise<Data> {
+  const value = data(record.data);
+  const messages = (rows ?? await supportMessageRows(ctx, record.organizationId))
     .map((message): Data => ({ id: message.publicId, ...data(message.data) }))
     .filter((message) => stringValue(message.caseId) === record.publicId)
     .sort((left, right) => stringValue(left.createdAt).localeCompare(stringValue(right.createdAt)));
@@ -1146,12 +1172,13 @@ export async function settlePlatformInvoicePayment(ctx: MutationCtx, input: {
     if (restartsAfterSuspension) {
       // Older unpaid renewal invoices for the terms the gym was suspended
       // through are not chased: the new term replaces them. An invoice with a
-      // submitted payment claim is left for an operator to confirm or return.
+      // submitted payment claim or a card review is left for an operator.
       const originalStart = validTimestamp(stringValue(current.periodStart)) ?? periodEndTimestamp;
       const skipped = await ctx.db.query("domainRecords").withIndex("by_organization_type", (q) => q.eq("organizationId", organization._id).eq("entityType", "platformInvoice")).collect();
       for (const row of skipped) {
         const invoice = data(row.data);
-        if (row.publicId === invoiceId || !["draft", "open", "past_due", "failed"].includes(stringValue(invoice.status)) || !stringValue(invoice.cycleKey).startsWith("subscription:") || submittedPayment(invoice)) continue;
+        // A card charge waiting for review is money taken: an operator decides that one.
+        if (row.publicId === invoiceId || !["draft", "open", "past_due", "failed"].includes(stringValue(invoice.status)) || !stringValue(invoice.cycleKey).startsWith("subscription:") || submittedPayment(invoice) || invoice.cardReview) continue;
         if ((validTimestamp(stringValue(invoice.periodStart)) ?? Infinity) >= originalStart) continue;
         await ctx.db.patch(row._id, { data: { ...invoice, status: "void", voidedAt: now, updatedAt: now }, updatedAt: Date.now() });
         await audit({ action: "invoice.void", entityType: "platform_invoice", entityPublicId: row.publicId, entityLabel: row.publicId, summary: "Voided a renewal invoice for a term the gym was suspended through; its payment starts a new term today", reason, before: { status: invoice.status }, after: { status: "void" } });
@@ -1625,6 +1652,21 @@ async function recordsOfMember(ctx: ReadContext, organizationId: Id<"organizatio
   // check-in, a new profile) from scanning the gym's whole history.
   return (await ctx.db.query("domainRecords").withIndex("by_organization_member_type", (q) => q.eq("organizationId", organizationId).eq("memberPublicId", undefined).eq("entityType", entityType)).collect())
     .filter((record) => optionalString(data(record.data).memberId) === memberPublicId);
+}
+
+/**
+ * Every record of these members: the keyed ones, plus the older rows saved
+ * without a member key, even when a member has both. Only unkeyed rows are read
+ * beyond these members', never the gym's whole history.
+ */
+async function allRecordsOfMembers(ctx: ReadContext, organizationId: Id<"organizations">, memberIds: readonly string[], entityType: string): Promise<DomainRecord[]> {
+  const ids = new Set(memberIds);
+  const read = (key: string | undefined) => ctx.db
+    .query("domainRecords")
+    .withIndex("by_organization_member_type", (q) => q.eq("organizationId", organizationId).eq("memberPublicId", key).eq("entityType", entityType))
+    .collect();
+  const [keyed, unkeyed] = await Promise.all([Promise.all([...ids].map(read)), read(undefined)]);
+  return [...keyed.flat(), ...unkeyed.filter((record) => ids.has(stringValue(data(record.data).memberId)))];
 }
 
 async function recordsOfLead(ctx: ReadContext, organizationId: Id<"organizations">, leadPublicId: string, entityType: string): Promise<DomainRecord[]> {
@@ -3045,12 +3087,14 @@ async function toMemberSummary(ctx: ReadContext, actor: ActorContext, value: Dat
  * 100-member page fan out into hundreds of Convex queries and made navigation
  * feel frozen on larger gyms.
  */
-async function toMemberSummaries(ctx: ReadContext, actor: ActorContext, values: Data[]): Promise<Data[]> {
+async function toMemberSummaries(ctx: ReadContext, actor: ActorContext, values: Data[], options: { perMember?: boolean } = {}): Promise<Data[]> {
   const identityIds = values.flatMap((value) => [stringValue(value.id), ...arrayValue(value.mergedMemberIds).map(String)]);
+  // One page of an export reads those members' records, not the whole gym's.
+  const ownRecords = async (entityType: string) => (await allRecordsOfMembers(ctx, actor.organization._id, identityIds, entityType)).filter((record) => inActorScope(actor, record));
   const [memberships, plans, charges, visits] = await Promise.all([
-    membershipRecords(ctx, actor),
+    options.perMember ? ownRecords("membership") : membershipRecords(ctx, actor),
     recordsOf(ctx, actor, "plan"),
-    canReadMemberMoney(actor) ? chargeRecords(ctx, actor) : Promise.resolve([]),
+    !canReadMemberMoney(actor) ? Promise.resolve([]) : options.perMember ? ownRecords("charge") : chargeRecords(ctx, actor),
     lastVisitByMember(ctx, actor, identityIds, true),
   ]);
   const today = todayIn(actor.organization.timezone || TZ_FALLBACK);
@@ -3365,13 +3409,18 @@ async function toLeadSummary(ctx: ReadContext, actor: ActorContext, value: Data)
  * maps once per page instead; detail/mutation paths still use the focused
  * mapper above.
  */
-async function toLeadSummaries(ctx: ReadContext, actor: ActorContext, values: Data[]): Promise<Data[]> {
+async function toLeadSummaries(ctx: ReadContext, actor: ActorContext, values: Data[], options: { perLead?: boolean } = {}): Promise<Data[]> {
+  // One page of an export reads those leads' records, not the whole gym's.
+  const ownRecords = async (entityType: string) => (await Promise.all(values.map((value) => ctx.db.query("domainRecords")
+    .withIndex("by_organization_lead_type", (q) => q.eq("organizationId", actor.organization._id).eq("leadPublicId", stringValue(value.id)).eq("entityType", entityType))
+    .collect()))).flat().filter((record) => inActorScope(actor, record));
   const [branches, memberships, timelineRecords, offerRecords, trialBookingRecords] = await Promise.all([
     ctx.db.query("branches").withIndex("by_organization", (q) => q.eq("organizationId", actor.organization._id)).collect(),
     ctx.db.query("organizationMemberships").withIndex("by_organization", (q) => q.eq("organizationId", actor.organization._id)).collect(),
     // Only events linked to a lead matter here; the member timeline is most of it.
-    leadLinkedTimeline(ctx, actor),
-    recordsOf(ctx, actor, "offer"),
+    options.perLead ? ownRecords("timeline") : leadLinkedTimeline(ctx, actor),
+    options.perLead ? ownRecords("offer") : recordsOf(ctx, actor, "offer"),
+    // Public trial bookings are stored without the lead key, so all are read.
     recordsOf(ctx, actor, "trialBooking"),
   ]);
   const branchNames = new Map(branches.map((branch) => [publicBranchId(branch), branch.name]));
@@ -4914,9 +4963,9 @@ async function createCustomerTrial(ctx: MutationCtx, input: Data): Promise<Data>
     if (cliqReference && cliqReference.length > DAY_PASS_LIMITS.cliqReference) invalidField("cliqReference", "CliQ reference", undefined);
     dayPassFacts = { kind: "day_pass", price: offer.dayPassPrice, paymentMethod, paymentStatus: "unpaid", ...(cliqReference ? { cliqReference } : {}) };
   }
-  const existingOpenRequest = (await ctx.db.query("domainRecords").withIndex("by_entity_type", (q) => q.eq("entityType", "trialBooking")).collect()).find((record) => {
+  const existingOpenRequest = (await ctx.db.query("domainRecords").withIndex("by_type_data_customer_user", (q) => q.eq("entityType", "trialBooking").eq("data.customerUserId", publicUserId(user))).collect()).find((record) => {
     const booking = data(record.data);
-    return booking.customerUserId === publicUserId(user) && booking.gymId === stringValue(input.gymId) && ["requested", "confirmed"].includes(stringValue(booking.status));
+    return booking.gymId === stringValue(input.gymId) && ["requested", "confirmed"].includes(stringValue(booking.status));
   });
   if (existingOpenRequest) domainError("CONFLICT", "You already have an open trial request with this gym.");
   await enforcePublicRateLimit(ctx, {
@@ -5732,7 +5781,7 @@ async function duplicateMemberSummary(ctx: ReadContext, actor: ActorContext, rec
     Promise.all(ids.map((id) => recordsOfMember(ctx, actor.organization._id, id, "membership"))),
     Promise.all(ids.map((id) => recordsOfMember(ctx, actor.organization._id, id, "checkIn"))),
     Promise.all(ids.map((id) => recordsOfMember(ctx, actor.organization._id, id, "timeline"))),
-    Promise.all(ids.map((id) => recordsOfMember(ctx, actor.organization._id, id, "charge"))),
+    canReadMemberMoney(actor) ? Promise.all(ids.map((id) => recordsOfMember(ctx, actor.organization._id, id, "charge"))) : Promise.resolve([]),
   ]);
   const today = todayIn(actor.organization.timezone || TZ_FALLBACK);
   const balance = charges.flat().map((row) => data(row.data)).reduce((sum, charge) => sum + collectibleOutstandingValue(charge, today), 0);
@@ -5887,7 +5936,7 @@ export async function onboardingExperience(ctx: ReadContext, input: Data, reques
     { key: "owner_staff", title: "Invite your team", description: "Add managers, sales, reception, or trainers with the right scope.", href: "/settings?section=users", category: "required", complete: teamMemberships.filter((membership) => membership.active).length > 1, completionMode: "state" },
     { key: "owner_members", title: "Add or import members", description: "Start with CSV import or create the first live member.", href: "/members/import", category: "required", complete: members.length > 0, completionMode: "state" },
     { key: "owner_reception", title: "Prepare reception", description: "Open a first shift and verify the front-desk workflow.", href: "/reception", category: "required", complete: shifts.length > 0, completionMode: "state" },
-    { key: "owner_public_profile", title: "Set up your public page", description: "Your gym is not shown to the public until you publish this page.", href: "/onboarding/public-page", category: "recommended", complete: Boolean(listing && booleanValue(data(listing.data).profilePublished, booleanValue(data(listing.data).isPublic))), completionMode: "state" },
+    { key: "owner_public_profile", title: "Set up your public page", description: "Your gym is not shown to the public until you publish this page.", href: "/onboarding/public-page", category: "required", complete: Boolean(listing && booleanValue(data(listing.data).profilePublished, booleanValue(data(listing.data).isPublic))), completionMode: "state" },
     { key: "owner_provider", title: "Choose which member emails to send", description: "Receipts, renewal reminders and trial mail reach members only after you choose which to send. Nothing is switched on for you.", href: "/settings?section=email", category: "recommended", complete: Boolean(memberEmailSettings?.ownerConfirmedAt), completionMode: "state", unavailableReason: liveProviderReady ? undefined : "Email provider delivery is not configured yet." },
   ];
   const manualTask = (key: string, title: string, description: string, href: string, category: "required" | "recommended" | "optional" = "recommended") => ({ key, title, description, href, category, complete: completed.has(key), completionMode: "manual" });
@@ -6008,10 +6057,21 @@ const STAFF_EXPORT_HEADERS: Record<StaffExportKind, string[]> = {
   operations: ["Record type", "Branch", "SKU", "Product or supplier", "Unit", "Status", "Reorder point", "Quantity on hand", "Committed quantity", "Movement type", "Quantity change", "Amount", "Currency", "Contact name", "Phone", "Email", "Reason", "Reference type", "When"],
 };
 
-function csvFromRows(rows: Data[], metadata: { title: string; headers: string[]; generatedAt: string; timezone: string; branchScope: string; filters: Data; locale: "en" | "ar" }): { content: string; rowCount: number; totalRows: number; complete: boolean } {
+/**
+ * How many source records one export request reads, so a gym of any size can
+ * download its history. Members and leads are smaller because each row needs
+ * that person's own records.
+ */
+const EXPORT_PAGE_SIZE: Record<StaffExportKind, number> = { members: 150, leads: 150, payments: 500, membership_liabilities: 500, audit: 500, personal_training: 500, operations: 500 };
+/**
+ * A file is kept on the export job only while it is small: every earlier job is
+ * read with each new one, so large files are collected on demand instead.
+ */
+const STORED_EXPORT_BYTES = 150_000;
+
+function csvFromRows(rows: Data[], metadata: { title: string; headers: string[]; generatedAt: string; timezone: string; branchScope: string; filters: Data; locale: "en" | "ar" }): string {
   const copy = makeExportCopy(metadata.locale);
-  const normalized = rows.slice(0, 2_000);
-  const content = buildCsvDocument({
+  return buildCsvDocument({
     locale: metadata.locale,
     title: copy.label(metadata.title),
     metadata: [
@@ -6022,11 +6082,17 @@ function csvFromRows(rows: Data[], metadata: { title: string; headers: string[];
     ],
     headers: metadata.headers.map(copy.label),
     // Keys stay canonical inside the builder. Only human-facing headers change.
-    rows: normalized.map((row) => metadata.headers.map((header) => row[header] as string | number | boolean | null | undefined)),
+    rows: rows.map((row) => metadata.headers.map((header) => row[header] as string | number | boolean | null | undefined)),
   });
-  const contentBytes = new TextEncoder().encode(content).byteLength;
-  const complete = normalized.length === rows.length && contentBytes <= 750_000;
-  return { content, rowCount: complete ? normalized.length : contentBytes > 750_000 ? 0 : normalized.length, totalRows: rows.length, complete };
+}
+
+/** One page of a gym's records of one kind, in the order they were written, limited to the actor's branches. */
+async function exportRecordPage(ctx: ReadContext, actor: ActorContext, entityType: string, cursor: string | null, numItems: number): Promise<{ records: DomainRecord[]; nextCursor: string | null }> {
+  const page = await ctx.db
+    .query("domainRecords")
+    .withIndex("by_organization_type", (q) => q.eq("organizationId", actor.organization._id).eq("entityType", entityType))
+    .paginate({ cursor, numItems });
+  return { records: page.page.filter((record) => inActorScope(actor, record)), nextCursor: page.isDone ? null : page.continueCursor };
 }
 
 function exportMatchesFilters(row: Data, filters: Data, timezone: string): boolean {
@@ -6044,7 +6110,8 @@ function exportMatchesFilters(row: Data, filters: Data, timezone: string): boole
   return true;
 }
 
-async function staffExportRows(ctx: ReadContext, actor: ActorContext, kind: StaffExportKind, filters: Data, locale: "en" | "ar"): Promise<Data[]> {
+async function staffExportRows(ctx: ReadContext, actor: ActorContext, kind: StaffExportKind, filters: Data, locale: "en" | "ar", cursor: string | null): Promise<{ rows: Data[]; nextCursor: string | null }> {
+  const pageSize = EXPORT_PAGE_SIZE[kind];
   const copy = makeExportCopy(locale);
   const timezone = actor.organization.timezone || TZ_FALLBACK;
   const currency = actor.organization.currency || JOD;
@@ -6053,10 +6120,11 @@ async function staffExportRows(ctx: ReadContext, actor: ActorContext, kind: Staf
   const branchPublicIdsByInternalId = new Map(branches.map((branch) => [String(branch._id), publicBranchId(branch)]));
 
   if (kind === "members") {
-    const memberValues = (await memberRecords(ctx, actor)).map((record) => ({ id: record.publicId, ...data(record.data) })).filter((row) => exportMatchesFilters(row, filters, timezone));
-    const summaries = await toMemberSummaries(ctx, actor, memberValues);
+    const page = await exportRecordPage(ctx, actor, "member", cursor, pageSize);
+    const memberValues = page.records.map((record) => ({ id: record.publicId, ...data(record.data) })).filter((row) => exportMatchesFilters(row, filters, timezone));
+    const summaries = await toMemberSummaries(ctx, actor, memberValues, { perMember: true });
     const rawById = new Map(memberValues.map((row) => [stringValue(row.id), row]));
-    return summaries.map((summary) => {
+    return { nextCursor: page.nextCursor, rows: summaries.map((summary): Data => {
       const raw: Data = rawById.get(stringValue(summary.id)) ?? {};
       const preference = data(raw.marketingPreference);
       const marketingStatus = optionalString(preference.status) ?? (raw.marketingOptIn === false ? "explicit_opt_out" : "unknown");
@@ -6081,12 +6149,13 @@ async function staffExportRows(ctx: ReadContext, actor: ActorContext, kind: Staf
         "Notes": optionalString(raw.notes),
         "Created": copy.dateTime(optionalString(summary.createdAt), timezone),
       };
-    });
+    }) };
   }
   if (kind === "leads") {
-    const leadValues = (await recordsOf(ctx, actor, "lead")).map((record) => ({ id: record.publicId, ...data(record.data) })).filter((row) => exportMatchesFilters(row, filters, timezone));
-    const summaries = await toLeadSummaries(ctx, actor, leadValues);
-    return summaries.map((lead) => {
+    const page = await exportRecordPage(ctx, actor, "lead", cursor, pageSize);
+    const leadValues = page.records.map((record) => ({ id: record.publicId, ...data(record.data) })).filter((row) => exportMatchesFilters(row, filters, timezone));
+    const summaries = await toLeadSummaries(ctx, actor, leadValues, { perLead: true });
+    return { nextCursor: page.nextCursor, rows: summaries.map((lead): Data => {
       const expected = data(lead.expectedValue);
       const expectedCurrency = currencyOf(expected, currency);
       return {
@@ -6107,12 +6176,13 @@ async function staffExportRows(ctx: ReadContext, actor: ActorContext, kind: Staf
         "Created": copy.dateTime(optionalString(lead.createdAt), timezone),
         "Updated": copy.dateTime(optionalString(lead.updatedAt), timezone),
       };
-    });
+    }) };
   }
   if (kind === "payments") {
-    const values = (await paymentRecords(ctx, actor)).map((record) => ({ id: record.publicId, ...data(record.data) })).filter((row) => exportMatchesFilters(row, filters, timezone));
+    const page = await exportRecordPage(ctx, actor, "payment", cursor, pageSize);
+    const values = page.records.map((record) => ({ id: record.publicId, ...data(record.data) })).filter((row) => exportMatchesFilters(row, filters, timezone));
     const transactions = await toTransactionSummaries(ctx, actor, values);
-    return transactions.map((payment) => {
+    return { nextCursor: page.nextCursor, rows: transactions.map((payment): Data => {
       const paymentCurrency = currencyOf(payment.amount, currency);
       return {
         "When": copy.dateTime(optionalString(payment.occurredAt), timezone),
@@ -6131,13 +6201,14 @@ async function staffExportRows(ctx: ReadContext, actor: ActorContext, kind: Staf
         "Refund reason": payment.refundReason,
         "Void reason": payment.voidReason,
       };
-    });
+    }) };
   }
   if (kind === "membership_liabilities") {
     const members = new Map((await memberRecords(ctx, actor)).map((record) => [record.publicId, data(record.data)]));
-    return (await chargeRecords(ctx, actor)).map((record): Data => ({ id: record.publicId, ...chargeProjection(data(record.data), todayIn(timezone)) }))
+    const page = await exportRecordPage(ctx, actor, "charge", cursor, pageSize);
+    return { nextCursor: page.nextCursor, rows: page.records.map((record): Data => ({ id: record.publicId, ...chargeProjection(data(record.data), todayIn(timezone)) }))
       .filter((row) => amountOf(row.outstandingAmount) > 0 && exportMatchesFilters({ ...row, homeBranchId: members.get(stringValue(row.memberId))?.homeBranchId }, filters, timezone))
-      .map((charge) => {
+      .map((charge): Data => {
         const member = members.get(stringValue(charge.memberId));
         const chargeCurrency = currencyOf(charge.total, currency);
         return {
@@ -6154,13 +6225,14 @@ async function staffExportRows(ctx: ReadContext, actor: ActorContext, kind: Staf
           "Collectible now": booleanValue(charge.collectible),
           "Created": copy.dateTime(optionalString(charge.createdAt), timezone),
         };
-      });
+      }) };
   }
   if (kind === "audit") {
-    let events = await ctx.db.query("auditEvents").withIndex("by_organization_occurred", (q) => q.eq("organizationId", actor.organization._id)).order("desc").collect();
+    const page = await ctx.db.query("auditEvents").withIndex("by_organization_occurred", (q) => q.eq("organizationId", actor.organization._id)).order("desc").paginate({ cursor, numItems: pageSize });
+    let events = page.page;
     if (actor.branchScope === "selected") events = events.filter((event) => !event.branchId || actor.branchIds.includes(event.branchId));
     const decisions = await approvalDecisions(ctx, actor, events);
-    return events.map((event) => ({ id: event.publicId, branchId: event.branchId ? branchPublicIdsByInternalId.get(String(event.branchId)) : undefined, actorName: event.actorName, actorRole: event.actorRole, category: event.category, action: event.action, entityType: event.entityType, entityLabel: event.entityLabel, summary: event.summary, reason: event.reason, approvalStatus: decisions.get(event.publicId) ?? event.approvalStatus, occurredAt: utcIso(event.occurredAt) }))
+    return { nextCursor: page.isDone ? null : page.continueCursor, rows: events.map((event) => ({ id: event.publicId, branchId: event.branchId ? branchPublicIdsByInternalId.get(String(event.branchId)) : undefined, actorName: event.actorName, actorRole: event.actorRole, category: event.category, action: event.action, entityType: event.entityType, entityLabel: event.entityLabel, summary: event.summary, reason: event.reason, approvalStatus: decisions.get(event.publicId) ?? event.approvalStatus, occurredAt: utcIso(event.occurredAt) }))
       .filter((row) => exportMatchesFilters(row, filters, timezone))
       .map((event) => ({
         "When": copy.dateTime(event.occurredAt, timezone),
@@ -6174,12 +6246,13 @@ async function staffExportRows(ctx: ReadContext, actor: ActorContext, kind: Staf
         "Summary": event.summary,
         "Reason": event.reason,
         "Approval status": copy.status(event.approvalStatus),
-      }));
+      })) };
   }
   if (kind === "personal_training") {
-    const orders = await ctx.db.query("ptPackageOrders").withIndex("by_organization", (q) => q.eq("organizationId", actor.organization._id)).collect();
+    const page = await ctx.db.query("ptPackageOrders").withIndex("by_organization", (q) => q.eq("organizationId", actor.organization._id)).paginate({ cursor, numItems: pageSize });
+    const orders = page.page;
     const visibleMembers = new Map((await memberRecords(ctx, actor)).map((record) => [record.publicId, data(record.data)]));
-    return orders.filter((order) => visibleMembers.has(order.memberPublicId)).map((order) => ({ id: order.publicId, memberId: order.memberPublicId, homeBranchId: visibleMembers.get(order.memberPublicId)?.homeBranchId, packageName: order.packageNameSnapshot, sessions: order.sessionCountSnapshot, totalPriceMinor: order.totalPriceMinorSnapshot, currency: order.currencySnapshot, status: order.status, paidAt: order.paidAt ? utcIso(order.paidAt) : undefined, refundedSessions: order.refundedSessions, refundedMinor: order.refundedMinor, createdAt: utcIso(order.createdAt), updatedAt: utcIso(order.updatedAt) })).filter((row) => exportMatchesFilters(row, filters, timezone)).map((order) => {
+    return { nextCursor: page.isDone ? null : page.continueCursor, rows: orders.filter((order) => visibleMembers.has(order.memberPublicId)).map((order) => ({ id: order.publicId, memberId: order.memberPublicId, homeBranchId: visibleMembers.get(order.memberPublicId)?.homeBranchId, packageName: order.packageNameSnapshot, sessions: order.sessionCountSnapshot, totalPriceMinor: order.totalPriceMinorSnapshot, currency: order.currencySnapshot, status: order.status, paidAt: order.paidAt ? utcIso(order.paidAt) : undefined, refundedSessions: order.refundedSessions, refundedMinor: order.refundedMinor, createdAt: utcIso(order.createdAt), updatedAt: utcIso(order.updatedAt) })).filter((row) => exportMatchesFilters(row, filters, timezone)).map((order) => {
       const member = visibleMembers.get(order.memberId);
       return {
         "Member": member?.fullName ?? copy.label("Unknown member"),
@@ -6195,25 +6268,29 @@ async function staffExportRows(ctx: ReadContext, actor: ActorContext, kind: Staf
         "Created": copy.dateTime(order.createdAt, timezone),
         "Updated": copy.dateTime(order.updatedAt, timezone),
       };
-    });
+    }) };
   }
-  const [products, suppliers, balances, movements, operationBranches] = await Promise.all([
+  // Stock changes grow with every sale, so they are read a page at a time. The
+  // short product, supplier and stock lists come with the first page.
+  const firstPage = cursor === null;
+  const [products, suppliers, balances, movementPage, operationBranches] = await Promise.all([
     ctx.db.query("products").withIndex("by_organization", (q) => q.eq("organizationId", actor.organization._id)).collect(),
-    ctx.db.query("suppliers").withIndex("by_organization", (q) => q.eq("organizationId", actor.organization._id)).collect(),
-    ctx.db.query("inventoryBalances").withIndex("by_organization", (q) => q.eq("organizationId", actor.organization._id)).collect(),
-    ctx.db.query("stockMovements").withIndex("by_organization", (q) => q.eq("organizationId", actor.organization._id)).collect(),
+    firstPage ? ctx.db.query("suppliers").withIndex("by_organization", (q) => q.eq("organizationId", actor.organization._id)).collect() : Promise.resolve([]),
+    firstPage ? ctx.db.query("inventoryBalances").withIndex("by_organization", (q) => q.eq("organizationId", actor.organization._id)).collect() : Promise.resolve([]),
+    ctx.db.query("stockMovements").withIndex("by_organization", (q) => q.eq("organizationId", actor.organization._id)).paginate({ cursor, numItems: pageSize }),
     ctx.db.query("branches").withIndex("by_organization", (q) => q.eq("organizationId", actor.organization._id)).collect(),
   ]);
   const branchPublicIds = new Map(operationBranches.map((branch) => [branch._id, publicBranchId(branch)]));
   const scoped = <T extends { branchId?: Id<"branches"> }>(rows: T[]) => actor.branchScope === "all" ? rows : rows.filter((row) => !row.branchId || actor.branchIds.includes(row.branchId));
   const productById = new Map(products.map((product) => [String(product._id), product]));
+  const movements = movementPage.page;
   const operationRows: Data[] = [
-    ...products.map((row) => ({ recordType: "Product", id: row.publicId, sku: row.sku, itemName: row.name, unit: row.unit, reorderPoint: row.reorderPoint, status: row.status, amountMinor: row.retailPriceMinor, currency: row.retailPriceCurrency })),
+    ...(firstPage ? products : []).map((row) => ({ recordType: "Product", id: row.publicId, sku: row.sku, itemName: row.name, unit: row.unit, reorderPoint: row.reorderPoint, status: row.status, amountMinor: row.retailPriceMinor, currency: row.retailPriceCurrency })),
     ...suppliers.map((row) => ({ recordType: "Supplier", id: row.publicId, itemName: row.name, contactName: row.contactName, email: row.email, phone: row.phone, status: row.status })),
     ...scoped(balances).map((row) => ({ recordType: "Stock balance", id: row.publicId, branchId: branchPublicIds.get(row.branchId), sku: productById.get(String(row.productId))?.sku, itemName: productById.get(String(row.productId))?.name, quantityOnHand: row.quantityOnHand, committedQuantity: row.committedQuantity, amountMinor: row.totalCostMinor, currency: row.totalCostCurrency })),
     ...scoped(movements).map((row) => ({ recordType: "Stock movement", id: row.publicId, branchId: branchPublicIds.get(row.branchId), sku: row.productSku, itemName: row.productName, movementType: row.type, quantityChange: row.quantityDelta, amountMinor: row.totalCostMinor, currency: row.totalCostCurrency, reason: row.reason, referenceType: row.referenceType, occurredAt: utcIso(row.occurredAt) })),
   ];
-  return operationRows.filter((row) => exportMatchesFilters(row, filters, timezone)).map((row) => ({
+  return { nextCursor: movementPage.isDone ? null : movementPage.continueCursor, rows: operationRows.filter((row) => exportMatchesFilters(row, filters, timezone)).map((row): Data => ({
     "Record type": copy.label(stringValue(row.recordType)),
     "Branch": row.branchId ? branchNames.get(row.branchId) ?? copy.label("Unknown branch") : copy.label("Organization-wide"),
     "SKU": row.sku,
@@ -6233,11 +6310,11 @@ async function staffExportRows(ctx: ReadContext, actor: ActorContext, kind: Staf
     "Reason": row.reason,
     "Reference type": copy.status(row.referenceType),
     "When": copy.dateTime(row.occurredAt, timezone),
-  }));
+  })) };
 }
 
 function exportJobView(value: Data): Data {
-  return { locale: exportLocale(value.locale), failureMessageKey: value.failureMessageKey === "exports.tooLarge" ? "exports.tooLarge" : undefined, failureMessageParams: value.failureMessageKey === "exports.tooLarge" ? { count: numberValue(data(value.failureMessageParams).count) } : undefined, id: stringValue(value.id), kind: stringValue(value.kind), status: stringValue(value.status), fileName: optionalString(value.fileName), mimeType: optionalString(value.mimeType), rowCount: numberValue(value.rowCount), totalRows: typeof value.totalRows === "number" ? value.totalRows : numberValue(value.rowCount), content: Date.parse(stringValue(value.expiresAt)) > Date.now() ? optionalString(value.content) : undefined, failureMessage: optionalString(value.failureMessage), timezone: optionalString(value.timezone), branchScope: optionalString(value.branchScope), filters: data(value.filters), createdAt: stringValue(value.createdAt), completedAt: optionalString(value.completedAt), expiresAt: optionalString(value.expiresAt) };
+  return { locale: exportLocale(value.locale), inParts: value.inParts === true ? true : undefined, failureMessageKey: value.failureMessageKey === "exports.tooLarge" ? "exports.tooLarge" : undefined, failureMessageParams: value.failureMessageKey === "exports.tooLarge" ? { count: numberValue(data(value.failureMessageParams).count) } : undefined, id: stringValue(value.id), kind: stringValue(value.kind), status: stringValue(value.status), fileName: optionalString(value.fileName), mimeType: optionalString(value.mimeType), rowCount: numberValue(value.rowCount), totalRows: typeof value.totalRows === "number" ? value.totalRows : numberValue(value.rowCount), content: Date.parse(stringValue(value.expiresAt)) > Date.now() ? optionalString(value.content) : undefined, failureMessage: optionalString(value.failureMessage), timezone: optionalString(value.timezone), branchScope: optionalString(value.branchScope), filters: data(value.filters), createdAt: stringValue(value.createdAt), completedAt: optionalString(value.completedAt), expiresAt: optionalString(value.expiresAt) };
 }
 
 async function memberPersonalDataExport(ctx: MutationCtx, input: Data, request: RequestArgs): Promise<Data> {
@@ -6859,8 +6936,13 @@ async function queryData(ctx: QueryCtx, operation: string, input: Data, request:
     const gyms = gymProjections.map(({ view }) => view);
     const bookings = (await ctx.db.query("domainRecords").withIndex("by_entity_type", (q) => q.eq("entityType", "trialBooking")).collect()).map((row): Data => ({ id: row.publicId, organizationId: String(row.organizationId), ...data(row.data) }));
     const invoices = (await ctx.db.query("domainRecords").withIndex("by_entity_type", (q) => q.eq("entityType", "platformInvoice")).collect()).map((row): Data => ({ id: row.publicId, organizationId: String(row.organizationId), ...data(row.data) }));
-    const supportCaseRows = await ctx.db.query("domainRecords").withIndex("by_entity_type", (q) => q.eq("entityType", "supportCase")).collect();
-    const supportCases = await Promise.all(supportCaseRows.map(async (row) => ({ view: await supportCaseView(ctx, row), organizationId: String(row.organizationId) })));
+    const supportCaseRows = await platformSupportCaseRows(ctx);
+    const supportMessages = new Map<Id<"organizations">, Promise<DomainRecord[]>>();
+    const supportCases = await Promise.all(supportCaseRows.map(async (row) => {
+      const messages = supportMessages.get(row.organizationId) ?? supportMessageRows(ctx, row.organizationId);
+      supportMessages.set(row.organizationId, messages);
+      return { view: await supportCaseView(ctx, row, await messages), organizationId: String(row.organizationId) };
+    }));
     const supportCaseViews = supportCases.map(({ view }) => view);
     // Newest first and bounded, like the applications page: the console works
     // the recent queue, and an unbounded read fails past the per-query limit.
@@ -7004,7 +7086,8 @@ async function queryData(ctx: QueryCtx, operation: string, input: Data, request:
     let activeStaffCount = 0;
     let staffLimit: number | undefined;
     let automationRuleCount = 0;
-    let paymentTransactionCount = 0;
+    let paymentTransactionCount: number | undefined = 0;
+    let membersCapped = false;
     let recurringAmountMinor: number | undefined;
     let invoices: Array<Record<string, unknown> & { id: string }> | undefined;
     let publicPage: { publishedVersion: number; draftVersion?: number; draftStatus?: string; draftUpdatedAt?: string } | undefined;
@@ -7028,18 +7111,27 @@ async function queryData(ctx: QueryCtx, operation: string, input: Data, request:
       if (ownerUser) owner = { name: ownerUser.fullName, email: ownerUser.email, phone: ownerUser.phone };
       agreement = await agreementSummaryForOrganization(ctx, organization._id, organization.name) as (Record<string, unknown> & { id: string; reference: string; status: string }) | undefined;
 
-      const [memberRows, planRows, ruleRows, paymentRows, membershipDetailRows, tenantPlanRows, staffUsers] = await Promise.all([
-        ctx.db.query("domainRecords").withIndex("by_organization_type", (q) => q.eq("organizationId", organization._id).eq("entityType", "member")).collect(),
+      const [newestMemberRows, planRows, ruleRows, paymentRows, legacyMembershipRows, tenantPlanRows, staffUsers] = await Promise.all([
+        ctx.db.query("domainRecords").withIndex("by_organization_type_created", (q) => q.eq("organizationId", organization._id).eq("entityType", "member")).order("desc").take(PLATFORM_GYM_MEMBER_LIST_LIMIT + 1),
         platformPlans(ctx),
         ctx.db.query("domainRecords").withIndex("by_organization_type", (q) => q.eq("organizationId", organization._id).eq("entityType", "automationRule")).collect(),
-        ctx.db.query("domainRecords").withIndex("by_organization_type", (q) => q.eq("organizationId", organization._id).eq("entityType", "payment")).collect(),
-        ctx.db.query("domainRecords").withIndex("by_organization_type", (q) => q.eq("organizationId", organization._id).eq("entityType", "membership")).collect(),
+        ctx.db.query("domainRecords").withIndex("by_organization_type", (q) => q.eq("organizationId", organization._id).eq("entityType", "payment")).take(PLATFORM_GYM_PAYMENT_COUNT_LIMIT + 1),
+        // Memberships written before the member key existed; keyed ones are read per listed member below.
+        ctx.db.query("domainRecords").withIndex("by_organization_member_type", (q) => q.eq("organizationId", organization._id).eq("memberPublicId", undefined).eq("entityType", "membership")).collect(),
         ctx.db.query("domainRecords").withIndex("by_organization_type", (q) => q.eq("organizationId", organization._id).eq("entityType", "plan")).collect(),
         Promise.all(membershipRows.map((membership) => ctx.db.get(membership.userId))),
       ]);
-      memberCount = memberRows.filter((member) => stringValue(data(member.data).status) === "active").length;
+      membersCapped = newestMemberRows.length > PLATFORM_GYM_MEMBER_LIST_LIMIT;
+      const memberRows = newestMemberRows.slice(0, PLATFORM_GYM_MEMBER_LIST_LIMIT).reverse();
+      // Exact while the whole directory fits; past that, the hourly stored total.
+      memberCount = membersCapped
+        ? await activeMemberCountOf(ctx, organization)
+        : memberRows.filter((member) => stringValue(data(member.data).status) === "active").length;
       automationRuleCount = ruleRows.length;
-      paymentTransactionCount = paymentRows.length;
+      // Too many to count in one read: shown as unavailable, never as a wrong number.
+      paymentTransactionCount = paymentRows.length > PLATFORM_GYM_PAYMENT_COUNT_LIMIT ? undefined : paymentRows.length;
+      const keyedMembershipRows = await Promise.all(memberRows.map((row) => ctx.db.query("domainRecords").withIndex("by_organization_member_type", (q) => q.eq("organizationId", organization._id).eq("memberPublicId", stringValue(data(row.data).id, row.publicId)).eq("entityType", "membership")).collect()));
+      const membershipDetailRows = [...legacyMembershipRows, ...keyedMembershipRows.flat()];
 
       const branchById = new Map<string, typeof branchRows[number]>();
       for (const branch of branchRows) {
@@ -7140,10 +7232,10 @@ async function queryData(ctx: QueryCtx, operation: string, input: Data, request:
         } : {}),
       };
 
-      const directActivity = await ctx.db.query("platformAuditEvents").withIndex("by_entity", (q) => q.eq("entityType", "platform_gym").eq("entityPublicId", gymId)).collect();
+      const directActivity = await ctx.db.query("platformAuditEvents").withIndex("by_entity", (q) => q.eq("entityType", "platform_gym").eq("entityPublicId", gymId)).order("desc").take(PLATFORM_GYM_ACTIVITY_LIMIT);
       const applicationId = optionalString(gym.applicationId);
       const applicationActivity = applicationId
-        ? await ctx.db.query("platformAuditEvents").withIndex("by_entity", (q) => q.eq("entityType", "gym_application").eq("entityPublicId", applicationId)).collect()
+        ? await ctx.db.query("platformAuditEvents").withIndex("by_entity", (q) => q.eq("entityType", "gym_application").eq("entityPublicId", applicationId)).order("desc").take(PLATFORM_GYM_ACTIVITY_LIMIT)
         : [];
       const targetActivity = [...directActivity, ...applicationActivity]
         .filter((event, index, events) => events.findIndex((candidate) => candidate.publicId === event.publicId) === index)
@@ -7190,6 +7282,7 @@ async function queryData(ctx: QueryCtx, operation: string, input: Data, request:
         : undefined,
       branches,
       members,
+      membersCapped,
       staff,
       owner,
       agreement,
@@ -7201,7 +7294,7 @@ async function queryData(ctx: QueryCtx, operation: string, input: Data, request:
     });
   }
 
-  const actor = operation === "exports.list" || operation === "exports.request"
+  const actor = operation === "exports.list" || operation === "exports.page" || operation === "exports.request"
     ? await requireExportActor(ctx, deriveRequest(request, { organizationId: optionalString(input.organizationId) ?? request.organizationId, ...(input.organizationId ? { branchId: undefined, activeBranchId: undefined } : {}) }))
     : await requireActor(ctx, request, { allowUnsignedAgreement: UNSIGNED_AGREEMENT_OPERATIONS.includes(operation) });
   const orgId = publicOrganizationId(actor.organization);
@@ -7211,6 +7304,25 @@ async function queryData(ctx: QueryCtx, operation: string, input: Data, request:
       return await listSavedViews(ctx, actor, stringValue(input.surface));
     case "bulk.jobs":
       return await bulkOperationJobs(ctx, actor);
+    case "exports.page": {
+      // One bounded part of a large download. The dataset, filters and language
+      // come from the caller's own audited export job, never from this request.
+      const record = await organizationRecord(ctx, actor, "exportJob", stringValue(input.jobId));
+      const job = data(record?.data);
+      if (!record || stringValue(job.requestedById) !== publicUserId(actor.user) || job.inParts !== true || !(Date.parse(stringValue(job.expiresAt)) > Date.now())) domainError("NOT_FOUND", "This download is no longer available.", { correlationId: actor.correlationId });
+      const kind = staffExportKind(job.kind, actor.correlationId);
+      requireExportPermission(actor, kind);
+      const filters = data(job.filters);
+      const branchId = optionalString(filters.branchId);
+      if (branchId) assertBranchAccess(actor, await branchByPublicId(ctx, actor.organization._id, branchId));
+      const locale = exportLocale(job.locale);
+      const page = await staffExportRows(ctx, actor, kind, filters, locale, optionalString(input.cursor) ?? null);
+      return {
+        content: csvFromRows(page.rows, { locale, title: STAFF_EXPORT_TITLES[kind], headers: STAFF_EXPORT_HEADERS[kind], generatedAt: stringValue(job.createdAt), timezone: stringValue(job.timezone, TZ_FALLBACK), branchScope: stringValue(job.branchScope), filters }),
+        rowCount: page.rows.length,
+        nextCursor: page.nextCursor,
+      };
+    }
     case "exports.list": {
       const jobs = (await recordsOf(ctx, actor, "exportJob"))
         .map((record) => data(record.data))
@@ -7427,6 +7539,13 @@ async function queryData(ctx: QueryCtx, operation: string, input: Data, request:
       if (branchId) candidateValues = candidateValues.filter((member) => member.homeBranchId === branchId);
       if (input.status) candidateValues = candidateValues.filter((member) => stringValue(member.status, "active") === input.status);
       candidateValues = candidateValues.filter((member) => matchesSearch([member.fullName, member.fullNameAr, member.phone, member.memberNumber, member.email], optionalString(input.search)));
+      // Sorted by a stored field with no membership filter, the page is known
+      // before any summary is built: read only those members' records.
+      const sort = stringValue(input.sort, "fullName");
+      if (!input.planId && !input.membershipStatus && ["fullName", "memberNumber"].includes(sort.replace(/^-/, ""))) {
+        const pageOfValues = page(sortRecords(candidateValues, sort, (member, key) => stringValue(member[key])), input);
+        return { ...pageOfValues, items: await toMemberSummaries(ctx, actor, pageOfValues.items, { perMember: true }) };
+      }
       let items = await toMemberSummaries(ctx, actor, candidateValues);
       if (input.planId) {
         const memberships = await membershipRecords(ctx, actor);
@@ -7734,7 +7853,7 @@ async function queryData(ctx: QueryCtx, operation: string, input: Data, request:
             reasonCodes: [],
             candidateCount: candidates.length,
             message: `${candidates.length === 1 ? "1 member matches" : candidates.length + " members match"} “${query}”. Choose the right person to continue.`,
-            candidates: await toMemberSummaries(ctx, actor, candidates.slice(0, MAX_LOOKUP_CANDIDATES)),
+            candidates: await toMemberSummaries(ctx, actor, candidates.slice(0, MAX_LOOKUP_CANDIDATES), { perMember: true }),
           };
         }
         return { found: false, decision: "blocked", reasonCodes: [], message: `No member matches “${query}”.` };
@@ -8392,10 +8511,19 @@ async function shiftTotals(ctx: ReadContext, actor: ActorContext, shift: Data): 
   const payments = candidates.filter((record) => inActorScope(actor, record)).map((record) => data(record.data)).filter((payment) => payment.status !== "voided");
   const isCollection = (payment: Data) => payment.type === "payment" || payment.type === "retail_sale";
   const total = (method: string, type?: string) => payments.filter((payment) => payment.method === method && (type ? payment.type === type : isCollection(payment))).reduce((sum, payment) => sum + Math.abs(amountOf(payment.amount)), 0);
-  const chargeIds = [...new Set(payments.map((payment) => optionalString(payment.chargeId)).filter((id): id is string => Boolean(id)))];
-  const discounts = (await Promise.all(chargeIds.map((id) => recordOfOptional(ctx, actor, "charge", id)))).reduce((sum, charge) => sum + (charge ? amountOf(data(charge.data).discount) : 0), 0);
+  const discounts = await discountsOfCollections(ctx, actor, payments);
   const supplierCash = await supplierCashShiftMovements(ctx, actor, stringValue(shift.id));
   return { cashPayments: money(total("cash"), actor.organization.currency), cashRefunds: money(total("cash", "refund"), actor.organization.currency), cardPayments: money(total("card"), actor.organization.currency), transferPayments: money(total("bank_transfer") + total("cliq"), actor.organization.currency), otherPayments: money(total("other"), actor.organization.currency), paymentCount: payments.filter(isCollection).length, refundCount: payments.filter((payment) => payment.type === "refund").length, discountsTotal: money(discounts, actor.organization.currency), supplierCashPayments: money(supplierCash.paidMinor, actor.organization.currency), supplierCashReversals: money(supplierCash.reversedMinor, actor.organization.currency) };
+}
+
+/**
+ * Discounts on what was collected: each paid charge counts once, and a refund
+ * of a discounted sale gives no new discount.
+ */
+async function discountsOfCollections(ctx: ReadContext, actor: ActorContext, payments: Data[]): Promise<number> {
+  const chargeIds = [...new Set(payments.filter((payment) => payment.type === "payment" || payment.type === "retail_sale").map((payment) => optionalString(payment.chargeId)).filter((id): id is string => Boolean(id)))];
+  const charges = await Promise.all(chargeIds.map((id) => recordOfOptional(ctx, actor, "charge", id)));
+  return charges.reduce((sum, charge) => sum + (charge ? amountOf(data(charge.data).discount) : 0), 0);
 }
 
 async function dailyReconciliation(ctx: ReadContext, actor: ActorContext, branchId: string, date: string): Promise<Data> {
@@ -8413,7 +8541,7 @@ async function dailyReconciliation(ctx: ReadContext, actor: ActorContext, branch
   const shifts = (await recordsOf(ctx, actor, "shift")).map((record) => data(record.data)).filter((shift) => shift.branchId === branchId && businessDate(stringValue(shift.openedAt), actor.organization.timezone || TZ_FALLBACK) === date);
   const branchDoc = await branchByPublicId(ctx, actor.organization._id, branchId);
   const supplierPayments = branchDoc ? await supplierPaymentsForDay(ctx, actor, branchDoc._id, date) : { cashPaidMinor: 0, cashReturnedMinor: 0, totalPaidMinor: 0, count: 0 };
-  return { branchId, date, totalsByMethod, supplierPayments: { cashPaid: money(supplierPayments.cashPaidMinor, actor.organization.currency), cashReturned: money(supplierPayments.cashReturnedMinor, actor.organization.currency), totalPaid: money(supplierPayments.totalPaidMinor, actor.organization.currency), count: supplierPayments.count }, totalCollected: money(payments.filter(isCollection).reduce((sum, payment) => sum + amountOf(payment.amount), 0), actor.organization.currency), totalRefunded: money(payments.filter((payment) => payment.type === "refund").reduce((sum, payment) => sum + Math.abs(amountOf(payment.amount)), 0), actor.organization.currency), discountsTotal: money(0, actor.organization.currency), shifts, totalVariance: signedMoney(shifts.reduce((sum, shift) => sum + amountOf(shift.variance), 0), actor.organization.currency) };
+  return { branchId, date, totalsByMethod, supplierPayments: { cashPaid: money(supplierPayments.cashPaidMinor, actor.organization.currency), cashReturned: money(supplierPayments.cashReturnedMinor, actor.organization.currency), totalPaid: money(supplierPayments.totalPaidMinor, actor.organization.currency), count: supplierPayments.count }, totalCollected: money(payments.filter(isCollection).reduce((sum, payment) => sum + amountOf(payment.amount), 0), actor.organization.currency), totalRefunded: money(payments.filter((payment) => payment.type === "refund").reduce((sum, payment) => sum + Math.abs(amountOf(payment.amount)), 0), actor.organization.currency), discountsTotal: money(await discountsOfCollections(ctx, actor, payments), actor.organization.currency), shifts, totalVariance: signedMoney(shifts.reduce((sum, shift) => sum + amountOf(shift.variance), 0), actor.organization.currency) };
 }
 
 function parseCsv(value: string): string[][] {
@@ -8528,8 +8656,14 @@ function memberImportView(value: Data, includeRows: boolean): Data {
   };
 }
 
-async function previewMemberImport(ctx: MutationCtx, actor: ActorContext, input: Data): Promise<Data> {
+/** An import writes membership dates, prices and opening balances, so adding members alone is not enough. */
+function requireMemberImport(actor: ActorContext): void {
   requirePermission(actor, "members.write");
+  if (!hasPermission(actor, "memberships.override_dates")) requirePermission(actor, "payments.discount");
+}
+
+async function previewMemberImport(ctx: MutationCtx, actor: ActorContext, input: Data): Promise<Data> {
+  requireMemberImport(actor);
   const branchId = recordId(input.branchId);
   assertBranchAccess(actor, await branchByPublicId(ctx, actor.organization._id, branchId));
   const csv = stringValue(input.csv);
@@ -8728,7 +8862,7 @@ async function createImportedMembershipArtifacts(ctx: MutationCtx, actor: ActorC
 }
 
 async function commitMemberImport(ctx: MutationCtx, actor: ActorContext, input: Data): Promise<Data> {
-  requirePermission(actor, "members.write");
+  requireMemberImport(actor);
   const importId = recordId(input.importId);
   const idempotencyKey = recordId(input.idempotencyKey);
   const requestHash = JSON.stringify({ importId, cursor: numberValue(input.cursor), chunkSize: numberValue(input.chunkSize), idempotencyKey });
@@ -9049,7 +9183,8 @@ async function createMembershipMutation(
   const endDate = addDays(startDate, duration);
   const allowOverlappingMemberships = booleanValue(data(data((await settingsData(ctx, actor)).operationalPolicies).membership).allowOverlappingMemberships);
   if (!allowOverlappingMemberships) {
-    const overlaps = (await membershipRecords(ctx, actor)).map((candidate) => data(candidate.data)).some((candidate) =>
+    // This member's terms only: a sale must not read every membership of the gym.
+    const overlaps = (await allRecordsOfMembers(ctx, actor.organization._id, [stringValue(memberData.id)], "membership")).filter((record) => inActorScope(actor, record)).map((candidate) => data(candidate.data)).some((candidate) =>
       candidate.memberId === memberData.id &&
       candidate.id !== previousMembershipId &&
       !candidate.cancelledAt &&
@@ -9534,18 +9669,21 @@ async function runBulkOperationMutation(ctx: MutationCtx, actor: ActorContext, i
   const idempotencyKey = stringValue(input.idempotencyKey).trim();
   if (!idempotencyKey || idempotencyKey.length > 200) domainError("VALIDATION_ERROR", "A valid bulk-operation key is required.", { correlationId: actor.correlationId });
   const requestHash = JSON.stringify({ kind, ids, tags: input.tags, branchId: input.branchId, ownerId: input.ownerId, dueAt: input.dueAt, reason: input.reason });
+  // Permission comes before the replay lookup: a saved result is as private as running the job.
+  if (kind.startsWith("members_")) requirePermission(actor, kind === "members_archive" ? "members.archive" : "members.write");
+  if (kind.startsWith("leads_")) requirePermission(actor, "crm.write");
+  if (kind === "leads_assign_owner") requirePermission(actor, "crm.assign");
+  if (kind.endsWith("create_follow_up")) requirePermission(actor, "crm.write");
+
   const existing = await ctx.db.query("idempotencyRecords").withIndex("by_organization_operation_key", (q) => q.eq("organizationId", actor.organization._id).eq("operation", "bulk.run").eq("key", idempotencyKey)).unique();
   if (existing) {
     if (existing.requestHash !== requestHash) domainError("VALIDATION_ERROR", "This bulk-operation key was already used for different work.", { correlationId: actor.correlationId });
     const stored = data(existing.result);
     const prior = await recordOf(ctx, actor, "bulkOperationJob", stringValue(stored.jobId));
-    return bulkJobProjection(data(prior.data));
+    const job = bulkJobProjection(data(prior.data));
+    if (job.requestedById !== publicUserId(actor.user)) domainError("VALIDATION_ERROR", "This bulk-operation key was already used for different work.", { correlationId: actor.correlationId });
+    return job;
   }
-
-  if (kind.startsWith("members_")) requirePermission(actor, kind === "members_archive" ? "members.archive" : "members.write");
-  if (kind.startsWith("leads_")) requirePermission(actor, "crm.write");
-  if (kind === "leads_assign_owner") requirePermission(actor, "crm.assign");
-  if (kind.endsWith("create_follow_up")) requirePermission(actor, "crm.write");
 
   const tags = [...new Set(arrayValue(input.tags).map((tag) => String(tag).trim()).filter(Boolean))];
   if ((kind === "members_add_tags" || kind === "members_remove_tags") && (tags.length < 1 || tags.length > 20 || tags.some((tag) => tag.length > 40))) {
@@ -11364,7 +11502,7 @@ async function mutationData(ctx: MutationCtx, operation: string, input: Data, re
   if (["platform.support.resolve", "platform.support.reply", "platform.support.reopen", "platform.support.assign"].includes(operation)) {
     const admin = await requirePlatformAdmin(ctx, request.correlationId);
     const publicId = recordId(input.caseId);
-    const record = (await ctx.db.query("domainRecords").withIndex("by_entity_type", (q) => q.eq("entityType", "supportCase")).collect()).find((row) => row.publicId === publicId);
+    const record = await ctx.db.query("domainRecords").withIndex("by_entity_type_public_id", (q) => q.eq("entityType", "supportCase").eq("publicId", publicId)).first();
     if (!record) domainError("NOT_FOUND", "Support case not found.", { correlationId: admin.correlationId });
     const current = data(record.data);
     const now = isoNow();
@@ -11461,7 +11599,7 @@ async function mutationData(ctx: MutationCtx, operation: string, input: Data, re
     return await supportCaseView(ctx, refreshed);
   }
 
-  const actor = operation === "exports.list" || operation === "exports.request"
+  const actor = operation === "exports.list" || operation === "exports.page" || operation === "exports.request"
     ? await requireExportActor(ctx, deriveRequest(request, { organizationId: optionalString(input.organizationId) ?? request.organizationId, ...(input.organizationId ? { branchId: undefined, activeBranchId: undefined } : {}) }))
     : await requireActor(ctx, request, { allowUnsignedAgreement: UNSIGNED_AGREEMENT_OPERATIONS.includes(operation) });
   const orgId = publicOrganizationId(actor.organization);
@@ -11484,23 +11622,25 @@ async function mutationData(ctx: MutationCtx, operation: string, input: Data, re
       }
       const generatedAt = isoNow();
       const branchScope = branchId ? `branch:${branchId}` : actor.branchScope === "all" ? "all accessible branches" : `${actor.branchIds.length} assigned branches`;
-      const rows = await staffExportRows(ctx, actor, kind, filters, locale);
-      const csv = csvFromRows(rows, {
+      const first = await staffExportRows(ctx, actor, kind, filters, locale, null);
+      const timezone = actor.organization.timezone || TZ_FALLBACK;
+      const content = csvFromRows(first.rows, {
         locale,
         title: STAFF_EXPORT_TITLES[kind],
         headers: STAFF_EXPORT_HEADERS[kind],
         generatedAt,
-        timezone: actor.organization.timezone || TZ_FALLBACK,
+        timezone,
         branchScope,
         filters,
       });
+      // A small file is stored whole. A larger one is collected page by page
+      // through exports.page when it is downloaded.
+      const inParts = first.nextCursor !== null || new TextEncoder().encode(content).byteLength > STORED_EXPORT_BYTES;
       const id = newPublicId();
       const fileName = `rivet-${kind.replaceAll("_", "-")}-${generatedAt.slice(0, 10)}.csv`;
-      const status = csv.complete ? "completed" : "failed";
-      const failureMessage = csv.complete ? undefined : `This export contains ${csv.totalRows} rows and exceeds the current safe single-download limit. Narrow the date, branch, or search filters and try again.`;
-      const value = { id, locale, kind, status, fileName: csv.complete ? fileName : undefined, mimeType: csv.complete ? "text/csv;charset=utf-8" : undefined, rowCount: csv.rowCount, totalRows: csv.totalRows, content: csv.complete ? csv.content : undefined, failureMessage, ...(failureMessage ? { failureMessageKey: "exports.tooLarge", failureMessageParams: { count: csv.totalRows } } : {}), timezone: actor.organization.timezone || TZ_FALLBACK, branchScope, filters, requestedById: publicUserId(actor.user), idempotencyKey, requestFingerprint, createdAt: generatedAt, completedAt: generatedAt, expiresAt: utcIso(Date.now() + 86_400_000) };
+      const value = { id, locale, kind, status: "completed", fileName, mimeType: "text/csv;charset=utf-8", ...(inParts ? { inParts: true } : { rowCount: first.rows.length, totalRows: first.rows.length, content }), timezone, branchScope, filters, requestedById: publicUserId(actor.user), idempotencyKey, requestFingerprint, createdAt: generatedAt, completedAt: generatedAt, expiresAt: utcIso(Date.now() + 86_400_000) };
       await insertRecord(ctx, actor, "exportJob", value);
-      await insertAudit(ctx, actor, { category: "settings", action: csv.complete ? "data.export" : "data.export_rejected", entityType: "data_export", entityId: id, entityLabel: fileName, summary: csv.complete ? `Exported ${kind.replaceAll("_", " ")} (${csv.rowCount} rows)` : `Rejected oversized ${kind.replaceAll("_", " ")} export (${csv.totalRows} rows)`, after: { kind, status, rowCount: csv.rowCount, totalRows: csv.totalRows, filters, branchScope, timezone: actor.organization.timezone || TZ_FALLBACK } });
+      await insertAudit(ctx, actor, { category: "settings", action: "data.export", entityType: "data_export", entityId: id, entityLabel: fileName, summary: inParts ? `Exported ${kind.replaceAll("_", " ")} (large file)` : `Exported ${kind.replaceAll("_", " ")} (${first.rows.length} rows)`, after: { kind, status: "completed", ...(inParts ? { inParts: true } : { rowCount: first.rows.length, totalRows: first.rows.length }), filters, branchScope, timezone } });
       return exportJobView(value);
     }
     case "workspace.recent.record": {
@@ -14224,6 +14364,12 @@ async function mutationData(ctx: MutationCtx, operation: string, input: Data, re
       const approvalPermission = approvalPermissionForAction(event.action);
       if (!approvalPermission) domainError("VALIDATION_ERROR", "This audit event does not support approval review.", { correlationId: actor.correlationId });
       requirePermission(actor, approvalPermission);
+      // With reviews on, discounts and refunds are decided by the chosen role (or the owner,
+      // so nothing can wait forever). With reviews off, older requests can be closed as before.
+      if (approvalPermission !== "reconciliation.approve_variance") {
+        const reviewSetting = await approvalReviewOf(ctx, actor);
+        if (reviewSetting.required && actor.role !== "owner" && actor.role !== reviewSetting.reviewerRole) domainError("FORBIDDEN", "Another role reviews discounts and refunds at this gym.", { message: { key: "apiErrors.reviewedByAnotherRole" }, correlationId: actor.correlationId });
+      }
       const note = stringValue(input.note);
       requireReason(note, actor.correlationId, "note");
       const before = { ...data(event.before), approvalStatus: "pending" };

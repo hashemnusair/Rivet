@@ -63,6 +63,8 @@ export interface PlatformGymDetailSource {
     membershipEndDate?: string;
     joinedAt?: string;
   }>;
+  /** True when `members` holds only the newest records, not the whole directory. */
+  membersCapped?: boolean;
   /** Staff access rows, including invited and deactivated team members. */
   staff?: Array<{
     id: string;
@@ -89,7 +91,8 @@ export interface PlatformGymDetailSource {
     activeStaffCount: number;
     staffLimit?: number;
     automationRuleCount: number;
-    paymentTransactionCount: number;
+    /** Undefined when there are too many records to count in one read. */
+    paymentTransactionCount?: number;
   };
   /** Derived from the live plan catalog and the tenant's billing interval. */
   recurringAmountMinor?: number;
@@ -181,6 +184,7 @@ export function buildPlatformGymDetail(source: PlatformGymDetailSource) {
     joinedAt: joinedAt ? available(joinedAt) : notAvailable(),
     branches: tenantAvailable ? available(source.branches) : notAvailable(),
     members: tenantAvailable ? available(source.members ?? []) : notAvailable(),
+    ...(source.membersCapped ? { membersCapped: true } : {}),
     staff: tenantAvailable ? available(source.staff ?? []) : notAvailable(),
     owner: source.owner ? available(source.owner) : notAvailable(),
     agreement: tenantAvailable ? (source.agreement ? available(source.agreement) : notConfigured()) : notAvailable(),
@@ -189,7 +193,7 @@ export function buildPlatformGymDetail(source: PlatformGymDetailSource) {
       activeStaffCount: tenantAvailable ? available(source.usage.activeStaffCount) : notAvailable(),
       staffLimit: tenantAvailable && source.usage.staffLimit !== undefined ? available(source.usage.staffLimit) : notConfigured(),
       automationRuleCount: tenantAvailable ? available(source.usage.automationRuleCount) : notAvailable(),
-      paymentTransactionCount: tenantAvailable ? available(source.usage.paymentTransactionCount) : notAvailable(),
+      paymentTransactionCount: tenantAvailable && source.usage.paymentTransactionCount !== undefined ? available(source.usage.paymentTransactionCount) : notAvailable(),
       storage: notConfigured(),
     },
     subscription: {

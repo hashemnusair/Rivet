@@ -8,6 +8,7 @@ export const STATEMENT_TEXT_KEYS = {
   "the classified cash movement does not agree with the independent cash-account position through the as-of date.": "statements.cashMismatchWarning",
   "cash on hand and card/bank-transfer clearing accounts are treated as cash. each posted entry's cash movement is classified by its non-cash counterpart lines: investing when any counterpart is a non-current asset, otherwise financing when any counterpart is equity or a non-current liability, otherwise operating. entries that only move money between cash accounts are internal transfers and are excluded from the classified sections.": "statements.cashPolicy",
   "some authoritative source facts are not posted; review the source queue before relying on these figures.": "statements.unpostedWarning",
+  "amounts that do not belong to a branch are not counted in this view.": "statements.wholeGymWarning",
   "some authoritative accounting sources are not posted; pending or failed facts are omitted from the statements.": "statements.mockUnpostedWarning",
 } as const;
 export interface StatementTextMessage {

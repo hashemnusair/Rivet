@@ -7,6 +7,7 @@
  * No Convex imports: tests render the same bytes.
  */
 import { createTranslator } from "../src/lib/i18n/core";
+import { makeFormatters } from "../src/lib/i18n/formatters";
 import { renderBrandedEmail, type EmailRow, type RenderedEmail } from "./emailTemplate";
 
 export type ApplicationLanguage = "en" | "ar";
@@ -75,6 +76,41 @@ export function applicantReviewEmail(values: { gymName: string; ownerName: strin
       { label: t("communicationCompletion.email.application.text.plan"), value: values.plan },
     ],
     reason: t("communicationCompletion.email.application.signoff"),
+  });
+}
+
+export interface FirstInvoiceReminderDetails {
+  gymName: string;
+  ownerName: string;
+  invoiceNumber: string;
+  amountMinor: number;
+  currency: string;
+  dueAt?: string;
+  siteUrl?: string;
+  timeZone?: string;
+}
+
+/** The one reminder for a first invoice still unpaid, in the applicant's language. */
+export function applicantFirstInvoiceReminderEmail(values: FirstInvoiceReminderDetails, language: ApplicationLanguage = "en"): RenderedEmail {
+  const t = createTranslator(language);
+  const format = makeFormatters(language, "", values.timeZone || "Asia/Amman");
+  const origin = (values.siteUrl ?? "https://www.rivetjo.com").replace(/\/$/, "");
+  return renderBrandedEmail(t("communicationCompletion.email.application.firstInvoiceSubject"), {
+    language,
+    audience: "public",
+    headline: t("communicationCompletion.email.application.firstInvoiceSubject"),
+    paragraphs: [
+      t("communicationCompletion.email.application.greeting", { name: values.ownerName }),
+      t("communicationCompletion.email.application.firstInvoiceBody", { gym: values.gymName }),
+    ],
+    rows: [
+      { label: t("communicationCompletion.email.rows.invoiceNumber"), value: values.invoiceNumber, mono: true },
+      { label: t("communicationCompletion.email.rows.invoiceAmount"), value: format.money({ amount: values.amountMinor, currency: values.currency }), strong: true },
+      ...(values.dueAt ? [{ label: t("communicationCompletion.email.rows.dueDate"), value: format.date(values.dueAt) }] : []),
+    ],
+    button: { label: t("communicationCompletion.email.application.firstInvoiceAction"), href: `${origin}/billing` },
+    reason: t("communicationCompletion.email.application.signoff"),
+    siteUrl: origin,
   });
 }
 

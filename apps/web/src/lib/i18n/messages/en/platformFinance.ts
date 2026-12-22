@@ -480,6 +480,7 @@ export const platformFinance = {
     noActiveBranch: "No active branch",
     memberDirectory: "Member directory",
     memberDirectoryDescription: "Every current member record, with status and subscription context.",
+    memberDirectoryNewest: "Showing the newest {count} members. Search looks only in these.",
     searchMemberPlaceholder: "Search by name, number, plan, or branch",
     memberNumber: "Number",
     notRecorded: "Not recorded",

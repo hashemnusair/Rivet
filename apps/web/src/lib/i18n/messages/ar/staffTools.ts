@@ -390,6 +390,7 @@ export const staffTools: typeof EnglishStaffTools = {
     },
     downloadCsv: "تنزيل ملف CSV",
     downloads: "تحميل البيانات",
+    largeFile: "ملف كبير",
     contentLanguage: "محتوى الملف: {language}",
     languageEnglish: "الإنجليزية",
     languageArabic: "العربية",

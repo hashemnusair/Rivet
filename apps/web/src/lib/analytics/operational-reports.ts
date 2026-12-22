@@ -424,6 +424,13 @@ export interface CollectionsInputCharge {
   status?: string;
   totalMinor: number;
   outstandingMinor: number;
+  /**
+   * Set false when a branch view includes the charge in one figure but not the
+   * other: owed money follows the member's home branch, like the Dashboard,
+   * while the period's charges follow the branch that made the sale.
+   */
+  countsOwed?: boolean;
+  countsCharged?: boolean;
 }
 
 export interface CollectionsInputPayment {
@@ -459,12 +466,12 @@ export function collectionsReport(charges: CollectionsInputCharge[], payments: C
   const report: CollectionsReport = { chargedCount: 0, chargedMinor: 0, collectedCount: 0, collectedMinor: 0, refundedCount: 0, refundedMinor: 0, voidedCount: 0, voidedMinor: 0, outstandingNowMinor: 0, notDueYetMinor: 0 };
   for (const charge of charges) {
     const day = charge.issueDate ?? localDateOf(charge.createdAt, timeZone);
-    if (charge.status !== "void" && charge.status !== "refunded") {
+    if (charge.countsOwed !== false && charge.status !== "void" && charge.status !== "refunded") {
       const open = Math.max(0, charge.outstandingMinor);
       if ((charge.dueDate ?? day) <= today) report.outstandingNowMinor += open;
       else report.notDueYetMinor += open;
     }
-    if (day >= range.from && day <= range.to) {
+    if (charge.countsCharged !== false && day >= range.from && day <= range.to) {
       report.chargedCount += 1;
       report.chargedMinor += charge.totalMinor;
     }

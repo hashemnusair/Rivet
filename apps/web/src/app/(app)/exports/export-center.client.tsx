@@ -17,6 +17,7 @@ import { Skeleton } from "@/components/ui/misc";
 import { EmptyState, QueryErrorState } from "@/components/ui/states";
 import { qk } from "@/lib/api/keys";
 import type { ExportJob, ExportKind } from "@/lib/domain/qol";
+import { collectCsvParts } from "@/lib/exports/csv";
 import { downloadTextFile } from "@/lib/exports/download";
 import { useApiMutation, useApiQuery, useInvalidate } from "@/lib/hooks/use-api";
 import { destinationFor, useRivetIdentity } from "@/lib/auth/rivet-identity";
@@ -76,7 +77,12 @@ export default function ExportCenterClient() {
   const invalidate = useInvalidate();
   const jobs = useApiQuery([...qk.exports, organizationId], (api) => api.listExportJobs(organizationId), { enabled: !selectionRequired });
   const filters = useMemo(() => Object.fromEntries(["branchId", "search", "from", "to"].flatMap((key) => { const value = params.get(key); return value ? [[key, value]] : []; })), [params]);
-  const request = useApiMutation((api, kind: ExportKind) => api.requestExport({ kind, filters, locale, ...(organizationId ? { organizationId } : {}), idempotencyKey: crypto.randomUUID() }), {
+  const gym = organizationId ? { organizationId } : {};
+  const request = useApiMutation(async (api, kind: ExportKind) => {
+    const job = await api.requestExport({ kind, filters, locale, ...gym, idempotencyKey: crypto.randomUUID() });
+    // A large file has no stored content: collect its parts now.
+    return job.inParts ? { ...job, ...(await collectCsvParts((cursor) => api.fetchExportPart({ jobId: job.id, ...(cursor ? { cursor } : {}), ...gym }))) } : job;
+  }, {
     // The server answers an oversized request with a "failed" job rather than
     // a truncated file, so the job's own status decides the message: never
     // "File ready: 0 rows." and never a download for a file that was not made.
@@ -89,6 +95,7 @@ export default function ExportCenterClient() {
       await invalidate([qk.exports]);
     },
   });
+  const collect = useApiMutation(async (api, job: ExportJob) => ({ ...job, ...(await collectCsvParts((cursor) => api.fetchExportPart({ jobId: job.id, ...(cursor ? { cursor } : {}), ...gym }))) }), { onSuccess: downloadExport });
   const available = EXPORTS.filter((item) => exportOnly || can(item.permission));
 
   return <div className="space-y-5">
@@ -137,11 +144,11 @@ export default function ExportCenterClient() {
                 <article className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
                   <div className="min-w-0 flex-1 basis-56">
                     <p className="truncate font-mono text-[12px]" dir="ltr">{job.fileName ?? `${job.kind.replaceAll("_", " ")} file`}</p>
-                    <p className="mt-0.5 text-[12px] text-ink-3">{t("staffTools.exports.rows", { count: job.totalRows ?? job.rowCount ?? 0, displayCount: format.number(job.totalRows ?? job.rowCount ?? 0) })} · {t("staffTools.exports.contentLanguage", { language: t(job.locale === "ar" ? "staffTools.exports.languageArabic" : "staffTools.exports.languageEnglish") })} · {exportBranchScopePresentation(job.branchScope, session?.branches ?? [], t, format.number)} · <DateTimeText iso={job.createdAt} />{job.expiresAt && presentation.download === "ready" ? <> · {t("staffTools.exports.expires", { date: format.dateTime(job.expiresAt) })}</> : null}</p>
+                    <p className="mt-0.5 text-[12px] text-ink-3">{job.inParts ? t("staffTools.exports.largeFile") : t("staffTools.exports.rows", { count: job.totalRows ?? job.rowCount ?? 0, displayCount: format.number(job.totalRows ?? job.rowCount ?? 0) })} · {t("staffTools.exports.contentLanguage", { language: t(job.locale === "ar" ? "staffTools.exports.languageArabic" : "staffTools.exports.languageEnglish") })} · {exportBranchScopePresentation(job.branchScope, session?.branches ?? [], t, format.number)} · <DateTimeText iso={job.createdAt} />{job.expiresAt && presentation.download === "ready" ? <> · {t("staffTools.exports.expires", { date: format.dateTime(job.expiresAt) })}</> : null}</p>
                     {job.failureMessage || job.failureMessageKey ? <p className="mt-1 text-[12px] text-danger">{exportFailurePresentation(job.failureMessage, t, format.number, job)}</p> : null}
                   </div>
                   <Badge variant={presentation.variant}>{presentation.label}</Badge>
-                  <Button size="sm" variant="ghost" disabled={presentation.download !== "ready"} onClick={() => downloadExport(job)}><Download />{t(DOWNLOAD_KEYS[presentation.download])}</Button>
+                  <Button size="sm" variant="ghost" loading={collect.isPending && collect.variables?.id === job.id} disabled={presentation.download !== "ready" || collect.isPending} onClick={() => job.inParts ? collect.mutate(job) : downloadExport(job)}><Download />{t(DOWNLOAD_KEYS[presentation.download])}</Button>
                 </article>
               </li>
             );

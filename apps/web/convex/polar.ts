@@ -604,7 +604,9 @@ async function applyOrder(ctx: MutationCtx, base: EventBase, order: PolarOrderFa
       await notifyPlatformAdmins(ctx, {
         kind: "platform_card_payment_attention",
         title: "Reactivation fee waived after a card payment",
+        titleMessage: systemMessage("communicationCompletion.notifications.feeWaivedTitle"),
         body: `${organization.name} · ${row.publicId} · paid the original amount by card after suspension`,
+        bodyMessage: systemMessage("communicationCompletion.notifications.feeWaivedBody", { gym: organization.name, invoice: row.publicId }),
         href: `/platform/billing?invoice=${row.publicId}`,
         dedupeKey: `polar-fee-waived:${row.publicId}`,
       });

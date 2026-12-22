@@ -19,7 +19,7 @@ import { useApiMutation, useApiQuery } from "@/lib/hooks/use-api";
 import { useFormat } from "@/lib/i18n/format";
 import { useLocale } from "@/lib/i18n/provider";
 import { paymentNoteReference } from "../../../../convex/firstPayment";
-import { RETURNED_CLAIM_GRACE_DAYS, invoiceAccessEndsAt } from "../../../../convex/subscriptionTerm";
+import { invoiceAccessEndsAt } from "../../../../convex/subscriptionTerm";
 
 /**
  * Payment details gyms sent from their payment page, waiting for RIVET's team
@@ -78,7 +78,7 @@ export function PaymentConfirmations({ invoices, onUpdated }: { invoices: Platfo
           })}
         </ul>
       )}
-      {action ? <ClaimDecisionDialog key={`${action.invoice.id}:${action.kind}`} invoice={action.invoice} kind={action.kind} pastAccessDate={(invoiceAccessEndsAt(action.invoice) ?? Infinity) <= openedAt} onClose={() => setAction(undefined)} onUpdated={onUpdated} /> : null}
+      {action ? <ClaimDecisionDialog key={`${action.invoice.id}:${action.kind}`} invoice={action.invoice} kind={action.kind} onClose={() => setAction(undefined)} onUpdated={onUpdated} /> : null}
     </PlatformPanel>
     {cardReviews.length > 0 ? (
       <PlatformPanel className="mt-5" aria-labelledby="card-payments-to-check" data-testid="card-payments-to-check">
@@ -152,8 +152,6 @@ function ClaimDecisionDialog({ invoice, kind, pastAccessDate, onClose, onUpdated
         </DialogHeader>
         <DialogBody className="grid gap-4">
           {kind === "confirm" ? <InvoiceLines invoice={invoice} /> : null}
-          {/* Sending payment details back after the day access stops lets the next hourly check suspend the gym (unless the owner has set protected days). */}
-          {kind === "reject" && pastAccessDate && RETURNED_CLAIM_GRACE_DAYS === 0 ? <p className="rounded-md border border-danger/30 bg-danger-bg px-3 py-2 text-[12.5px] text-danger" role="alert" data-testid="reject-late-warning">{t("commerce.confirm.rejectLate")}</p> : null}
           <Field label={kind === "reject" ? t("commerce.confirm.rejectReason") : t("commerce.confirm.reasonLabel")} required>
             <Textarea value={reason} onChange={(event) => setReason(event.target.value)} rows={3} dir="auto" />
           </Field>

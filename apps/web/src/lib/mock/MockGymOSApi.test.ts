@@ -3477,3 +3477,22 @@ describe("moving a class to another weekday", () => {
       .rejects.toSatisfy((error) => isApiError(error) && error.code === ERR.VALIDATION && error.message.includes(date));
   });
 });
+
+describe("sales team figures", () => {
+  it("counts only this month's converted leads, as the server does", async () => {
+    const mock = new MockGymOSApi();
+    mock.setBehavior({ latencyMs: 0 });
+    const db = (mock as unknown as { db: MockDb }).db;
+    const rep = db.users.find((user) => user.role === "salesperson" && user.status === "active")!;
+    const count = async () => (await mock.getDashboard({})).leaderboard.find((row) => row.userId === rep.id)!.leadsConverted;
+    const lead = db.leads[0]!;
+    lead.ownerId = rep.id;
+    lead.stage = "won";
+    lead.convertedMemberId = db.members[0]!.id;
+    lead.updatedAt = new Date().toISOString();
+    db.activities = db.activities.filter((event) => !(event.leadId === lead.id && event.type === "lead_converted"));
+    const now = await count();
+    lead.updatedAt = new Date(Date.now() - 90 * 86_400_000).toISOString();
+    expect(await count()).toBe(now - 1);
+  });
+});

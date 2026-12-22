@@ -67,7 +67,7 @@ export const OPERATIONAL_EMAIL_COPY_VERSION = "communication-2026-12-19";
  * agreement notices to a gym, and RIVET support's answers to a gym's staff.
  * Keep in step with MANDATORY_PLATFORM_EMAIL_KINDS in domain.ts.
  */
-const MANDATORY_PLATFORM_KINDS = new Set(["support_acknowledgement", "support_reply", "support_resolved", "platform_invoice_issued", "platform_invoice_reminder", "platform_invoice_paid", "platform_invoice_past_due", "platform_payment_returned", "platform_card_payment_failed", "platform_subscription_suspended", "platform_subscription_cancelled", "subscription_agreement_signed", "subscription_agreement_countersigned", "subscription_agreement_copy"]);
+const MANDATORY_PLATFORM_KINDS = new Set(["support_acknowledgement", "support_reply", "support_resolved", "platform_invoice_issued", "platform_invoice_reminder", "platform_invoice_paid", "platform_invoice_past_due", "platform_payment_returned", "platform_card_payment_failed", "platform_card_renewal_reminder", "platform_subscription_suspended", "platform_subscription_cancelled", "subscription_agreement_signed", "subscription_agreement_countersigned", "subscription_agreement_copy"]);
 
 /** The held reason `enqueueOperationalEmail` records while an owner has not yet confirmed. */
 export const OWNER_UNCONFIRMED_REASON = "The gym owner has not confirmed operational email preferences";
@@ -193,6 +193,7 @@ const KIND_AUDIENCE: Readonly<Record<string, { audience: EmailAudience; path: st
   platform_invoice_past_due: { audience: "gym", path: "/billing", status: { key: "pastDue", tone: "danger" } },
   platform_payment_returned: { audience: "gym", path: "/billing" },
   platform_card_payment_failed: { audience: "gym", path: "/billing", status: { key: "pastDue", tone: "danger" } },
+  platform_card_renewal_reminder: { audience: "gym", path: "/billing" },
   platform_subscription_suspended: { audience: "gym", path: "/billing", status: { key: "suspended", tone: "danger" } },
   platform_subscription_cancelled: { audience: "gym", path: "/settings?section=subscription" },
   support_acknowledgement: { audience: "gym", path: "/support" },
@@ -217,6 +218,8 @@ export type OperationalEmailFacts =
   /** A trial visit's outcome, so the message says what happened instead of "was updated". */
   | { type: "trial"; status: "confirmed" | "completed" | "no_show" | "cancelled"; date?: string; time?: string; hasAccount: boolean }
   | { type: "receipt"; receiptNumber: string; amountMinor: number; currency: string; method: string; paidAt: number; outstandingMinor?: number }
+  /** The coming card renewal charge: US dollar cents before tax, and when it is charged. */
+  | { type: "card_charge"; amountCents: number; chargeAt: string }
   /** Dates are YYYY-MM-DD calendar dates or ISO instants; instants render on the gym's calendar day. */
   | {
       type: "invoice"; invoiceNumber: string; amountMinor: number; currency: string; periodStart?: string; periodEnd?: string; dueAt?: string;
@@ -232,6 +235,8 @@ export type OperationalEmailFacts =
       cardFailure?: boolean;
       /** The card renewal failed for a gym that has not agreed to the 3-day rule: the email gives the manual due date and never says access stops on it. */
       cardManualTerms?: boolean;
+      /** Payment details were sent back: the day by which the gym must send them again. */
+      resendBy?: string;
       /** RIVET's own words to the gym, such as why a payment was sent back. Shown as written, never translated. */
       message?: string;
     };
@@ -240,6 +245,8 @@ interface BrandContext {
   gymName?: string;
   /** The gym's own phone (its branch's), shown to members so they call the gym, not RIVET. */
   gymPhone?: string;
+  /** The gym's published contact email: footer and reply address of member mail. */
+  gymEmail?: string;
   accent?: string;
   siteUrl?: string;
   timeZone?: string;
@@ -259,6 +266,12 @@ function factRows(facts: OperationalEmailFacts | undefined, language: Language, 
     return [
       ...(facts.date ? [{ label: t("communicationCompletion.email.rows.visitDate"), value: format.date(facts.date) }] : []),
       ...(facts.time ? [{ label: t("communicationCompletion.email.rows.visitTime"), value: format.clock(facts.time) }] : []),
+    ];
+  }
+  if (facts.type === "card_charge") {
+    return [
+      { label: t("communicationCompletion.email.rows.invoiceAmount"), value: format.money({ amount: facts.amountCents, currency: "USD" }), strong: true },
+      { label: t("communicationCompletion.email.rows.cardChargeDate"), value: format.date(facts.chargeAt), strong: true },
     ];
   }
   const money = (amount: number) => format.money({ amount, currency: facts.currency });
@@ -304,6 +317,16 @@ function reactivationParagraph(kind: string, language: Language, timeZone: strin
   return [stopAt <= now ? t("communicationCompletion.email.reactivationWarningNow", { fee }) : t("communicationCompletion.email.reactivationWarning", { fee, date: bidi(format.date(facts.accessEndsAt)) })];
 }
 
+/** The dated sentence of a returned payment (the day to resend by) and of a card renewal reminder (amount and day). */
+function billingDateParagraph(kind: string, language: Language, timeZone: string, facts: OperationalEmailFacts | undefined): string[] {
+  const t = createTranslator(language);
+  const format = makeFormatters(language, "", timeZone);
+  const bidi = (value: string) => language === "ar" ? isolate(value) : value;
+  if (kind === "platform_payment_returned" && facts?.type === "invoice" && facts.resendBy) return [t("communicationCompletion.email.resendBy", { date: bidi(format.date(facts.resendBy)) })];
+  if (kind === "platform_card_renewal_reminder" && facts?.type === "card_charge") return [t("communicationCompletion.email.cardCharge", { amount: bidi(format.money({ amount: facts.amountCents, currency: "USD" })), date: bidi(format.date(facts.chargeAt)) })];
+  return [];
+}
+
 /**
  * The branded body for a kind that does not supply its own, in the
  * recipient's language. The subject is also the headline: one sentence that
@@ -336,9 +359,10 @@ export function operationalEmailContent(kind: string, language: Language, contex
     language,
     audience: meta.audience,
     headline: copy.subject,
-    paragraphs: [copy.body, ...reactivationParagraph(kind, language, context.timeZone || "UTC", facts), ...(facts?.type === "invoice" && facts.message ? [t("communicationCompletion.email.rivetMessage", { message: facts.message })] : [])],
+    paragraphs: [copy.body, ...billingDateParagraph(kind, language, context.timeZone || "UTC", facts), ...reactivationParagraph(kind, language, context.timeZone || "UTC", facts), ...(facts?.type === "invoice" && facts.message ? [t("communicationCompletion.email.rivetMessage", { message: facts.message })] : [])],
     rows: factRows(facts, language, context.timeZone || "UTC"),
     gymName: meta.audience === "member" ? context.gymName : undefined,
+    gymContact: meta.audience === "member" ? { phone: context.gymPhone, email: context.gymEmail } : undefined,
     accent: context.accent,
     siteUrl,
     status: meta.status ? { label: t(`communicationCompletion.email.status.${meta.status.key}`), tone: meta.status.tone } : undefined,
@@ -350,6 +374,23 @@ export function operationalEmailContent(kind: string, language: Language, contex
       : undefined,
     attachment: attachment ? { filename: attachment.filename, sizeLabel: attachmentSizeLabel(attachment.contentBase64.length) } : undefined,
   });
+}
+
+/**
+ * How a member reaches their gym: the branch phone (else the gym's published
+ * phone) and the published contact email. One listing row is read. Anything
+ * that is not member mail gets nothing, so RIVET's own mail to gyms keeps
+ * RIVET's details.
+ */
+async function memberGymContact(ctx: MutationCtx, kind: string, organizationId: Id<"organizations"> | undefined, branchId: Id<"branches"> | undefined): Promise<{ gymPhone?: string; gymEmail?: string }> {
+  if (!organizationId || KIND_AUDIENCE[kind]?.audience !== "member") return {};
+  const branch = branchId ? await ctx.db.get(branchId) : null;
+  const listing = await ctx.db.query("domainRecords").withIndex("by_organization_type", (q) => q.eq("organizationId", organizationId).eq("entityType", "marketplaceGym")).first();
+  const profile = (listing?.data ?? {}) as { contactEmail?: unknown; contactPhone?: unknown };
+  return {
+    gymPhone: branch?.phone?.trim() || (typeof profile.contactPhone === "string" ? profile.contactPhone.trim() : "") || undefined,
+    gymEmail: typeof profile.contactEmail === "string" ? cleanEmail(profile.contactEmail) : undefined,
+  };
 }
 
 async function mirrorDelivery(ctx: MutationCtx, delivery: Delivery) {
@@ -416,11 +457,11 @@ export async function enqueueOperationalEmail(ctx: MutationCtx, input: QueueOper
     : resolveRecipientLanguage(undefined, organization?.defaultLanguage);
   const language: Language = resolved.language;
   const brand = organization ? resolveBrandColor(organization.brandPaletteKey, organization.brandPrimaryColor) : undefined;
-  const branch = input.branchId && KIND_AUDIENCE[input.kind]?.audience === "member" ? await ctx.db.get(input.branchId) : null;
+  const contact = await memberGymContact(ctx, input.kind, input.organizationId, input.branchId);
   // Public forms and operator alerts supply a complete, pre-rendered template.
   const content = input.subject !== undefined && input.html !== undefined && input.text !== undefined
     ? { subject: input.subject, html: input.html, text: input.text }
-    : operationalEmailContent(input.kind, language, { gymName: organization?.name, gymPhone: branch?.phone?.trim() || undefined, accent: brand?.primaryColor, siteUrl: process.env.RIVET_SITE_URL, timeZone: organization?.timezone }, input.attachments, input.facts);
+    : operationalEmailContent(input.kind, language, { gymName: organization?.name, ...contact, accent: brand?.primaryColor, siteUrl: process.env.RIVET_SITE_URL, timeZone: organization?.timezone }, input.attachments, input.facts);
   const recipientEmail = cleanEmail(input.recipientEmail);
   let suppressionReason = input.suppressionReason ?? (!recipientEmail ? "A valid recipient email is not available" : undefined);
   if (!suppressionReason && recipientEmail) {
@@ -450,6 +491,7 @@ export async function enqueueOperationalEmail(ctx: MutationCtx, input: QueueOper
     copyVersion: input.subject || input.html || input.text ? undefined : OPERATIONAL_EMAIL_COPY_VERSION,
     recipientReference: input.recipientReference,
     recipientEmail,
+    replyTo: contact.gymEmail,
     relatedEntityType: input.relatedEntityType,
     relatedEntityPublicId: input.relatedEntityPublicId,
     subject: input.subject ?? content.subject,
@@ -745,13 +787,13 @@ export async function releaseOwnerHeldDelivery(ctx: MutationCtx, delivery: Deliv
   if (delivery.recipientEmail && await findEmailSuppression(ctx, cleanEmail(delivery.recipientEmail))) return false;
   const now = Date.now();
   let rendered: { subject: string; html: string; text: string } | undefined;
+  const contact = await memberGymContact(ctx, delivery.kind, delivery.organizationId, delivery.branchId);
   if (facts) {
     const organization = await ctx.db.get(delivery.organizationId);
-    const branch = delivery.branchId ? await ctx.db.get(delivery.branchId) : null;
     const brand = organization ? resolveBrandColor(organization.brandPaletteKey, organization.brandPrimaryColor) : undefined;
-    rendered = operationalEmailContent(delivery.kind, delivery.language, { gymName: organization?.name, gymPhone: branch?.phone?.trim() || undefined, accent: brand?.primaryColor, siteUrl: process.env.RIVET_SITE_URL, timeZone: organization?.timezone }, delivery.attachments, facts);
+    rendered = operationalEmailContent(delivery.kind, delivery.language, { gymName: organization?.name, ...contact, accent: brand?.primaryColor, siteUrl: process.env.RIVET_SITE_URL, timeZone: organization?.timezone }, delivery.attachments, facts);
   }
-  await ctx.db.patch(delivery._id, { status: "queued", suppressionReason: undefined, nextAttemptAt: now, ...(rendered ? { subject: rendered.subject, html: rendered.html, text: rendered.text, copyVersion: OPERATIONAL_EMAIL_COPY_VERSION } : {}), updatedAt: now });
+  await ctx.db.patch(delivery._id, { status: "queued", suppressionReason: undefined, nextAttemptAt: now, replyTo: contact.gymEmail, ...(rendered ? { subject: rendered.subject, html: rendered.html, text: rendered.text, copyVersion: OPERATIONAL_EMAIL_COPY_VERSION } : {}), updatedAt: now });
   const updated = (await ctx.db.get(delivery._id))!;
   await mirrorDelivery(ctx, updated);
   return true;
@@ -962,9 +1004,10 @@ export const processDue = internalAction({
             subject,
             html: delivery.html,
             text: delivery.text,
-            // Operational messages use a no-reply sender, so route replies
-            // to RIVET's monitored address unless an environment override is set.
-            reply_to: process.env.RESEND_REPLY_TO_EMAIL?.trim() || BRAND_CONTACT.email,
+            // Operational messages use a no-reply sender. Member mail replies
+            // to the gym when it published a contact email; everything else
+            // goes to RIVET's monitored address (or the environment override).
+            reply_to: delivery.replyTo ?? (process.env.RESEND_REPLY_TO_EMAIL?.trim() || BRAND_CONTACT.email),
             ...(delivery.attachments?.length ? { attachments: delivery.attachments.map((attachment) => ({ filename: attachment.filename, content: attachment.contentBase64, content_type: attachment.contentType })) } : {}),
           }),
         });
@@ -1010,6 +1053,7 @@ export const OPERATOR_ALERT_KINDS = [
   "platform_payment_submitted_internal",
   "platform_provisioning_failed_internal",
   "platform_approval_unprovisioned_internal",
+  "platform_first_invoice_unpaid_internal",
 ] as const;
 export type OperatorAlertKind = (typeof OPERATOR_ALERT_KINDS)[number];
 

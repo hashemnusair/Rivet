@@ -631,8 +631,9 @@ describe("staff statements are bounded and attributable", () => {
     expect(memories).toEqual([expect.objectContaining({ effectiveUntil: "2026-10-28", revision: 2 })]);
     await expect(sales.mutation(api.domain.mutate, op("ai.memory.record", { subjectId: "m-omar", topic: "travel", effectiveUntil: "2027-06-01" }, { activeBranchId: MAIN }))).rejects.toMatchObject({ data: expect.objectContaining({ code: "VALIDATION_ERROR" }) });
     await expect(sales.mutation(api.domain.mutate, op("ai.memory.record", { subjectId: "m-foreign-omar", topic: "travel", effectiveUntil: "2026-10-26" }, { activeBranchId: MAIN }))).rejects.toMatchObject({ data: expect.objectContaining({ code: "NOT_FOUND" }) });
+    // Another branch's member is not found, even though reception may now edit members.
     const desk = t.withIdentity({ subject: "clerk-ai-desk-north" });
-    await expect(desk.mutation(api.domain.mutate, op("ai.memory.record", { subjectId: "m-omar", topic: "travel", effectiveUntil: "2026-10-26" }, { activeBranchId: NORTH }))).rejects.toMatchObject({ data: expect.objectContaining({ code: "FORBIDDEN" }) });
+    await expect(desk.mutation(api.domain.mutate, op("ai.memory.record", { subjectId: "m-omar", topic: "travel", effectiveUntil: "2026-10-26" }, { activeBranchId: NORTH }))).rejects.toMatchObject({ data: expect.objectContaining({ code: "NOT_FOUND" }) });
   });
 });
 

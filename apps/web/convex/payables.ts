@@ -329,7 +329,7 @@ async function projectReconciliationItems(ctx: ReadContext, actor: ActorContext,
     if (!privateSource && !foreignCurrency) continue;
     push({ sourceType: "purchase_order", sourceId: order.publicId, sourceLabel: purchaseOrderLabel(order), vendorHint: privateSource ? undefined : order.supplierName, branchId: order.branchId, recordedAt: order.receivedAt ?? order.updatedAt, amountMinor, currency: order.currency.toUpperCase(), reason: foreignCurrency ? `Recorded in ${order.currency.toUpperCase()}, not ${currency}; settle it with a manual journal.` : "No supplier was recorded for this purchase. Check this cost in the Management ledger.", ledgerPostingStatus: order.financialPostingStatus ?? "not_posted", href: purchaseOrderHref(order) });
   }
-  const movements = await ctx.db.query("stockMovements").withIndex("by_organization", (q) => q.eq("organizationId", actor.organization._id)).collect();
+  const movements = await ctx.db.query("stockMovements").withIndex("by_organization_type", (q) => q.eq("organizationId", actor.organization._id).eq("type", "receive")).collect();
   for (const movement of movements) {
     if (movement.type !== "receive" || movement.referenceType === "purchase_order") continue;
     const amountMinor = movement.totalCostMinor ?? (movement.unitCostMinor === undefined ? undefined : movement.unitCostMinor * movement.quantity);

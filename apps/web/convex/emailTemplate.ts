@@ -13,6 +13,7 @@
  */
 import { BRAND, BRAND_CONTACT, BRAND_YEAR, brandLegalLine } from "./brandTokens";
 import { createTranslator } from "../src/lib/i18n/core";
+import { isolateLtr } from "../src/lib/i18n/bidi";
 import { RIVET_IN_BETA } from "../src/lib/release/beta";
 
 export type EmailLanguage = "en" | "ar";
@@ -39,6 +40,8 @@ export interface BrandedEmail {
   paragraphs: string[];
   /** Shown under the lockup on member-facing mail; the gym owns the relationship. */
   gymName?: string;
+  /** Member mail: how to reach the gym, shown in the footer in place of RIVET's details. */
+  gymContact?: { phone?: string; email?: string };
   rows?: EmailRow[];
   button?: { label: string; href: string };
   attachment?: { filename: string; sizeLabel: string };
@@ -97,39 +100,60 @@ const STATUS_COLOURS: Record<EmailStatusTone, { ink: string; background: string 
   danger: { ink: BRAND.signalDeep, background: BRAND.signalSoft },
 };
 
-/** The footer lines, in order, exactly as the identity system sets them. */
-export function footerLines(message: BrandedEmail): string[] {
+/**
+ * The footer's opening lines. Mail to a member is the gym's: its name and
+ * contact details, never RIVET's. All other mail carries RIVET's.
+ */
+function footerContactLines(message: BrandedEmail): string[] {
   const arabic = message.language === "ar";
-  const t = createTranslator(message.language);
-  const lines = [
+  if (message.audience === "member" && message.gymName) {
+    const contact = [message.gymContact?.phone, message.gymContact?.email]
+      .flatMap((value) => value ? [arabic ? isolateLtr(value) : value] : []);
+    return [message.gymName, ...(contact.length ? [contact.join(" · ")] : [])];
+  }
+  return [
     `RIVET · ${arabic ? BRAND_CONTACT.cityAr : BRAND_CONTACT.city}`,
     `${BRAND_CONTACT.phone} · ${BRAND_CONTACT.whatsapp} · ${BRAND_CONTACT.instagram} · ${BRAND_CONTACT.website} · ${BRAND_CONTACT.email}`,
     arabic ? BRAND_CONTACT.supportHoursAr : BRAND_CONTACT.supportHours,
   ];
+}
+
+/** Why the reader got this, then the legal and copyright lines. */
+function footerClosingLines(message: BrandedEmail): { legalLinks: string; why: string; beta?: string; copyright: string; registered?: string } {
+  const t = createTranslator(message.language);
   const legal = [t("communicationCompletion.email.footer.privacy"), t("communicationCompletion.email.footer.terms")];
   if (message.audience === "gym") legal.push(t("communicationCompletion.email.footer.preferences"));
   if (message.marketing) legal.push(t("communicationCompletion.email.footer.unsubscribe"));
-  lines.push(legal.join(" · "));
-  lines.push(
-    message.reason
+  return {
+    legalLinks: legal.join(" · "),
+    why: message.reason
       ?? (message.audience === "member" && message.gymName
         ? t("communicationCompletion.email.footer.sentForGym", { gym: message.gymName })
         : t("communicationCompletion.email.footer.serviceMessage")),
-  );
-  if (RIVET_IN_BETA) lines.push(t("common.beta.short"));
-  lines.push(t("communicationCompletion.email.footer.copyright", { year: BRAND_YEAR }));
-  const registered = brandLegalLine();
-  if (registered) lines.push(registered);
-  return lines;
+    beta: RIVET_IN_BETA ? t("common.beta.short") : undefined,
+    copyright: t("communicationCompletion.email.footer.copyright", { year: BRAND_YEAR }),
+    registered: brandLegalLine() || undefined,
+  };
+}
+
+/** The footer lines, in order, exactly as the identity system sets them. */
+export function footerLines(message: BrandedEmail): string[] {
+  const closing = footerClosingLines(message);
+  return [
+    ...footerContactLines(message),
+    closing.legalLinks,
+    closing.why,
+    ...(closing.beta ? [closing.beta] : []),
+    closing.copyright,
+    ...(closing.registered ? [closing.registered] : []),
+  ];
 }
 
 function footerHtml(message: BrandedEmail, origin: string): string {
   const arabic = message.language === "ar";
   const t = createTranslator(message.language);
   const font = arabic ? SANS_AR : SANS;
-  const [contact, channels, hours, , why, ...closing] = footerLines(message);
-  const beta = RIVET_IN_BETA ? closing.shift() : undefined;
-  const [copyright, legal] = closing;
+  const { why, beta, copyright, registered } = footerClosingLines(message);
   const link = (label: string, path: string) => `<a href="${origin}${path}" style="${surface(origin, "sunken")};color:${BRAND.inkMuted};text-decoration:underline">${escapeHtml(label)}</a>`;
   const links = [link(t("communicationCompletion.email.footer.privacy"), "/privacy"), link(t("communicationCompletion.email.footer.terms"), "/terms")];
   if (message.audience === "gym") links.push(link(t("communicationCompletion.email.footer.preferences"), "/settings?section=email"));
@@ -137,14 +161,12 @@ function footerHtml(message: BrandedEmail, origin: string): string {
 <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%"><tr>
 <td valign="top" width="32" style="padding-${arabic ? "left" : "right"}:12px"><img src="${origin}/brand/rivet-glyph.png" width="14" alt="" style="height:20px;width:auto;display:block;border:0"></td>
 <td valign="top" class="rv-muted" bgcolor="${BRAND.sunken}" style="${surface(origin, "sunken")};font-family:${font};font-size:12px;line-height:1.6;color:${BRAND.inkMuted}">
-<div>${escapeHtml(contact!)}</div>
-<div>${escapeHtml(channels!)}</div>
-<div>${escapeHtml(hours!)}</div>
+${footerContactLines(message).map((line) => `<div>${escapeHtml(line)}</div>`).join("\n")}
 <div style="padding-top:8px">${links.join(" · ")}</div>
-<div style="padding-top:8px">${escapeHtml(why!)}</div>
+<div style="padding-top:8px">${escapeHtml(why)}</div>
 ${beta ? `<div>${escapeHtml(beta)}</div>` : ""}
-<div style="padding-top:8px">${escapeHtml(copyright!)}</div>
-${legal ? `<div style="color:${BRAND.inkMuted}">${escapeHtml(legal)}</div>` : ""}
+<div style="padding-top:8px">${escapeHtml(copyright)}</div>
+${registered ? `<div style="color:${BRAND.inkMuted}">${escapeHtml(registered)}</div>` : ""}
 </td></tr></table></td></tr>`;
 }
 

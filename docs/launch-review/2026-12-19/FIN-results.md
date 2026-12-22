@@ -15,17 +15,17 @@ All paths are under `apps/web/` unless stated.
 | FIN-02 | Done, tested (server-returned `expectedCash` skipped) |
 | FIN-03 | Done; covered by updated snapshot; owner decision open (frozen) |
 | FIN-04 | Done (this month); covered by updated snapshot; owner decision open (month vs range) |
-| FIN-05 | Done (recommended policy), unit tested; integration test not written; Reports CSV merge deferred |
+| FIN-05 | Done, unit and integration tested; Reports CSV merge not done (part of the FIN-14 decision) |
 | FIN-06 | Done (field hidden); owner decision open (tax on receipts) |
 | FIN-07 | Done, tested; owner decision open (manager timezone) |
 | FIN-08 | Option (c) done, tested; owner decision open (auto-post vs beta) |
 | FIN-09 | Done, tested |
 | FIN-10 | Done for shift reads and daily reconciliation inputs; bench cases added |
-| FIN-11 | Not done (see below); one item already bounded in the tree |
+| FIN-11 | Partly done: the bounded reads are fixed; redesign items listed below |
 | FIN-12 | Skipped: SEC owns it |
 | FIN-13 | Done |
 | FIN-14 | Only the two small safe items; merge list needs owner approval |
-| FIN-15 | Deferred (M, after launch) |
+| FIN-15 | Done: large downloads are collected in parts |
 
 ## FIN-01 Shift close with negative expected cash
 - `convex/domain.ts`: new `shiftCashInput()` validates `openingFloat` / `countedCash` (integer, ≥ 0, gym currency; reuses `apiErrors.nonNegativeAmount`, so no new Arabic string). `shifts.open` / `shifts.close` use it. `shifts.close` stores `expectedCash` with `signedMoney`, so refunds larger than the drawer close with a pending variance.
@@ -52,7 +52,9 @@ All paths are under `apps/web/` unless stated.
 - `src/lib/analytics/operational-reports.ts`: `collectionsReport` counts only open, non-void, non-refunded charges due today or earlier as owed; later ones go to the new `notDueYetMinor`. `convex/analyticsReports.ts` and the mock pass `dueDate`, `status` and the tenant-local today.
 - UI: new "Not due yet" tile and CSV row; "Unpaid now (due today or earlier)". The Reports Overview CSV section is titled "Overview, as of {date}" (it holds today and this-month rows). en + ar in `reportsWorkspace`.
 - Tests: `src/lib/analytics/operational-reports.test.ts` ("collections: money owed"), Arabic render fixture updated.
-- **Not done:** the integration test that Dashboard, Collections and the Unpaid download agree. Merging the Reports CSV into Downloads waits for the FIN-14 decision.
+- Round 3: `convex/domain.owed-consistency.test.ts` checks that Dashboard, Collections and the Unpaid download agree, for the gym and per branch. It found that Collections put a charge under the branch that sold it, not the member's home branch; fixed in `analyticsReports.ts` (period "charged" still follows the sale branch).
+- Round 3: Collections and Controls now read payments by business date (like the Dashboard), not by entry time. The daily totals on Cash shifts showed "Discounts" as always 0; fixed. A refund no longer counts its sale's discount again in shift or daily totals (server and mock).
+- **Not done:** the Reports CSV merge. The Reports file also holds a summary block that Downloads does not, so removing it is the owner's choice (FIN-14).
 - Policy applied is the one FIN.md recommends (owed excludes not-yet-due). Confirm with the owner.
 
 ## FIN-06 "Sales tax" setting
@@ -84,10 +86,22 @@ All paths are under `apps/web/` unless stated.
 - `convex/domain.hot-paths.bench.test.ts` has new cases `shifts.list`, `shifts.current`, `reconciliation.daily`. The bench is opt-in (`RIVET_DASHBOARD_BENCH`) and **was not run**.
 - Known edges: a payment stamped to a shift but dated more than two days before it opened would be missed; `findOpenShift` and `shifts.current` still read all shift records (a few per day per branch); `shifts.close` was not added to the bench because it needs an open shift.
 
-## FIN-11 Other whole-history reads: not done
-- `auditPage` already reads through an index with `AUDIT_SCAN_LIMIT` in the current tree (not by me), so the first bullet looks stale. I did not change `approvals.list` or the audit download.
-- `exportJob` reads (list and idempotency lookup): the stored CSV bodies are in the same document as the metadata, so bounding the read is not enough. It needs a split of body and metadata. Deferred.
-- Deferred: CRM funnel timeline read, retention/renewals, bookkeeping refresh window, statements reads, payables list, Overview totals cap. L, spread over passes, "after launch" in FIN.md.
+## FIN-11 Other whole-history reads: partly done
+Fixed, with the same output:
+- Activity log and `approvals.list`: already bounded in the tree. Audit download: paged (FIN-15).
+- CRM funnel reads only lead-linked events. Renewal forecast reads only terms ending today or later (new index `by_organization_type_end`).
+- Supplier reconciliation reads only received stock (new index `stockMovements.by_organization_type`). One product's stock history reads only that product.
+- Recognition scan (used by refresh and every statement) no longer does one lookup per membership, and reads no memberships when no deferred sale exists.
+- Downloads: only files up to 150 KB are stored on the job.
+- Branch statements now say when whole-gym entries are left out.
+
+Left, with the proper fix:
+- Statements read all postings and journal entries: balances are cumulative. Fix: monthly balance snapshots.
+- Statements and Bookkeeping refresh check every source one by one, and refresh reads all payments and memberships. Convex limits will be reached on a long history. Fix: project sources as they are written, or refresh in scheduled batches by month.
+- Retention reads all memberships: cohorts need each member's first ever term. Fix: store the first start date on the member.
+- Reports overview totals stop at 1,000 rows (a note is shown). Fix: a server totals query with the method and branch breakdowns.
+- Download history reads every past job's metadata. Fix: a separate export jobs table with an index by requester.
+- Stock history without a product filter counts all movements for its page total. Sale cost (`inventoryCostBasis`) reads all movements of that product and branch: fix with a running average on the balance.
 
 ## FIN-12
 Skipped on purpose: SEC owns the `users` scans.
@@ -103,7 +117,12 @@ Skipped on purpose: SEC owns the `users` scans.
 - **Open decision:** the merge and rename list (Reports vs Downloads CSV, Controls naming, hiding minor reports, merging settings pages) is not touched.
 
 ## FIN-15 CSV size caps
-Not done (M, after launch). Chunked storage or file storage is a design change; the current refusal is clear and safe.
+- `exports.request` reads one page. A small file is stored as before. Otherwise the job is marked `inParts` and the new query `exports.page` returns one bounded part at a time (150 members or leads, 500 other records); the screen joins them into one CSV. Kind, filters and language come from the audited job; permission, branch and 24-hour expiry are checked on every part. No row or size cap remains.
+- Member and lead parts read only those people's records.
+- A large job shows "Large file" instead of a row count (en + ar).
+- Tests: `domain.exports.test.ts` (2,101 payments, an oversized Arabic member file, every dataset).
+- Release note: deploy Convex (new query and indexes) before the frontend.
+- Not measured against a real 3,000-member data set, and no browser check.
 
 ## Checks run
 - Passed: cash-drawer (4), settings-validation (4), exports (8), `csv.test.ts` (11), `expected-cash.test.ts` (4), `accounting.test.ts` (22), analytics unit tests, `domain.dashboard-history.test.ts` (via a temporary copy with a longer timeout, then removed), crm-integrity, permission-hardening, finance-lifecycle, `settings-arabic.test.tsx` (12), `messages.test.ts`, dashboard feature tests, ConvexGymOSApi/Mock tests, reports, finance and shell groups.
@@ -117,3 +136,7 @@ Not done (M, after launch). Chunked storage or file storage is a design change; 
 - The dashboard-history snapshot is intentionally changed. Review it, don't regenerate blindly.
 - No new `convex/*.ts` module was added, so no codegen was needed. `convex/_generated/api.d.ts` shows as modified by others.
 - Files to read first: `convex/domain.ts` (`shiftCashInput`, `validatedOrganizationPatch`, `dashboardData`, `shiftTotals`), `convex/accounting.ts` (`postReadySources`), `src/features/finance/expected-cash.ts`, `src/features/finance/management-ledger-workspace.tsx`, `src/lib/analytics/operational-reports.ts`.
+
+Round 3 (2026-12-22): vitest only, on the touched and related files (exports, owed consistency, payables, analytics, management reports, accounting, cash drawer, mock API, permission and termination-export tests), all passing. No tsc, ESLint or browser run.
+
+Unverified leads checked: branch revenue label already says "last 30 days"; `sessionDurationMinutes` is a fixed 60 with no editable field, so no setting is ignored; mock Sales team "leads converted" was all-time and now matches the server's month.

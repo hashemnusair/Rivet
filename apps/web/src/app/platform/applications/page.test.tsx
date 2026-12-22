@@ -183,6 +183,48 @@ describe("PlatformApplicationsPage", () => {
     expect(state.provision).toHaveBeenCalledWith({ applicationId: pending.id });
   });
 
+  it("approves and sets up in one step, using the two existing operations", async () => {
+    const user = userEvent.setup();
+    const approved = application({ status: "approved", reviewedBy: "RIVET Admin", reviewedAt: "2026-08-20T10:00:00.000Z" });
+    state.rows = [application()];
+    state.review.mockResolvedValue(approved);
+    state.provision.mockResolvedValue(provisioningResult(approved));
+    render(<PlatformApplicationsPage />);
+    await screen.findByRole("heading", { name: "Northline Strength" });
+    await user.click(screen.getByRole("tab", { name: "Decision" }));
+    await user.click(screen.getByRole("button", { name: "Approve and set up" }));
+    await waitFor(() => expect(screen.getByText("Workspace provisioned", { selector: "strong" })).toBeInTheDocument());
+    expect(state.review).toHaveBeenCalledWith({ applicationId: "app-1", decision: "approved", note: undefined });
+    expect(state.provision).toHaveBeenCalledWith({ applicationId: "app-1" });
+  });
+
+  it("leaves the application approved and offers set-up again when set-up fails", async () => {
+    const user = userEvent.setup();
+    const approved = application({ status: "approved", reviewedBy: "RIVET Admin", reviewedAt: "2026-08-20T10:00:00.000Z" });
+    state.rows = [application()];
+    state.review.mockImplementation(async () => { state.rows = [approved]; return approved; });
+    state.provision.mockRejectedValue(new Error("Clerk is unavailable"));
+    render(<PlatformApplicationsPage />);
+    await screen.findByRole("heading", { name: "Northline Strength" });
+    await user.click(screen.getByRole("tab", { name: "Decision" }));
+    await user.click(screen.getByRole("button", { name: "Approve and set up" }));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("set-up did not finish"));
+    expect(screen.getByRole("button", { name: "Provision gym workspace" })).toBeVisible();
+    expect(state.provision).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not try to set up when the approval itself is refused", async () => {
+    const user = userEvent.setup();
+    state.rows = [application()];
+    state.review.mockRejectedValue(new Error("Already finalized"));
+    render(<PlatformApplicationsPage />);
+    await screen.findByRole("heading", { name: "Northline Strength" });
+    await user.click(screen.getByRole("tab", { name: "Decision" }));
+    await user.click(screen.getByRole("button", { name: "Approve and set up" }));
+    await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument());
+    expect(state.provision).not.toHaveBeenCalled();
+  });
+
   it("approves an Enterprise application only with the monthly price RIVET quoted", async () => {
     const user = userEvent.setup();
     const pending = application({ plan: "Enterprise" });

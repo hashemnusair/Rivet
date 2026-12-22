@@ -90,7 +90,7 @@ describe("Convex authorization matrix", () => {
     await expectCode(reception.query(api.domain.query, operation("leads.list", { branchId: "auth-branch-a2" })), "FORBIDDEN");
     await expectCode(reception.query(api.domain.query, operation("members.list", {}, { organizationId: "org-auth-b" })), "FORBIDDEN");
     await expectCode(foreign.query(api.domain.query, operation("members.list", {}, { organizationId: "org-auth-a" })), "FORBIDDEN");
-    await expectCode(reception.mutation(api.domain.mutate, operation("members.create", { fullName: "Should fail", phone: "+962790000001", homeBranchId: "auth-branch-a" })), "FORBIDDEN");
+    await expectCode(reception.mutation(api.domain.mutate, operation("members.create", { fullName: "Should fail", phone: "+962790000001", gender: "male", homeBranchId: "auth-branch-a2" })), "FORBIDDEN");
     await expectCode(reception.mutation(api.domain.mutate, operation("leads.create", { fullName: "Should fail", phone: "+962790000002", branchId: "auth-branch-a" })), "FORBIDDEN");
     await expectCode(trainer.mutation(api.domain.mutate, operation("members.note", { memberId: "missing-member", body: "Should fail" })), "FORBIDDEN");
   });

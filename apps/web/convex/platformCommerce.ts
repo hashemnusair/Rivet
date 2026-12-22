@@ -5,9 +5,9 @@ import type { MutationCtx, QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { domainError, publicOrganizationId, publicUserId, requireBillingActor, requirePlatformAdmin, requireReason, type ActorContext, type RequestArgs } from "./security";
 import { gymMonthlyPriceMinor, termPriceMinor } from "./planCatalogue";
-import { CARD_PAYMENT_LOCKOUT_DAYS, DAY_MS, MANUAL_PAYMENT_ADVANCE_DAYS, PAYMENT_TERM_DAYS, accessEndsAt, reactivationFeePossible, cardRenewalFor, quoteCreditStableUntil, samePaidTerm, cardTermsAgreed, fundedSubscriptionValue, renewalBoundaryOf, upgradeActivation, termChange, termEnd, type BillingInterval, type OutgoingTerm } from "./subscriptionTerm";
+import { CARD_PAYMENT_LOCKOUT_DAYS, DAY_MS, MANUAL_PAYMENT_ADVANCE_DAYS, PAYMENT_TERM_DAYS, accessEndsAt, reactivationFeePossible, returnedClaimDeadline, cardRenewalFor, quoteCreditStableUntil, samePaidTerm, cardTermsAgreed, fundedSubscriptionValue, renewalBoundaryOf, upgradeActivation, termChange, termEnd, type BillingInterval, type OutgoingTerm } from "./subscriptionTerm";
 import { CARD_CHARGE_CURRENCY_CODE, CARD_FOREIGN_CURRENCY_FEE_BASIS_POINTS, cardCheckoutAvailability, cardPaymentsOpenTo, isLiveCardState, polarConfig, type CardUnavailableReason } from "./polarModel";
-import { invoiceCardCharge, loadPlanPrices, recurringCardCharge } from "./renewalInvoice";
+import { intervalOf, invoiceCardCharge, loadPlanPrices, recurringCardCharge, renewalCycleKey } from "./renewalInvoice";
 import { pendingOnboardingFee } from "./onboardingBilling";
 import { CARD_PAYMENT_TERMS_VERSION } from "./legalAgreementText";
 import {
@@ -647,7 +647,7 @@ async function rejectPayment(ctx: MutationCtx, input: Data, request: RequestArgs
       organizationId: row.organizationId,
       kind: "platform_payment_returned",
       templateVersion: "platform-payment-returned-v1",
-      facts: paymentReturnedFacts(row.publicId, invoice, reason),
+      facts: paymentReturnedFacts(row.publicId, invoice, reason, await resendByFor(ctx, row.organizationId, updated, now)),
       recipientReference: publicUserId(owner),
       recipientEmail: owner.email,
       relatedEntityType: "platform_invoice",
@@ -690,7 +690,20 @@ async function gymOwner(ctx: MutationCtx, organizationId: Id<"organizations">): 
 }
 
 /** The invoice rows the email repeats, under our message. */
-function paymentReturnedFacts(invoiceId: string, invoice: Data, message: string): OperationalEmailFacts {
+/**
+ * The day by which a gym whose details were sent back must send them again:
+ * only for the renewal the hourly job can suspend it for (launch review SUB-02).
+ */
+async function resendByFor(ctx: MutationCtx, organizationId: Id<"organizations">, invoice: Data, now: number): Promise<string | undefined> {
+  const organization = await ctx.db.get(organizationId);
+  if (!organization || !["trial", "active", "past_due"].includes(organization.status)) return undefined;
+  const boundary = renewalBoundaryOf(organization);
+  if (boundary === undefined || invoice.cycleKey !== renewalCycleKey(organization, intervalOf(organization.billingInterval), boundary)) return undefined;
+  const at = accessEndsAt({ organization, invoice, now }).at;
+  return at === undefined ? undefined : iso(at);
+}
+
+function paymentReturnedFacts(invoiceId: string, invoice: Data, message: string, resendBy?: string): OperationalEmailFacts {
   const when = (value: unknown) => timestamp(value) !== undefined ? value as string : undefined;
   return {
     type: "invoice",
@@ -700,6 +713,7 @@ function paymentReturnedFacts(invoiceId: string, invoice: Data, message: string)
     periodStart: when(invoice.periodStart),
     periodEnd: when(invoice.periodEnd),
     dueAt: when(invoice.dueAt),
+    ...(resendBy ? { resendBy } : {}),
     message,
   };
 }
@@ -1164,11 +1178,11 @@ export async function billingNotice(ctx: ReadContext, organization: Doc<"organiz
   const timeZone = organization.timezone || "Asia/Amman";
   const lastDay = now < end && localDay(now, timeZone) === localDay(end - 1, timeZone);
   if (!lastDay && now < end && card.stage !== "failed") return undefined;
-  const unpaid = nextUnpaidInvoice(rows);
+  // The warning names the reactivation fee, so only a renewal that can get one is warned about.
+  // Filtered before picking: an older unpaid plan-change invoice must not hide the renewal.
+  const unpaid = nextUnpaidInvoice(rows.filter((row) => reactivationFeePossible(record(row.data))));
   if (!unpaid) return undefined;
   const invoice = record(unpaid.data);
-  // The warning names the reactivation fee, so only a renewal that can get one is warned about.
-  if (!reactivationFeePossible(invoice)) return undefined;
   const claim = record(invoice.paymentClaim);
   // One rule for the day access stops (`subscriptionTerm.accessEndsAt`): the card lockout
   // for a card renewal, else never earlier than the end of the paid term plus the suspension window.
@@ -1180,7 +1194,8 @@ export async function billingNotice(ctx: ReadContext, organization: Doc<"organiz
       invoiceId: unpaid.publicId,
       amountMinor: typeof invoice.amountMinor === "number" ? invoice.amountMinor : undefined,
       currency: text(invoice.currency) || "JOD",
-      accessEndsAt: iso(card.lockoutAt ?? accessEnds),
+      // Never earlier than the protected days after payment details were sent back.
+      accessEndsAt: iso(Math.max(card.lockoutAt ?? accessEnds, returnedClaimDeadline(invoice) ?? 0)),
       cardFailed: true,
       ...(claim.status === "rejected" ? { paymentReturned: true } : {}),
     };

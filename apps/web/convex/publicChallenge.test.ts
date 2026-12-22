@@ -68,6 +68,24 @@ describe("public form bot challenge (SEC-01)", () => {
     expect(await t.run((ctx) => ctx.db.query("gymApplications").collect())).toHaveLength(0);
   });
 
+  it("tells the operators once an hour when Cloudflare cannot verify, and not for a bad token", async () => {
+    vi.stubEnv("TURNSTILE_SECRET_KEY", "test-secret-value");
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const t = convexTest(schema, modules);
+    await t.run(async (ctx) => {
+      await ctx.db.insert("users", { publicId: "op", authSubject: "clerk-op", email: "op@example.com", fullName: "Operator", platformAdmin: true, status: "active", createdAt: Date.now(), updatedAt: Date.now() });
+    });
+    const alerts = () => t.run(async (ctx) => (await ctx.db.query("operationalNotifications").collect()).filter((row) => row.kind === "public_check_unavailable"));
+    vi.stubGlobal("fetch", siteverify({ success: false, "error-codes": ["invalid-input-response"] }));
+    await reasonOf(t.action(api.gymApplications.submit, { ...application(8), challengeToken: "bad" }));
+    expect(await alerts()).toHaveLength(0);
+    vi.stubGlobal("fetch", siteverify({ success: false, "error-codes": ["invalid-input-secret"] }));
+    expect(await reasonOf(t.action(api.gymApplications.submit, { ...application(8), challengeToken: "one" }))).toBe("challenge_unavailable");
+    expect(await reasonOf(t.action(api.publicChallenge.verify, { token: "two" }))).toBe("challenge_unavailable");
+    expect(await alerts()).toHaveLength(1);
+    log.mockRestore();
+  });
+
   it("keeps the demo mutation unreachable without a verified token when the secret is set", async () => {
     vi.stubEnv("TURNSTILE_SECRET_KEY", "test-secret-value");
     const t = convexTest(schema, modules);

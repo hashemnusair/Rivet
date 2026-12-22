@@ -1,8 +1,10 @@
 import { v } from "convex/values";
-import { action, internalMutation, type MutationCtx } from "./_generated/server";
+import { action, internalMutation, type ActionCtx, type MutationCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { domainError } from "./security";
-import { enforcePublicRateLimit, privacyFingerprint } from "./publicAbuse";
+import { enforcePublicRateLimit, privacyFingerprint, tryPublicRateLimit } from "./publicAbuse";
+import { notifyPlatformAdmins } from "./notificationDelivery";
+import { systemMessage } from "../src/lib/i18n/system-messages";
 
 /**
  * Bot challenge (Cloudflare Turnstile) for the two public forms that write
@@ -75,17 +77,44 @@ async function siteverify(secret: string, token: string): Promise<"ok" | "invali
 }
 
 /**
+ * While Cloudflare cannot verify (outage or a wrong secret) every applicant is
+ * refused, so the operators are told: one console alert an hour and a log line.
+ */
+export const reportUnavailable = internalMutation({
+  args: {},
+  returns: v.null(),
+  handler: async (ctx) => {
+    const { allowed, windowStartedAt } = await tryPublicRateLimit(ctx, { scope: "challenge_down_alert", fingerprint: "platform", maxRequests: 1, windowMs: 3_600_000 });
+    if (!allowed) return null;
+    console.error("[rivet.public_challenge] security check unavailable; public forms are refusing visitors");
+    await notifyPlatformAdmins(ctx, {
+      kind: "public_check_unavailable",
+      title: "Security check on the public forms is not working",
+      titleMessage: systemMessage("communicationCompletion.notifications.securityCheckDown"),
+      body: "Cloudflare Turnstile",
+      href: "/platform/applications",
+      dedupeKey: `public-check-down:${windowStartedAt}`,
+    });
+    return null;
+  },
+});
+
+/**
  * Verifies a browser token with Cloudflare. Does nothing when the secret is not
  * configured. Throws a refusal for a missing, invalid, expired or reused token
  * and fails closed when Cloudflare cannot be reached. Actions only.
  */
-export async function requireChallenge(token: string | undefined): Promise<void> {
+export async function requireChallenge(ctx: ActionCtx, token: string | undefined): Promise<void> {
   const secret = process.env.TURNSTILE_SECRET_KEY?.trim();
   if (!secret) return;
   const value = token?.trim();
   if (!value || value.length > MAX_TOKEN_LENGTH) refuseFailed();
   const outcome = await siteverify(secret, value);
-  if (outcome === "unavailable") refuseUnavailable();
+  if (outcome === "unavailable") {
+    // Its own transaction, so the alert survives the refusal below.
+    await ctx.runMutation(internal.publicChallenge.reportUnavailable, {});
+    refuseUnavailable();
+  }
   if (outcome === "invalid") refuseFailed();
 }
 
@@ -140,7 +169,7 @@ export const verify = action({
     const digest = await tokenDigest(value);
     // Rate limit first: a refused call never reaches Cloudflare or the marker table.
     await ctx.runMutation(internal.publicChallenge.spendVerifyBudget, { tokenDigest: digest });
-    await requireChallenge(value);
+    await requireChallenge(ctx, value);
     await ctx.runMutation(internal.publicChallenge.recordVerified, { tokenDigest: digest });
     return null;
   },

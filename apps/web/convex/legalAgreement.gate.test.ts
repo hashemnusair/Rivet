@@ -81,6 +81,16 @@ describe("the signed-agreement gate on the server", () => {
     expect((await owner.query(api.domain.query, operation("session")) as { legal: { agreementStatus: string } }).legal.agreementStatus).toBe("required");
   });
 
+  it("still lets the owner of an ended, never-signed gym take the data out", async () => {
+    const { t, owner } = await seeded();
+    await t.run(async (ctx) => {
+      const organization = (await ctx.db.query("organizations").collect())[0]!;
+      await ctx.db.patch(organization._id, { status: "cancelled", cancelledAt: Date.now() - 1000 });
+    });
+    expect(await owner.query(api.domain.query, operation("exports.list"))).toEqual([]);
+    await expectCode(owner.query(api.domain.query, operation("members.list", { pageSize: 10 })), "FORBIDDEN");
+  });
+
   it("does not block a platform operator", async () => {
     const { admin } = await seeded();
     expect(await admin.query(api.domain.query, operation("platform.agreements.list"))).toEqual([]);

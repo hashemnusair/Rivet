@@ -9,10 +9,10 @@ Nothing was committed, pushed, deployed, or run against production. `pnpm convex
 | ID | Outcome | Owner decision still open |
 |---|---|---|
 | SUB-01 | Implemented (alert, preview, audit, void warning) | Reissue or waive a voided renewal |
-| SUB-02 | Mechanism built, value left at 0 days; operator late-return warning | Grace length (review proposes 3 days) and the date sentence in the return email |
+| SUB-02 | Implemented, owner accepted 3 days; the date is in the return email and payment page | None |
 | SUB-03 | Implemented (age, hold marker, daily re-alert, card review list and Clear) | Ceiling `SUBMITTED_CLAIM_HOLD_MAX_DAYS` (review proposes 7), left unset |
 | SUB-04 | Stale notice fixed, unpaid change invoices alerted | Pay first, or access first, for an operator-granted term |
-| SUB-05 | (a), (b), (d) implemented | (c) reminder wording and timing |
+| SUB-05 | (a) to (d) implemented | Founder read of the new Arabic |
 | SUB-06 | Implemented (preflight, no throw, card block, operator alert) | None |
 | SUB-07 | Implemented, owner decided 19 December 2026: credit the paid days | None |
 | SUB-08 | Warning implemented | Whether forfeiture should be refused or credited back |
@@ -36,9 +36,9 @@ Nothing was committed, pushed, deployed, or run against production. `pnpm convex
 - **Open.** Whether a voided renewal should instead be reissued or waived automatically.
 
 ### SUB-02 · returned claim after the grace
-- **Changes.** `subscriptionTerm.ts`: `RETURNED_CLAIM_GRACE_DAYS = 0` and `enforcementHold(...)` returning `returned_grace` inside the window. The operator reject dialog warns when the access date has passed and the grace is 0 (`payment-confirmations.tsx`, `commerce.confirm.rejectLate`).
-- **Tests.** `subscriptionTerm.test.ts` "what holds suspension": grace applies only when the policy sets it; ends exactly on day 3.
-- **Open.** Set the value (review proposes 3) and add the date sentence to the return email.
+Owner accepted the review's proposal: 3 days.
+- **Changes.** `RETURNED_CLAIM_GRACE_DAYS = 3`. `invoiceAccessEndsAt` / `accessEndsAt` are never earlier than 3 days after a returned claim, so the payment page, workspace notice and warning emails say the same day as the job. The `platform_payment_returned` email says "Send the new details before <date>" (only for the renewal the job can suspend for); the payment page's "could not match" alert says the same (en, ar). The operator's "can be suspended within the hour" warning was removed. The mock mirrors the hold.
+- **Tests.** `subscriptionTerm.test.ts`, `reactivationFee.test.ts` (email date, suspension only after 3 days), `subscription-payment-review.test.ts` (Convex and mock).
 
 ### SUB-03 · pending claim or card flag holds suspension forever
 - **Changes.** `enforcementHold` treats a submitted claim or `cardReview` as `review`, or `expired` past `SUBMITTED_CLAIM_HOLD_MAX_DAYS` (currently `undefined`: no ceiling, today's behaviour). The job re-notifies daily with days waiting (`holdSuspensionForReview`) and, on expiry, suspends and tells the operators. The operator queue shows "Days waiting" and a "Suspension on hold" badge once the access date has passed, and a new "Card payments to check" list with a **Clear review** action (`platform.invoice.card_review_clear`, needs a platform admin and a reason, audit `invoice.card_review_cleared`).
@@ -54,7 +54,7 @@ Nothing was committed, pushed, deployed, or run against production. `pnpm convex
 - **Changes.** (a) `polar.ts` `applyOrder`: a renewal with no invoice row raises the cycle invoice first; an amount mismatch flags it `cardReview {reason: "amount_mismatch"}` and rejects, so the gym is held for review instead of locked out 3 days later. (b) New `reconcileCardOrders` internal action reads each live card subscription's recent paid orders from Polar and replays them through the same webhook path under `reconcile:<orderId>`; scheduled daily at 05:40 UTC in `crons.ts`. (d) Once the renewal is a day late, operators are told (`card-renewal-unpaid:<cycleKey>`).
 - **Tests.** `polar.test.ts` "never settles a renewal at a price RIVET no longer charges…" (replaces the old "raises nothing" test; the invoice is now raised and flagged, the gym stays active).
 - **Not verified.** `reconcileCardOrders` has no test and was never run against Polar: the order-list response shape (`GET /orders/?subscription_id=`) is taken from the SDK documentation, not observed. Try it in the Polar sandbox before relying on it.
-- **Open.** (c) wording and timing of a card-renewal reminder to the owner.
+- **(c) added.** `platform_card_renewal_reminder`: one email per term (dedupe on the cycle key), from 3 days before the charge (`CARD_RENEWAL_NOTICE_DAYS`), with the US dollar amount, "plus any tax", and the date. Only while auto-pay is `scheduled` or `active`. Sent by the hourly job, so it needs reconciliation enabled. Tests in `subscriptionReconciliation.test.ts` and `polar.test.ts`.
 
 ### SUB-06 · paid upgrade that cannot settle
 - **Changes.** `domain.ts` exports a read-only `settlementBlocker` (replaced invoice with a claim, archived gym, upgrade that no longer prepares, plan capacity). `applyOrder` calls it before settling: a blocker sets `cardReview {reason: "settlement_failed"}`, notifies operators ("A card payment could not be applied"), and rejects without throwing so Polar is not told to retry for ever. `polarModel.ts` blocks starting a card checkout on a stale or expired upgrade quote (`quote_changed`).
@@ -129,12 +129,24 @@ Use `--testTimeout=90000` when the machine is busy. A first run of `subscription
 ## Assumptions and cautions
 
 - New Arabic copy follows `docs/arabic/STANDARD.md`: `RIVET` in Latin, Latin digits. Polar is not named in Arabic (the allowlist has no Polar entry), so the Arabic card-review text says "the card payment provider". The new Arabic strings need the founder read.
-- Policy constants sit in `subscriptionTerm.ts` at today's values: `RETURNED_CLAIM_GRACE_DAYS = 0`, `SUBMITTED_CLAIM_HOLD_MAX_DAYS = undefined`. Changing either is a one-line change plus a policy sign-off.
+- Policy constants sit in `subscriptionTerm.ts`: `RETURNED_CLAIM_GRACE_DAYS = 3` (owner decision), `SUBMITTED_CLAIM_HOLD_MAX_DAYS = undefined` (today's value; changing it needs a policy sign-off).
 - A voided or flagged state is only detectable going forward; no existing production data was inspected.
 
-## Unverified leads (from the review, not checked)
+## Unverified leads
 
-Tax line on manual invoices; Polar webhook retry and disable behaviour; `cardTrialDays` landing up to a day after the boundary; whether any gym is still created in `trial`; no support case when a suspended gym pays; an owner who left a locked gym.
+- **Tax line on manual invoices.** Not a code defect to fix here: whether tax applies is an accountant's question. No tax line is added unless `BRAND_LEGAL.taxNote` is set.
+- **Polar webhook retry and disable behaviour.** Still unchecked (no web access in this pass). The code no longer depends on it: a settlement that cannot apply does not throw, and `reconcileCardOrders` replays missed orders.
+- **`cardTrialDays` landing after the boundary.** Not a defect: `cardLockoutAt` counts the 3 days from Polar's period end when it is up to a day late.
+- **Gyms in `trial`.** Not dead code: the operator can still set `trial` (`platform.gym.update`), so the branches stay.
+- **No support case when a suspended gym pays.** Not a defect: the claim is in the operator queue with a notification, the gym sees "We are checking your payment", and a correction request does open a case for a suspended gym.
+- **Owner who left a locked gym.** Not a defect: the last active owner cannot be removed or demoted (`domain.ts`, "A gym needs at least one owner").
+
+## Second review of the billing code
+
+- Fixed: an older unpaid plan-change invoice hid the workspace warning about the unpaid renewal (`billingNotice`, mock too).
+- Fixed: paying after suspension voided an older renewal that held a card charge waiting for review.
+- Fixed: the "fee waived after a card payment" operator alert had no Arabic.
+- Not changed, for the owner: a suspended gym with an older unpaid `change:` invoice is offered that one first; paying it reopens the gym and the next hourly run suspends it again for the unpaid renewal (tied to SUB-04). Paying a non-renewal invoice leaves the fee on the renewal (the operator can waive it). A renewal voided by a restart can leave its old returned-payment support case "waiting".
 
 ## Read first
 

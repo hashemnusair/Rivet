@@ -120,3 +120,12 @@ describe("memberships ledger URL state", () => {
     }
   });
 });
+
+describe("memberships ledger for a role without money access", () => {
+  it("leaves out the payment and balance columns instead of showing nothing owed", async () => {
+    await renderWithApp(<MembershipsPage />, { role: "trainer" });
+    expect(await screen.findByRole("columnheader", { name: "Status" })).toBeInTheDocument();
+    for (const name of ["Payment", "Balance"]) expect(screen.queryByRole("columnheader", { name })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Unpaid renewals" })).not.toBeInTheDocument();
+  });
+});

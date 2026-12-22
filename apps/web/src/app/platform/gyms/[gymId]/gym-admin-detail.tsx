@@ -194,7 +194,7 @@ export default function GymAdminDetail({ gymId }: { gymId: string }) {
       }}>
         <TabsList aria-label={t("platformFinance.detail.sections")}>
           {GYM_TABS.map((tab) => {
-            const count = tab === "members" ? countOf(detail.members) : tab === "team" ? countOf(detail.staff) : undefined;
+            const count = tab === "members" ? (detail.membersCapped ? undefined : countOf(detail.members)) : tab === "team" ? countOf(detail.staff) : undefined;
             return (
               <TabsTrigger key={tab} value={tab}>
                 {t(`platformFinance.detail.${tab}`)}
@@ -272,7 +272,7 @@ export default function GymAdminDetail({ gymId }: { gymId: string }) {
         </TabsContent>
 
         <TabsContent value="members" className="mt-5">
-          <MemberDirectory field={detail.members} />
+          <MemberDirectory field={detail.members} capped={detail.membersCapped} />
         </TabsContent>
 
         <TabsContent value="team" className="mt-5">
@@ -519,7 +519,7 @@ function StaffDirectory({ field }: { field: PlatformData<PlatformGymStaff[]> }) 
   );
 }
 
-function MemberDirectory({ field }: { field: PlatformData<PlatformGymMember[]> }) {
+function MemberDirectory({ field, capped }: { field: PlatformData<PlatformGymMember[]>; capped?: boolean }) {
   const t = useT();
   const f = useFormat();
   const [search, setSearch] = useState("");
@@ -536,7 +536,7 @@ function MemberDirectory({ field }: { field: PlatformData<PlatformGymMember[]> }
 
   return (
     <PlatformPanel aria-labelledby="member-directory-title">
-      <PlatformPanelHeader id="member-directory-title" title={t("platformFinance.detail.memberDirectory")} description={t("platformFinance.detail.memberDirectoryDescription")} />
+      <PlatformPanelHeader id="member-directory-title" title={t("platformFinance.detail.memberDirectory")} description={capped && field.state === "available" ? t("platformFinance.detail.memberDirectoryNewest", { count: f.number(field.value.length) }) : t("platformFinance.detail.memberDirectoryDescription")} />
       {field.state === "available" ? (
         <>
           <DirectorySearch value={search} onChange={(value) => { setSearch(value); setPage(1); }} label={t("members.list.searchLabel")} placeholder={t("platformFinance.detail.searchMemberPlaceholder")} />

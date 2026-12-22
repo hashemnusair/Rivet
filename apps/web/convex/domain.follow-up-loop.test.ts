@@ -111,11 +111,19 @@ describe("member contact resolves the follow-up it fulfils", () => {
     expect(created.items).toEqual([expect.objectContaining({ type: "follow_up", title: "Follow up — Rania Odeh · after asked for a callback", dueAt: next, ownerId: "loop-manager" })]);
   });
 
-  it("keeps the member-contact permission boundary: reception cannot log, sales can", async () => {
+  it("keeps the member-contact permission boundary: a trainer cannot log, reception and sales can", async () => {
     const t = convexTest(schema, modules);
     await seed(t);
+    await t.run(async (ctx) => {
+      const organization = (await ctx.db.query("organizations").collect())[0]!;
+      const branch = (await ctx.db.query("branches").collect())[0]!;
+      const user = await ctx.db.insert("users", { publicId: "loop-trainer", authSubject: "clerk-loop-trainer", email: "trainer@loop.example", fullName: "Loop Trainer", platformAdmin: false, status: "active", createdAt: Date.now(), updatedAt: Date.now() });
+      await ctx.db.insert("organizationMemberships", { organizationId: organization._id, userId: user, role: "trainer", branchIds: [branch._id], branchScope: "selected", active: true, createdAt: Date.now(), updatedAt: Date.now() });
+    });
+    const trainer = t.withIdentity({ subject: "clerk-loop-trainer" });
+    await expect(trainer.mutation(api.domain.mutate, operation("members.contact", { memberId: "loop-member", outcome: "no_answer" }))).rejects.toMatchObject({ data: expect.objectContaining({ code: "FORBIDDEN" }) });
     const desk = t.withIdentity({ subject: "clerk-loop-reception" });
-    await expect(desk.mutation(api.domain.mutate, operation("members.contact", { memberId: "loop-member", outcome: "no_answer" }))).rejects.toMatchObject({ data: expect.objectContaining({ code: "FORBIDDEN" }) });
+    await expect(desk.mutation(api.domain.mutate, operation("members.contact", { memberId: "loop-member", outcome: "no_answer" }))).resolves.toMatchObject({ type: "call_attempt" });
     const sales = t.withIdentity({ subject: "clerk-loop-sales" });
     await expect(sales.mutation(api.domain.mutate, operation("members.contact", { memberId: "loop-member", outcome: "no_answer" }))).resolves.toMatchObject({ type: "call_attempt" });
   });

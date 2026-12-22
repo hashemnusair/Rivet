@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { convexTest, type TestConvex } from "convex-test";
 import { api, internal } from "./_generated/api";
 import schema from "./schema";
+import { PLATFORM_GYM_MEMBER_LIST_LIMIT, PLATFORM_SUPPORT_CASE_LIST_LIMIT } from "./domain";
 
 declare global { interface ImportMeta { glob(pattern: string): Record<string, () => Promise<unknown>>; } }
 const modules = import.meta.glob("./**/*.ts");
@@ -106,5 +107,44 @@ describe("operator console reads (SEC-04)", () => {
     // An older application is found by its email even though it is outside the newest 500.
     const byEmail = await platform.query(api.domain.query, operation("platform.applications", { status: "rejected", search: "junk519@spam.example" })) as Array<{ id: string }>;
     expect(byEmail.map((application) => application.id)).toEqual(["app-junk-519"]);
+  });
+
+  it("keeps every unresolved support case and only the newest resolved ones", async () => {
+    const t = convexTest(schema, modules);
+    const { organizationId } = await seed(t);
+    await t.run(async (ctx) => {
+      const insert = (publicId: string, status: string) => ctx.db.insert("domainRecords", { organizationId, entityType: "supportCase", publicId, createdAt: Date.now(), updatedAt: Date.now(), data: { id: publicId, gym: "Reads Gym", subject: publicId, status, priority: "normal" } });
+      // The oldest rows: one still open, one waiting, one resolved long ago.
+      await insert("old-open", "open");
+      await insert("old-waiting", "waiting");
+      await insert("old-resolved", "resolved");
+      for (let n = 0; n < PLATFORM_SUPPORT_CASE_LIST_LIMIT; n++) await insert(`new-${n}`, "resolved");
+      await ctx.db.insert("domainRecords", { organizationId, entityType: "supportMessage", publicId: "msg-1", createdAt: Date.now(), updatedAt: Date.now(), data: { id: "msg-1", caseId: "old-open", body: "Still waiting", createdAt: "2026-01-01T00:00:00.000Z" } });
+    });
+    const snapshot = await t.withIdentity({ subject: "clerk-platform" }).query(api.domain.query, operation("platform.snapshot")) as { supportCases: Array<{ id: string; messages: unknown[] }>; overview: { openSupportCases: number } };
+    const ids = snapshot.supportCases.map((item) => item.id);
+    expect(ids).toContain("old-open");
+    expect(ids).toContain("old-waiting");
+    expect(ids).not.toContain("old-resolved");
+    expect(ids).toHaveLength(PLATFORM_SUPPORT_CASE_LIST_LIMIT + 2);
+    expect(snapshot.supportCases.find((item) => item.id === "old-open")?.messages).toHaveLength(1);
+  });
+
+  it("lists a gym's newest members only, says so, and keeps the true total", async () => {
+    const t = convexTest(schema, modules);
+    const { organizationId } = await seed(t);
+    await t.run(async (ctx) => {
+      for (let n = 0; n < PLATFORM_GYM_MEMBER_LIST_LIMIT; n++) {
+        await ctx.db.insert("domainRecords", { organizationId, entityType: "member", publicId: `more-${n}`, memberPublicId: `more-${n}`, createdAt: Date.now() + 1_000 + n, updatedAt: Date.now(), data: { id: `more-${n}`, memberNumber: `N-${n}`, fullName: `More ${n}`, status: "active" } });
+      }
+      await ctx.db.patch(organizationId, { activeMemberCount: 505, activeMemberCountAt: Date.now() });
+      await ctx.db.insert("domainRecords", { organizationId, entityType: "membership", publicId: "ms-last", memberPublicId: `more-${PLATFORM_GYM_MEMBER_LIST_LIMIT - 1}`, createdAt: Date.now(), updatedAt: Date.now(), data: { id: "ms-last", memberId: `more-${PLATFORM_GYM_MEMBER_LIST_LIMIT - 1}`, startDate: "2026-01-01", endDate: "2099-01-01" } });
+    });
+    const detail = await t.withIdentity({ subject: "clerk-platform" }).query(api.domain.query, operation("platform.gym.detail", { gymId: "reads-gym" })) as { membersCapped?: boolean; members: { value: Array<{ id: string; membershipStatus?: string }> }; usage: { memberCount: { value: number } } };
+    expect(detail.membersCapped).toBe(true);
+    expect(detail.members.value).toHaveLength(PLATFORM_GYM_MEMBER_LIST_LIMIT);
+    expect(detail.members.value.map((member) => member.id)).not.toContain("reads-member-0");
+    expect(detail.members.value.find((member) => member.id === `more-${PLATFORM_GYM_MEMBER_LIST_LIMIT - 1}`)?.membershipStatus).toBe("active");
+    expect(detail.usage.memberCount.value).toBe(505);
   });
 });

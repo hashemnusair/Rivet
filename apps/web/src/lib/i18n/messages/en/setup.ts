@@ -80,7 +80,7 @@ export const setup = {
   roleOwner: "Full access to every branch, setting and report.",
   roleManager: "Operational control: sales, finance, reconciliation, audit.",
   roleSalesperson: "Leads, pipeline, member sales and collections within limits.",
-  roleReceptionist: "Front desk: lookup, check-in, collect, open/close own shift.",
+  roleReceptionist: "Front desk: lookup, add members, check-in, collect, open/close own shift.",
   roleTrainer: "Read-only member directory for coaching context.",
   searchPress: "Press",
   searchMac: "on a Mac or",

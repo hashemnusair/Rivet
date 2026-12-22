@@ -241,9 +241,20 @@ describe("what holds suspension (SUB-02, SUB-03)", () => {
     expect(enforcementHold({ paymentClaim: { status: "submitted", submittedAt: sent } }, NOW, policy)).toBe("expired");
     expect(enforcementHold({ paymentClaim: { status: "submitted", submittedAt: new Date(NOW - 2 * DAY_MS).toISOString() } }, NOW, policy)).toBe("review");
   });
+  it("protects a returned claim for 3 days, and no access date is earlier than that", () => {
+    const rejectedAt = new Date(NOW).toISOString();
+    const rejected = { paymentClaim: { status: "rejected", rejectedAt } };
+    expect(enforcementHold(rejected, NOW + 3 * DAY_MS - 1)).toBe("returned_grace");
+    expect(enforcementHold(rejected, NOW + 3 * DAY_MS)).toBe("none");
+    // Sent back long after the invoice's own stop date: the 3 days win.
+    expect(invoiceAccessEndsAt({ ...rejected, dueAt: new Date(NOW - 60 * DAY_MS).toISOString() })).toBe(NOW + 3 * DAY_MS);
+    // Sent back early: the ordinary stop date is later and stays.
+    expect(invoiceAccessEndsAt({ ...rejected, dueAt: rejectedAt })).toBe(NOW + 21 * DAY_MS);
+  });
+
   it("gives a returned claim the protected days only when the policy sets them", () => {
     const rejected = { paymentClaim: { status: "rejected", rejectedAt: new Date(NOW - DAY_MS).toISOString() } };
-    expect(enforcementHold(rejected, NOW)).toBe("none");
+    expect(enforcementHold(rejected, NOW, { returnedGraceDays: 0 })).toBe("none");
     expect(enforcementHold(rejected, NOW, { returnedGraceDays: 3 })).toBe("returned_grace");
     expect(enforcementHold(rejected, NOW + 3 * DAY_MS, { returnedGraceDays: 3 })).toBe("none");
   });

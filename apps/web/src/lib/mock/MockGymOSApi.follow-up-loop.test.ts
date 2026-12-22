@@ -76,13 +76,19 @@ describe("member follow-up loop", () => {
 
   it("requires members.write to log a member contact, exactly like the Convex operation", async () => {
     const member = await activeMember();
-    await api.switchDemoRole("receptionist");
+    await api.switchDemoRole("trainer");
     await expect(api.logMemberContactAttempt(member.id, { outcome: "no_answer" })).rejects.toMatchObject({ code: ERR.FORBIDDEN });
     await api.switchDemoRole("salesperson");
     const salesSession = await api.getSession();
     const visible = (await api.listMembers({ pageSize: 50 })).items[0];
     if (visible) await expect(api.logMemberContactAttempt(visible.id, { outcome: "no_answer" })).resolves.toMatchObject({ type: "call_attempt" });
     expect(salesSession.permissions).toContain("members.write");
+  });
+
+  it("lets the default Reception role add members but not import a list", async () => {
+    const session = await api.switchDemoRole("receptionist");
+    await expect(api.createMember({ fullName: "Walk In", phone: "+962790007777", gender: "female", homeBranchId: session.branches[0]!.id, preferredLanguage: "en" })).resolves.toMatchObject({ member: { fullName: "Walk In" } });
+    await expect(api.previewMemberImport({ branchId: session.branches[0]!.id, csv: "name,phone,gender\nAnn,+962790005566,female" })).rejects.toMatchObject({ code: ERR.FORBIDDEN });
   });
 });
 

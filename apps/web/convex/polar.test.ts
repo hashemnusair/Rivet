@@ -756,13 +756,14 @@ describe("a renewal paid early: the card is charged on the renewal date", () => 
     // The payment page says when and how much, and offers nothing else to pay.
     const checkout = await checkoutFor(t);
     expect(checkout.card).toMatchObject({ available: false, reason: "already_scheduled", autoPay: "scheduled", scheduledChargeAt: new Date(seeded.boundary).toISOString(), scheduledAmountCents: 28_050, canManage: true });
-    // No reminder, no past due while the card waits, even past the manual due date.
+    // No pay-us reminder, no past due while the card waits, even past the manual due date.
     for (const now of [seeded.boundary - 7 * DAY, seeded.boundary - 10 * DAY, seeded.boundary - DAY]) {
       expect(await t.mutation(internal.subscriptionReconciliation.reconcile, { now })).toMatchObject({ invoicesCreated: 0, markedPastDue: 0, suspended: 0 });
     }
     after = await state(t);
     expect(after.invoices[0]!.data).toMatchObject({ status: "open" });
-    expect(after.emails).toHaveLength(0);
+    // Only the notice that the card is about to be charged.
+    expect(after.emails.map((row) => row.kind)).toEqual(["platform_card_renewal_reminder"]);
     // Polar's first charge, on the renewal date.
     expect(await deliver(t, orderPayload({ id: "order-cycle", billing_reason: "subscription_cycle", metadata: {} }))).toEqual({ outcome: "applied" });
     after = await state(t);
