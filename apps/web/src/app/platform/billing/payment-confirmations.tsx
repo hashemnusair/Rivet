@@ -111,7 +111,7 @@ export function PaymentConfirmations({ invoices, onUpdated }: { invoices: Platfo
   );
 }
 
-function ClaimDecisionDialog({ invoice, kind, pastAccessDate, onClose, onUpdated }: { invoice: PlatformBillingInvoice; kind: "confirm" | "reject" | "clear"; pastAccessDate: boolean; onClose: () => void; onUpdated: (invoice: PlatformBillingInvoice) => void }) {
+function ClaimDecisionDialog({ invoice, kind, onClose, onUpdated }: { invoice: PlatformBillingInvoice; kind: "confirm" | "reject" | "clear"; onClose: () => void; onUpdated: (invoice: PlatformBillingInvoice) => void }) {
   const { t } = useLocale();
   const claim = invoice.paymentClaim;
   const [reason, setReason] = useState(kind === "confirm" && claim ? t("commerce.confirm.reasonDefault", { method: t(`commerce.methods.${claim.method}`), reference: claim.reference }) : "");

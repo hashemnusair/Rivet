@@ -3484,7 +3484,7 @@ describe("sales team figures", () => {
     mock.setBehavior({ latencyMs: 0 });
     const db = (mock as unknown as { db: MockDb }).db;
     const rep = db.users.find((user) => user.role === "salesperson" && user.status === "active")!;
-    const count = async () => (await mock.getDashboard({})).leaderboard.find((row) => row.userId === rep.id)!.leadsConverted;
+    const count = async () => (await mock.getDashboard({ from: todayISODate(), to: todayISODate() })).leaderboard.find((row) => row.userId === rep.id)!.leadsConverted;
     const lead = db.leads[0]!;
     lead.ownerId = rep.id;
     lead.stage = "won";

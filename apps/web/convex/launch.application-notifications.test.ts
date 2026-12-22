@@ -548,4 +548,24 @@ describe("a first invoice still unpaid 14 days after approval (ONB-09)", () => {
     const marks = await t.run(async (ctx) => (await ctx.db.query("gymApplications").collect()).map((row) => [row.publicId, row.firstInvoiceFollowUpAt !== undefined]).sort());
     expect(marks).toEqual([["app-alpha", true], ["app-bravo", false]]);
   });
+
+  it("closes an approval older than 30 days without emailing or alerting", async () => {
+    vi.stubEnv("RIVET_EMAIL_MODE", "live");
+    vi.stubEnv("RESEND_API_KEY", "re_test");
+    vi.stubEnv("RESEND_FROM_EMAIL", "RIVET <noreply@rivet.test>");
+    const t = convexTest(schema, modules);
+    const world = await seedWorld(t);
+    await approvedDaysAgo(t, world, "alpha", 31);
+    await approvedDaysAgo(t, world, "bravo", 29);
+
+    await run(t);
+    await run(t);
+
+    expect((await reminders(t)).map((row) => row.recipientEmail)).toEqual(["owner@bravo.jo"]);
+    expect(byKind(await deliveries(t), "platform_first_invoice_unpaid_internal")).toHaveLength(1);
+    expect(new Set(byKind(await bells(t), "platform_first_invoice_unpaid").map((row) => row.recipientUserId)).size).toBe(world.operatorIds.length);
+    expect(byKind(await bells(t), "platform_first_invoice_unpaid")).toHaveLength(world.operatorIds.length);
+    const marks = await t.run(async (ctx) => (await ctx.db.query("gymApplications").collect()).map((row) => [row.publicId, row.firstInvoiceFollowUpAt !== undefined]).sort());
+    expect(marks).toEqual([["app-alpha", true], ["app-bravo", true]]);
+  });
 });

@@ -640,6 +640,8 @@ const UNPROVISIONED_APPROVAL_ALERTS_PER_RUN = 20;
 
 /** A first invoice still unpaid this long after approval gets one reminder. */
 const FIRST_INVOICE_REMINDER_MS = 14 * 24 * 60 * 60 * 1000;
+/** Approvals older than this are closed without a reminder, so the first run does not email old applicants. */
+const FIRST_INVOICE_REMINDER_LATEST_MS = 30 * 24 * 60 * 60 * 1000;
 /** Most applications one hourly pass looks at. */
 const FIRST_INVOICE_CHECKS_PER_RUN = 25;
 
@@ -647,7 +649,8 @@ const FIRST_INVOICE_CHECKS_PER_RUN = 25;
  * Owner decision (ONB-09): 14 days after approval, a gym whose first invoice
  * is still unpaid gets one reminder email, and the operators one alert. Nothing
  * is cancelled, deleted or released. A payment waiting for RIVET to check it is
- * looked at again later. An application is marked once nothing is left to do,
+ * looked at again later. Approvals older than 30 days are marked without
+ * sending anything. An application is marked once nothing is left to do,
  * so each pass reads only the ones still open.
  */
 async function remindUnpaidFirstInvoices(ctx: MutationCtx, now: number): Promise<void> {
@@ -655,10 +658,11 @@ async function remindUnpaidFirstInvoices(ctx: MutationCtx, now: number): Promise
     q.eq("status", "approved").eq("provisioningStatus", "completed").eq("firstInvoiceFollowUpAt", undefined).lte("reviewedAt", now - FIRST_INVOICE_REMINDER_MS))
     .take(FIRST_INVOICE_CHECKS_PER_RUN);
   for (const application of candidates) {
+    const done = () => ctx.db.patch(application._id, { firstInvoiceFollowUpAt: now });
+    if ((application.reviewedAt ?? 0) < now - FIRST_INVOICE_REMINDER_LATEST_MS) { await done(); continue; }
     const organization = application.provisionedOrganizationId
       ? await ctx.db.query("organizations").withIndex("by_public_id", (q) => q.eq("publicId", application.provisionedOrganizationId!)).unique()
       : null;
-    const done = () => ctx.db.patch(application._id, { firstInvoiceFollowUpAt: now });
     if (!organization || organization.status !== "pending_payment" || organization.archivedAt !== undefined) { await done(); continue; }
     const rows = await ctx.db.query("domainRecords").withIndex("by_organization_type", (q) => q.eq("organizationId", organization._id).eq("entityType", "platformInvoice")).take(50);
     const invoice = rows.find((row) => {
