@@ -2056,7 +2056,8 @@ export default defineSchema({
     // timeline read only the slice they show. Records without an ISO
     // `data.occurredAt` index under undefined and sort first.
     .index("by_organization_type_occurred", ["organizationId", "entityType", "data.occurredAt"])
-    // Terms still running or ahead, for the renewal forecast.
+    // Terms still running or ahead, for the renewal forecast and the hourly
+    // reminder job.
     .index("by_organization_type_end", ["organizationId", "entityType", "data.endDate"])
     // Nested keys also cover older shifts and payments without rewriting them.
     .index("by_org_type_shift", ["organizationId", "entityType", "data.shiftId"])
@@ -2068,9 +2069,6 @@ export default defineSchema({
     // One customer's records of a kind that keeps the id only in `data`
     // (trial bookings), so their open request is found without reading all gyms'.
     .index("by_type_data_customer_user", ["entityType", "data.customerUserId"])
-    // Membership terms by end date: the hourly reminder job reads only terms
-    // that have not ended, not a gym's whole history.
-    .index("by_org_type_end_date", ["organizationId", "entityType", "data.endDate"])
     .index("by_type_customer_profile", ["entityType", "customerProfilePublicId"])
     .index("by_type_export_expiry", ["entityType", "exportExpiresAt"])
     .index("by_message_due", ["entityType", "data.status", "data.channel", "data.nextAttemptAt"])

@@ -83,7 +83,7 @@ export const queueLifecycleReminders = internalMutation({
       const today = todayIn(organization.timezone || "UTC", now);
       // Only terms that have not ended (a renewal ends later than the term it
       // follows, so it is in this set too). Expired history is never read.
-      const memberships = await ctx.db.query("domainRecords").withIndex("by_org_type_end_date", (q) => q.eq("organizationId", organization._id).eq("entityType", "membership").gte("data.endDate", today)).collect();
+      const memberships = await ctx.db.query("domainRecords").withIndex("by_organization_type_end", (q) => q.eq("organizationId", organization._id).eq("entityType", "membership").gte("data.endDate", today)).collect();
       for (const record of memberships) {
         const membership = value(record.data);
         const memberId = stringValue(membership.memberId);

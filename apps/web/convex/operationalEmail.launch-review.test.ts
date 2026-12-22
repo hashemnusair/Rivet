@@ -332,6 +332,12 @@ describe("MSG-02: a member's reply and footer go to their gym", () => {
     expect(sent.text).not.toContain(BRAND_CONTACT.phone);
   });
 
+  it("ignores a mistyped contact email rather than have the provider refuse the message", async () => {
+    const sent = await sendOne("info@fresh.example,", "payment_receipt");
+    expect(sent.reply_to).toBe(process.env.RESEND_REPLY_TO_EMAIL?.trim() || BRAND_CONTACT.email);
+    for (const body of [sent.text, sent.html]) expect(body).not.toContain("info@fresh.example");
+  });
+
   it("leaves RIVET's own mail to a gym with RIVET's details and reply address", async () => {
     const sent = await sendOne("hello@fresh.example", "platform_invoice_issued");
     expect(sent.reply_to).toBe(process.env.RESEND_REPLY_TO_EMAIL?.trim() || BRAND_CONTACT.email);

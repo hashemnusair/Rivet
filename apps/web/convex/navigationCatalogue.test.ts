@@ -25,7 +25,7 @@ describe("navigation catalogue integrity", () => {
       expect(existsSync(join(__dirname, "..", "src", "app", "(app)", path!.slice(1), "page.tsx")), `${entry.id} points at ${path}`).toBe(true);
       expect(entry.description.length, entry.id).toBeGreaterThan(20);
       expect(entry.keywords.length, entry.id).toBeGreaterThan(0);
-      for (const permission of entry.anyPermission ?? []) expect(PERMISSIONS, `${entry.id} uses ${permission}`).toContain(permission);
+      for (const permission of [...(entry.anyPermission ?? []), ...(entry.allPermissions ?? [])]) expect(PERMISSIONS, `${entry.id} uses ${permission}`).toContain(permission);
       if (entry.kind === "settings") expect(sectionIds.has(new URLSearchParams(query).get("section") ?? ""), `${entry.id} names a Settings section`).toBe(true);
     }
   });
@@ -44,6 +44,15 @@ describe("navigation catalogue integrity", () => {
     expect(ids(noOperations)).not.toContain("form.supplier.payment");
     expect(ids(noOperations)).toContain("page.members");
     expect(ids(permittedNavigationEntries({ ...owner, modules: undefined }))).toContain("page.checkout");
+  });
+
+  it("offers member import only to someone the server would let import", () => {
+    const offered = (permissions: string[]) => ids(permittedNavigationEntries({ permissions, modules: allModules })).includes("form.members.import");
+    expect(offered(["payments.discount"])).toBe(false);
+    expect(offered(["memberships.override_dates"])).toBe(false);
+    expect(offered(["members.write"])).toBe(false);
+    expect(offered(["members.write", "payments.discount"])).toBe(true);
+    expect(offered(["members.write", "memberships.override_dates"])).toBe(true);
   });
 
   it("keeps the fast keyword search exact-first and permission-bound", () => {

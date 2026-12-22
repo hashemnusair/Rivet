@@ -1534,9 +1534,12 @@ async function checkInsSince(ctx: ReadContext, actor: ActorContext, sinceMs: num
 /** Above this many members a list reads every summary row once instead of one index range per member. */
 const PER_MEMBER_READ_LIMIT = 60;
 
-/** The dashboard may show one branch. Profiles also include visits away from home. */
+/**
+ * The dashboard may show one branch. Profiles also include visits away from home.
+ * `perMember` reads only these members' rows however many there are.
+ */
 async function lastVisitByMember(
-  ctx: ReadContext, actor: ActorContext, memberIds: readonly string[], scoped: boolean, branchId?: string,
+  ctx: ReadContext, actor: ActorContext, memberIds: readonly string[], scoped: boolean, branchId?: string, perMember = false,
 ): Promise<Map<string, string>> {
   const latest = new Map<string, string>();
   const ids = new Set(memberIds);
@@ -1552,16 +1555,18 @@ async function lastVisitByMember(
     if (ids.has(memberId) && at && at > (latest.get(memberId) ?? "")) latest.set(memberId, at);
   };
   if (await memberVisitsReady(ctx)) {
-    const rows = ids.size <= PER_MEMBER_READ_LIMIT
-      ? (await Promise.all([...ids].map(id => recordsOfMember(ctx, organizationId, id, "memberVisit")))).flat()
-      : await organizationRecords(ctx, actor, "memberVisit");
+    const rows = perMember
+      ? await allRecordsOfMembers(ctx, organizationId, [...ids], "memberVisit")
+      : ids.size <= PER_MEMBER_READ_LIMIT
+        ? (await Promise.all([...ids].map(id => recordsOfMember(ctx, organizationId, id, "memberVisit")))).flat()
+        : await organizationRecords(ctx, actor, "memberVisit");
     for (const row of rows) keep(row);
     return latest;
   }
 
   // While summaries are incomplete, a single recent slice normally resolves
   // most of a list. Never assume absence from that slice means no visit.
-  if (ids.size > PER_MEMBER_READ_LIMIT) {
+  if (!perMember && ids.size > PER_MEMBER_READ_LIMIT) {
     const recentLimit = 1_024;
     const recent = await ctx.db.query("domainRecords")
       .withIndex("by_organization_type_occurred", q => q.eq("organizationId", organizationId).eq("entityType", "checkIn"))
@@ -3095,7 +3100,7 @@ async function toMemberSummaries(ctx: ReadContext, actor: ActorContext, values: 
     options.perMember ? ownRecords("membership") : membershipRecords(ctx, actor),
     recordsOf(ctx, actor, "plan"),
     !canReadMemberMoney(actor) ? Promise.resolve([]) : options.perMember ? ownRecords("charge") : chargeRecords(ctx, actor),
-    lastVisitByMember(ctx, actor, identityIds, true),
+    lastVisitByMember(ctx, actor, identityIds, true, undefined, options.perMember),
   ]);
   const today = todayIn(actor.organization.timezone || TZ_FALLBACK);
   const rank: Record<string, number> = { active: 0, expiring: 0, frozen: 0, depleted: 1, scheduled: 2, expired: 3, cancelled: 4 };
@@ -3583,12 +3588,18 @@ async function toTaskSummaries(ctx: ReadContext, actor: ActorContext, values: Da
   }));
 }
 
-async function toTransactionSummaries(ctx: ReadContext, actor: ActorContext, values: Data[]): Promise<Data[]> {
-  // A few members' payments (a Payments tab) look up just those members.
+/** The members with these ids that the person may see, one point read each. */
+async function membersByIds(ctx: ReadContext, actor: ActorContext, memberIds: readonly string[]): Promise<DomainRecord[]> {
+  const rows = await Promise.all([...new Set(memberIds)].filter(Boolean).map((id) => recordOfOptional(ctx, actor, "member", id)));
+  return rows.filter((row): row is DomainRecord => Boolean(row));
+}
+
+async function toTransactionSummaries(ctx: ReadContext, actor: ActorContext, values: Data[], options: { perMember?: boolean } = {}): Promise<Data[]> {
+  // A few members' payments (a Payments tab), or one part of an export, look up just those members.
   const memberIds = [...new Set(values.map((value) => stringValue(value.memberId)).filter(Boolean))];
   const [members, branches] = await Promise.all([
-    memberIds.length <= PER_MEMBER_READ_LIMIT
-      ? Promise.all(memberIds.map((id) => recordOfOptional(ctx, actor, "member", id))).then((rows) => rows.filter((row): row is DomainRecord => Boolean(row)))
+    options.perMember || memberIds.length <= PER_MEMBER_READ_LIMIT
+      ? membersByIds(ctx, actor, memberIds)
       : memberRecords(ctx, actor),
     ctx.db.query("branches").withIndex("by_organization", (q) => q.eq("organizationId", actor.organization._id)).collect(),
   ]);
@@ -6181,7 +6192,7 @@ async function staffExportRows(ctx: ReadContext, actor: ActorContext, kind: Staf
   if (kind === "payments") {
     const page = await exportRecordPage(ctx, actor, "payment", cursor, pageSize);
     const values = page.records.map((record) => ({ id: record.publicId, ...data(record.data) })).filter((row) => exportMatchesFilters(row, filters, timezone));
-    const transactions = await toTransactionSummaries(ctx, actor, values);
+    const transactions = await toTransactionSummaries(ctx, actor, values, { perMember: true });
     return { nextCursor: page.nextCursor, rows: transactions.map((payment): Data => {
       const paymentCurrency = currencyOf(payment.amount, currency);
       return {
@@ -6204,8 +6215,8 @@ async function staffExportRows(ctx: ReadContext, actor: ActorContext, kind: Staf
     }) };
   }
   if (kind === "membership_liabilities") {
-    const members = new Map((await memberRecords(ctx, actor)).map((record) => [record.publicId, data(record.data)]));
     const page = await exportRecordPage(ctx, actor, "charge", cursor, pageSize);
+    const members = new Map((await membersByIds(ctx, actor, page.records.map((record) => stringValue(data(record.data).memberId)))).map((record) => [record.publicId, data(record.data)]));
     return { nextCursor: page.nextCursor, rows: page.records.map((record): Data => ({ id: record.publicId, ...chargeProjection(data(record.data), todayIn(timezone)) }))
       .filter((row) => amountOf(row.outstandingAmount) > 0 && exportMatchesFilters({ ...row, homeBranchId: members.get(stringValue(row.memberId))?.homeBranchId }, filters, timezone))
       .map((charge): Data => {
@@ -6251,7 +6262,7 @@ async function staffExportRows(ctx: ReadContext, actor: ActorContext, kind: Staf
   if (kind === "personal_training") {
     const page = await ctx.db.query("ptPackageOrders").withIndex("by_organization", (q) => q.eq("organizationId", actor.organization._id)).paginate({ cursor, numItems: pageSize });
     const orders = page.page;
-    const visibleMembers = new Map((await memberRecords(ctx, actor)).map((record) => [record.publicId, data(record.data)]));
+    const visibleMembers = new Map((await membersByIds(ctx, actor, orders.map((order) => order.memberPublicId))).map((record) => [record.publicId, data(record.data)]));
     return { nextCursor: page.isDone ? null : page.continueCursor, rows: orders.filter((order) => visibleMembers.has(order.memberPublicId)).map((order) => ({ id: order.publicId, memberId: order.memberPublicId, homeBranchId: visibleMembers.get(order.memberPublicId)?.homeBranchId, packageName: order.packageNameSnapshot, sessions: order.sessionCountSnapshot, totalPriceMinor: order.totalPriceMinorSnapshot, currency: order.currencySnapshot, status: order.status, paidAt: order.paidAt ? utcIso(order.paidAt) : undefined, refundedSessions: order.refundedSessions, refundedMinor: order.refundedMinor, createdAt: utcIso(order.createdAt), updatedAt: utcIso(order.updatedAt) })).filter((row) => exportMatchesFilters(row, filters, timezone)).map((order) => {
       const member = visibleMembers.get(order.memberId);
       return {

@@ -24,6 +24,8 @@ export interface NavigationEntry {
   keywords: string[];
   /** Any-of permissions; absent means every gym staff account. */
   anyPermission?: string[];
+  /** Permissions needed on top of `anyPermission`, every one of them. */
+  allPermissions?: string[];
   /** Server-owned workspace module the route needs. */
   moduleKey?: NavigationModuleKey;
   /** Roles that may open it, when a route is narrower than its permissions. */
@@ -65,7 +67,7 @@ export const NAVIGATION_ENTRIES: readonly NavigationEntry[] = [
   { id: "page.plans", kind: "destination", label: "Membership plans", description: "Create and edit the plans the sales team can sell: duration, visits, price and branch availability.", href: "/plans", keywords: ["plans", "pricing", "packages", "tiers", "price"], anyPermission: ["settings.manage"] },
   // Forms and entry points (opening one never submits anything)
   { id: "form.member.new", kind: "form", label: "Create member", description: "Open the new member form to add one person to the directory.", href: "/members/new", keywords: ["add member", "new member", "register", "join"], anyPermission: ["members.write"], opensForm: true },
-  { id: "form.members.import", kind: "form", label: "Import members", description: "Upload a CSV or Excel member list, map its columns and review before creating records.", href: "/members/import", keywords: ["import", "upload", "csv", "excel", "migrate", "spreadsheet"], anyPermission: ["payments.discount", "memberships.override_dates"], opensForm: true },
+  { id: "form.members.import", kind: "form", label: "Import members", description: "Upload a CSV or Excel member list, map its columns and review before creating records.", href: "/members/import", keywords: ["import", "upload", "csv", "excel", "migrate", "spreadsheet"], allPermissions: ["members.write"], anyPermission: ["payments.discount", "memberships.override_dates"], opensForm: true },
   { id: "form.lead.new", kind: "form", label: "Create lead", description: "Open the new lead form to add a prospect to the pipeline.", href: "/crm/pipeline?new=1", keywords: ["new lead", "prospect", "enquiry", "walk-in"], anyPermission: ["crm.write"], moduleKey: "revenue", opensForm: true },
   { id: "form.payment.collect", kind: "form", label: "Collect a member payment", description: "Find a member and record a payment against their unpaid amount or a new membership.", href: "/payments?collect=1", keywords: ["collect", "member payment", "receipt", "pay", "balance"], anyPermission: ["payments.collect"], opensForm: true },
   { id: "form.checkin.start", kind: "form", label: "Start a check-in", description: "Open the reception lookup to check a member in.", href: "/reception", keywords: ["check in", "checkin", "scan", "entry"], anyPermission: ["members.read"], opensForm: true },
@@ -114,6 +116,7 @@ export function navigationEntry(id: string): NavigationEntry | undefined {
 
 /** The same rule the sidebar applies: permission first, then the server-owned module boundary. */
 export function navigationEntryVisible(entry: NavigationEntry, access: NavigationAccess): boolean {
+  if (entry.allPermissions && !entry.allPermissions.every((permission) => access.permissions.includes(permission))) return false;
   if (entry.anyPermission && !entry.anyPermission.some((permission) => access.permissions.includes(permission))) return false;
   if (entry.roles && (!access.role || !entry.roles.includes(access.role))) return false;
   if (!entry.moduleKey || !access.modules) return true;

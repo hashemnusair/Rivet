@@ -112,6 +112,15 @@ function cleanEmail(value: string | undefined): string | undefined {
   return email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : undefined;
 }
 
+/**
+ * An address safe to use as Reply-To. The provider refuses the whole message
+ * for a malformed one, so a mistyped gym contact is left out instead.
+ */
+function replyEmail(value: string): string | undefined {
+  const email = cleanEmail(value);
+  return email && /^[a-z0-9._%+'-]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/.test(email) ? email : undefined;
+}
+
 function acceptedProviderRecipient(delivery: Delivery | null): string | undefined {
   if (!delivery) return undefined;
   const acceptedAttempt = [...delivery.attempts].reverse().find((attempt) => attempt.outcome === "accepted");
@@ -389,7 +398,7 @@ async function memberGymContact(ctx: MutationCtx, kind: string, organizationId: 
   const profile = (listing?.data ?? {}) as { contactEmail?: unknown; contactPhone?: unknown };
   return {
     gymPhone: branch?.phone?.trim() || (typeof profile.contactPhone === "string" ? profile.contactPhone.trim() : "") || undefined,
-    gymEmail: typeof profile.contactEmail === "string" ? cleanEmail(profile.contactEmail) : undefined,
+    gymEmail: typeof profile.contactEmail === "string" ? replyEmail(profile.contactEmail) : undefined,
   };
 }
 
