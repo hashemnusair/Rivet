@@ -1,5 +1,36 @@
 # GymOS / RIVET current implementation state
 
+## Pre-launch review leftovers released · 22 December 2026
+
+Released to Production on 22 December 2026: backend first (five additive
+indexes, health ok), then `main`. CI run 51064333369 passed on `83eae583`.
+
+Contents (details per finding in `docs/launch-review/2026-12-19/<AREA>-results.md`):
+a returned CliQ or bank claim gives the gym 3 days to resend before suspension;
+a card renewal reminder email 3 days before the charge; the default Reception
+role can register members, edit contact details and add photos (permission
+catalogue version 3; CSV import also needs a discount or date-override
+permission); exports of any size are fetched in bounded parts; Collections
+counts a charge under the member's home branch; shift discount totals fixed;
+member email replies go to the gym's published contact email and the footer
+shows the gym; one reminder and one operator alert when a first invoice is
+unpaid 14 to 30 days after approval; an "Approve and set up" operator action;
+the public page step is required in the owner checklist; more operator console
+and report reads are bounded; bot-check outages alert operators.
+
+Decisions taken by the agent on the review's recommendation, to be confirmed
+by the owners: 3 days for a returned claim, Reception registering members,
+replies to the gym, the 14-day first-invoice reminder, approve and set up.
+
+Still open: Production setting `RIVET_OPERATIONAL_EMAIL_GLOBAL_TYPES` needs
+`platform_first_invoice_unpaid_internal` for the operator email (the in-app
+alert works without it); backup restore rehearsal; RIVET payment details check
+on the live billing page; new agreement version for the JOD 50 fee; founder
+read of new Arabic; Turnstile keys; a monitor on `/api/health/jobs`. Not done
+on purpose: one billing state machine (SUB-15), statements, Bookkeeping refresh
+and retention reads on very long histories (FIN-11), inviting staff who already
+have an account (needs a Clerk test).
+
 ## Pre-launch fix cycle released · 19 December 2026
 
 Released to Production on 19 December 2026: backend first (six additive
