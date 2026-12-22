@@ -18,8 +18,8 @@ unpaid 14 to 30 days after approval; an "Approve and set up" operator action;
 the public page step is required in the owner checklist; more operator console
 and report reads are bounded; bot-check outages alert operators.
 
-Decisions taken by the agent on the review's recommendation, to be confirmed
-by the owners: 3 days for a returned claim, Reception registering members,
+Decisions taken on the review's recommendation and confirmed by Elias on
+22 December 2026: 3 days for a returned claim, Reception registering members,
 replies to the gym, the 14-day first-invoice reminder, approve and set up.
 
 Still open: Production setting `RIVET_OPERATIONAL_EMAIL_GLOBAL_TYPES` needs
